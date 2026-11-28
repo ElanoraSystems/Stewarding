@@ -1,4 +1,4 @@
-export type RulesSection = 'attendance' | 'monitoring-rules' | 'qr-codes' | 'approvals' | 'breakage' | 'receiving'
+export type RulesSection = 'attendance' | 'monitoring-rules' | 'qr-codes' | 'approvals' | 'breakage' | 'receiving' | 'location'
 
 export interface SettingDef {
   key: string
@@ -15,6 +15,7 @@ export const SECTION_TITLES: Record<RulesSection, string> = {
   approvals: 'Approvals and escalation',
   breakage: 'Breakage approval',
   receiving: 'Receiving',
+  location: 'Location check (GPS)',
 }
 
 export const SETTINGS: SettingDef[] = [
@@ -56,5 +57,8 @@ export const SETTINGS: SettingDef[] = [
   { key: 'stock.lock_through', section: 'receiving', kind: 'number', label: 'Lock stock figures up to this month (0 = no lock)', unit: 'YYYYMM, such as 202609' },
   { key: 'stock.round_tolerance_units', section: 'receiving', kind: 'number', label: 'Count rounds: normal counting error, at least', unit: 'units' },
   { key: 'stock.round_tolerance_percent', section: 'receiving', kind: 'number', label: 'Count rounds: or this share of the books if larger', unit: '%' },
+  { key: 'geofence.attendance', section: 'location', kind: 'toggle', label: 'Check-in and check-out only inside the work area' },
+  { key: 'geofence.monitoring', section: 'location', kind: 'toggle', label: 'Monitoring logs only inside the work area' },
+  { key: 'geofence.checklists', section: 'location', kind: 'toggle', label: 'Checklist tasks only inside the work area' },
   { key: 'receiving.allow_old_invoices', section: 'receiving', kind: 'toggle', label: 'Allow receiving against invoices older than two years' },
 ]

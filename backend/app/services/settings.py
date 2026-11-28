@@ -41,6 +41,9 @@ DEFAULTS: dict[str, int | bool] = {
     "scan.checklists_required": 0,
     "scan.valid_minutes": 30,
     "receiving.allow_old_invoices": 0,
+    "geofence.attendance": 1,
+    "geofence.monitoring": 1,
+    "geofence.checklists": 1,
 }
 
 # The smallest and largest value a manager may save for each setting; an on/off setting is 0 or 1.
@@ -79,6 +82,9 @@ LIMITS: dict[str, tuple[int, int]] = {
     "scan.checklists_required": (0, 1),
     "scan.valid_minutes": (1, 720),
     "receiving.allow_old_invoices": (0, 1),
+    "geofence.attendance": (0, 1),
+    "geofence.monitoring": (0, 1),
+    "geofence.checklists": (0, 1),
 }
 
 

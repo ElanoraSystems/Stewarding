@@ -13,7 +13,9 @@ export interface Me {
   permissions: string[]
   by_location: boolean
   /** Whether check-in and check-out are limited to the organization's area. */
-  geofence: boolean
+  geofence: boolean // check-in and check-out are limited to the work area
+  geofence_monitoring: boolean
+  geofence_checklists: boolean
   locations: { id: number; code: string; name: string; timezone: string }[]
   modules: { key: string; label: string }[]
 }

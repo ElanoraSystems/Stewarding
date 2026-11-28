@@ -67,6 +67,7 @@ export function SettingsRules({ section }: { section: RulesSection }) {
   return (
     <div className="space-y-4">
       <h2 className="text-lg font-semibold">{SECTION_TITLES[section]}</h2>
+      {section === 'location' && <p className="text-sm text-ink-muted">The work area is the circle set under Organization. Switch a kind of work off to allow it from anywhere; people are then not asked for their location for it. With no work area set, none of these apply.</p>}
 
       {toggles.length > 0 && (
         <Card>

@@ -6,7 +6,7 @@ import { ChecklistTaskCard, type Instance } from '@/pages/ChecklistTaskCard'
 const mocks = vi.hoisted(() => ({ calls: [] as { path: string; body: unknown }[], geofence: false }))
 
 vi.mock('@/lib/api', () => ({ api: vi.fn(async (path: string, init: { body: unknown }) => { mocks.calls.push({ path, body: init.body }); return {} }), uploadFile: vi.fn() }))
-vi.mock('@/lib/auth', () => ({ useAuth: () => ({ me: { id: 1, geofence: mocks.geofence, permissions: ['checklist.complete'] } }) }))
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ me: { id: 1, geofence_checklists: mocks.geofence, permissions: ['checklist.complete'] } }) }))
 vi.mock('@/lib/geo', () => ({ currentPosition: async () => ({ latitude: 29.376, longitude: 47.9775, accuracy: 12 }) }))
 vi.mock('@/lib/toast', () => ({ useRun: () => async (action: () => Promise<unknown>) => { await action(); return true } }))
 

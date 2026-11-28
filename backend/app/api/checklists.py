@@ -385,7 +385,7 @@ def complete(instance_id: int, body: CompleteIn, user: User = Depends(require("c
     now = timeutil.utc_now()
     location = db.get(Location, inst.location_id)
     require_scan(db, user, "location", location.id, "scan.checklists_required", location.name)
-    enforce_work_area(db, body.latitude, body.longitude, body.accuracy, "complete checklist tasks")  # not from home
+    enforce_work_area(db, body.latitude, body.longitude, body.accuracy, "complete checklist tasks", "checklists")  # not from home
     if inst.local_date > timeutil.local_date(now, location.timezone):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This task is scheduled for a future date")
     if task.requires_reading and body.reading is None:

@@ -27,8 +27,8 @@ from ..services.checklists import DONE
 from ..services.deletion import blockers
 from ..services.settings import get_setting
 from ..services.notify import notify
-from ..services.organization import get_organization, work_area
-from ..services.work_area import distance_m, enforce_work_area
+from ..services.organization import get_organization
+from ..services.work_area import distance_m, enforce_work_area, fenced
 
 router = APIRouter(prefix="/api/attendance", tags=["attendance"])
 
@@ -93,7 +93,7 @@ def _minutes_from_shift(start: str, end: str, now: datetime, tz: str) -> int:
 
 def _enforce_geofence(db: Session, where: Position, action: str) -> float | None:
     """The check-in and check-out position must be inside the organization's work area; returns the distance from its centre."""
-    return enforce_work_area(db, where.latitude, where.longitude, where.accuracy, action)
+    return enforce_work_area(db, where.latitude, where.longitude, where.accuracy, action, "attendance")
 
 
 def _verify_face(db: Session, emp: Employee, where: Position, action: str) -> float | None:
@@ -496,7 +496,7 @@ def my_status(user: User = Depends(require("attendance.self")), db: Session = De
     out = {"checked_in": record is not None, "server_time": iso(now), "employee": emp.full_name,
            "employee_code": emp.employee_code, "record": None, "incomplete_task_count": 0,
            "face_required": bool(get_setting(db, "attendance.face_required")), "face_enrolled": emp.face_descriptor is not None,
-           "rostered_today": rostered_today(db, emp, now), "geofence": work_area(db) is not None,
+           "rostered_today": rostered_today(db, emp, now), "geofence": fenced(db, "attendance"),
            "last_location_id": db.scalar(select(AttendanceRecord.location_id).where(AttendanceRecord.employee_id == emp.id).order_by(AttendanceRecord.check_in_at.desc()).limit(1))}
     if record:
         out["record"] = _serialize(record, now)

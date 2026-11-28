@@ -13,11 +13,16 @@ def distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * 6371000 * asin(sqrt(a))
 
 
-def enforce_work_area(db: Session, latitude: float | None, longitude: float | None, accuracy: float | None, action: str) -> float | None:
-    """Refuses a position outside the work area or too vague to trust, and returns the distance from its centre (none when no area is set)."""
-    area = work_area(db)
-    if not area:
+def fenced(db: Session, scope: str) -> bool:
+    """Whether the work area applies to this kind of work: an area is set and the manager has not switched it off for attendance, monitoring or checklists."""
+    return work_area(db) is not None and bool(get_setting(db, f"geofence.{scope}"))
+
+
+def enforce_work_area(db: Session, latitude: float | None, longitude: float | None, accuracy: float | None, action: str, scope: str) -> float | None:
+    """Refuses a position outside the work area or too vague to trust, and returns the distance from its centre (none when no area applies to this scope)."""
+    if not fenced(db, scope):
         return None
+    area = work_area(db)
     centre_lat, centre_lon, radius = area
     place = get_organization(db)["name"] or "the site"
     if latitude is None or longitude is None:

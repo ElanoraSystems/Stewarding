@@ -127,7 +127,7 @@ export function SettingsOrganization() {
             <CardTitle className="flex items-center gap-2"><MapPin aria-hidden className="h-4 w-4 text-brand" /> Work area</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <p className="text-sm text-ink-muted">People can check in and out, and record monitoring logs, only within this circle, at any of your locations. Leave it empty to allow it from anywhere.</p>
+            <p className="text-sm text-ink-muted">People can check in and out, and record monitoring logs, only within this circle, at any of your locations. Leave it empty to allow it from anywhere. Under Location check you can switch it off separately for check-in, monitoring and checklists.</p>
             <div className="grid gap-3 sm:grid-cols-3">
               <Field label="Latitude"><SignedNumberInput value={areaValue('latitude')} onChange={(v) => setArea((a) => ({ ...a, latitude: v }))} /></Field>
               <Field label="Longitude"><SignedNumberInput value={areaValue('longitude')} onChange={(v) => setArea((a) => ({ ...a, longitude: v }))} /></Field>
