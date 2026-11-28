@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..deps import current_user, permissions_of, scoped_locations
 from ..models import ChecklistInstance, ChecklistTask, ChecklistTemplate, Equipment, TemperatureReading, User
-from ..services import approvers
+from ..services import approvers, rush
 from ..services.monitoring import describe
 from ..services.reference import user_names
 from ..services.visibility import hidden_points, hidden_templates
@@ -37,14 +37,16 @@ def waiting_for_approval(user: User = Depends(current_user), db: Session = Depen
             stmt = stmt.where(ChecklistInstance.location_id.in_(allowed))
         if hidden := hidden_templates(db, user):
             stmt = stmt.where(ChecklistTemplate.id.not_in(hidden))
-        for inst, task, template in db.execute(stmt.order_by(ChecklistInstance.completed_at, ChecklistInstance.id).limit(LIMIT * 4)):
+        found = db.execute(stmt.order_by(ChecklistInstance.completed_at, ChecklistInstance.id).limit(LIMIT * 4)).all()
+        burst = rush.bursts(db, [row[0] for row in found])
+        for inst, task, template in found:
             if len(tasks) >= LIMIT:
                 break
             if not approvers.may_decide(user, template.approvers):
                 continue  # someone else is chosen to approve this checklist
             tasks.append({"id": inst.id, "description": inst.task_text or task.description, "checklist": template.name, "location_id": inst.location_id,
                           "local_date": inst.local_date.isoformat(), "done_by": names.get(inst.completed_by, ""), "done_at": inst.completed_at.isoformat() + "Z",
-                          "comment": inst.comment, "has_photo": bool(inst.evidence_path), "late_minutes": inst.late_minutes, "late_reason": inst.late_reason})
+                          "comment": inst.comment, "has_photo": bool(inst.evidence_path), "late_minutes": inst.late_minutes, "late_reason": inst.late_reason, "burst": burst.get(inst.id)})
     if "temp.review" in perms:
         stmt = (select(TemperatureReading, Equipment).join(Equipment, Equipment.id == TemperatureReading.equipment_id)
                 .where(TemperatureReading.reviewed_at.is_(None), TemperatureReading.rejected_at.is_(None), TemperatureReading.recorded_by != user.id))
@@ -59,5 +61,5 @@ def waiting_for_approval(user: User = Depends(current_user), db: Session = Depen
                 continue  # someone else is chosen to review this log
             readings.append({"id": reading.id, "equipment": eq.name, "stage": reading.stage, "value": describe(reading), "passed": reading.passed,
                              "location_id": reading.location_id, "done_by": names.get(reading.recorded_by, ""), "done_at": reading.recorded_at.isoformat() + "Z",
-                             "comment": reading.comment, "control": eq.control_level})
+                             "comment": reading.comment, "control": eq.control_level, "late_minutes": reading.late_minutes})
     return {"tasks": tasks, "readings": readings, "count": len(tasks) + len(readings)}

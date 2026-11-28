@@ -11,7 +11,7 @@ import { StatusBadge } from '@/components/ui/status-badge'
 import { EmptyState, SkeletonRows, Table, Td, Th } from '@/components/ui/table'
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
-import { fmtDateTime, label } from '@/lib/format'
+import { fmtDateTime, fmtLate, label } from '@/lib/format'
 import { useRun } from '@/lib/toast'
 import { qs, useApi } from '@/lib/useApi'
 import type { EquipmentItem } from '@/pages/MonitoringRecordForm'
@@ -42,6 +42,7 @@ interface Reading {
   reject_reason: string | null
   corrective_action: { status: string } | null
   capa?: { id: number; number: string } | null
+  late_minutes?: number | null
 }
 
 const SIZE = 15
@@ -151,6 +152,7 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
             </dl>
             <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
               {r.corrective_action && <StatusBadge status={r.corrective_action.status} />}
+              {r.late_minutes ? <Badge tone="warn">Late by {fmtLate(r.late_minutes)}</Badge> : null}
               {r.capa && <Link className="text-xs font-medium text-brand underline" to={`/capa?open=${r.capa.id}`}>{r.capa.number}</Link>}
               {approvalOf(r)}
             </div>
@@ -177,6 +179,7 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
               <Td>
                 <Badge tone={!r.passed ? 'critical' : r.warning ? 'warn' : 'ok'}>{!r.passed ? 'Fail' : r.warning ? 'Approaching limit' : 'Pass'}</Badge>
                 {r.corrective_action && <span className="ml-1"><StatusBadge status={r.corrective_action.status} /></span>}
+                {r.late_minutes ? <span className="ml-1"><Badge tone="warn">Late by {fmtLate(r.late_minutes)}</Badge></span> : null}
                 {r.capa && <Link className="ml-1 text-xs font-medium text-brand underline" to={`/capa?open=${r.capa.id}`}>{r.capa.number}</Link>}
               </Td>
               <Td>{r.recorded_by_name}</Td>

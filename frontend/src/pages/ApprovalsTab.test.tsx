@@ -30,6 +30,14 @@ describe('ApprovalsTab', () => {
     expect(mocks.api).toHaveBeenCalledWith('/checklists/instances/verify-many', { body: { instance_ids: [5], comment: 'Well done' } })
   })
 
+  it('flags tasks ticked in a burst and readings recorded late', () => {
+    const burst: Waiting = { ...waiting, tasks: [{ ...waiting.tasks[0], burst: { count: 12, minutes: 3 } }], readings: [{ ...waiting.readings[0], late_minutes: 185 }] }
+    render(<ApprovalsTab data={burst} loading={false} reload={() => {}} />)
+    expect(screen.getByText('Ticked in a burst: 12 tasks in 3 min')).toBeTruthy()
+    expect(screen.getByText(/1 ticked in a burst/)).toBeTruthy()
+    expect(screen.getByText(/Late by 3 h/)).toBeTruthy()
+  })
+
   it('rejects the selected logs with a reason', async () => {
     const user = userEvent.setup()
     render(<ApprovalsTab data={waiting} loading={false} reload={() => {}} />)

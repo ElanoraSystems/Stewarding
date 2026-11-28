@@ -188,6 +188,7 @@ class TemperatureReading(Base):
     rejected_by: Mapped[int | None] = mapped_column(ForeignKey("user.id"))  # a rejected reading must be recorded again
     rejected_at: Mapped[datetime | None] = mapped_column(DateTime)
     reject_reason: Mapped[str | None] = mapped_column(String(300))
+    late_minutes: Mapped[int | None] = mapped_column(Integer)  # how long after its time and the grace period a scheduled check was recorded; none when on time or not scheduled
 
 
 class CorrectiveAction(Base):

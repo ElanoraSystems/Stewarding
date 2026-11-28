@@ -15,6 +15,7 @@ from . import metrics
 from .traceability import CONDITIONS, GROUPS
 from .receipt_search import apply_search
 from .capa import groups as capa_groups
+from . import documents
 from .cleaning import groups as cleaning_groups
 from .pest import groups as pest_groups
 from .recall import recall_groups
@@ -25,7 +26,7 @@ from .settings import get_setting
 
 KINDS = {"monitoring": "Monitoring Record", "checklists": "Checklist Record", "checklist_chart": "Checklist Sign-off Sheet",
          "attendance": "Attendance Record", "attendance_sheet": "Employee Attendance Sheet", "receipts": "Receipts and Invoices", "movements": "Stock Issues and Movements",
-         "stock_cost": "Stock Cost Report", "stock_cost_category": "Stock Cost by Category", "inventory_detail": "Detailed Inventory Report", "lots": "Lot Register", "approvals": "Approval Decisions", "calibration": "Probe Calibration Record", "recall": "Lot Recall Trace", "capa": "CAPA Register", "cleaning": "Cleaning Schedule and Record", "pest": "Pest Control Log"}
+         "stock_cost": "Stock Cost Report", "stock_cost_category": "Stock Cost by Category", "inventory_detail": "Detailed Inventory Report", "lots": "Lot Register", "approvals": "Approval Decisions", "calibration": "Probe Calibration Record", "recall": "Lot Recall Trace", "capa": "CAPA Register", "cleaning": "Cleaning Schedule and Record", "pest": "Pest Control Log", "allergens": "Allergen Matrix", "certificates": "Certificates and Health Register"}
 STATUS_FILTERS = {"monitoring": ("passed", "failed", "awaiting"),
                   "checklists": ("pending", "completed", "pending_verification", "verified", "failed", "waived"),
                   "attendance": ("present", "late", "absent", "leave", "week_off"),
@@ -131,6 +132,9 @@ def _grid_rows(db: Session, eq: Equipment, readings: list[TemperatureReading], a
         tones["result"] = "bad" if failed else "ok"
         row["reference"] = next((r.reference for r in visit if r.reference), "")
         row["recorded_by"] = names.get(first.recorded_by, "")
+        row["late"] = _late_text(max((r.late_minutes or 0 for r in visit), default=0))
+        if row["late"]:
+            tones["late"] = "warn"
         rejected = next((r for r in visit if r.rejected_at), None)
         if rejected:
             row["approved_by"] = f"Rejected by {names.get(rejected.rejected_by, '')}: {rejected.reject_reason}"
@@ -149,7 +153,7 @@ def _grid_rows(db: Session, eq: Equipment, readings: list[TemperatureReading], a
         rows.append(row)
     columns = [("date", "Date"), ("time", "Time")] + [(f"c{sid}", label[sid]) for sid in checks] + [("result", "Result")]
     columns += [("reference", "Item / batch")] if any_reference else []
-    columns += [("recorded_by", "Recorded by"), ("approved_by", "Approved by"), ("corrective_action", "Corrective action")]
+    columns += ([("late", "Late by")] if any(r["late"] for r in rows) else []) + [("recorded_by", "Recorded by"), ("approved_by", "Approved by"), ("corrective_action", "Corrective action")]
     ranges = []
     for sid, r in checks.items():
         if r.value_type == "number":
@@ -234,7 +238,7 @@ def _monitoring_groups(db: Session, locations: list[Location], day_from: date, d
                     "date": when[:11], "time": when[12:], "time_out": out, "check": r.stage[:1].upper() + r.stage[1:].replace("_", " "), "measure": r.parameter,
                     "value": describe(r), "limits": _limits(r),
                     "result": "Pass" if r.passed else "FAIL", "reference": r.reference or "",
-                    "recorded_by": names.get(r.recorded_by, ""),
+                    "recorded_by": names.get(r.recorded_by, ""), "late": _late_text(r.late_minutes), **({"_tone": {"late": "warn"}} if r.late_minutes else {}),
                     "approved_by": f"Rejected by {names.get(r.rejected_by, '')}: {r.reject_reason}" if r.rejected_at
                     else f"{names.get(r.reviewed_by, '')} {_local(r.reviewed_at, loc.timezone)}".strip() if r.reviewed_at else "Awaiting approval",
                     "corrective_action": taken, "probe": probes.get(r.probe_id, "")})
@@ -245,6 +249,8 @@ def _monitoring_groups(db: Session, locations: list[Location], day_from: date, d
                 ("corrective_action", "Corrective action")]
             if probes:  # only logs that name a thermometer carry the column
                 columns.insert(-3, ("probe", "Probe"))
+            if any(r["late"] for r in rows):  # nothing was late, so no empty column
+                columns.insert(-3, ("late", "Late by"))
             groups.append({
                 "title": f"{loc.name} - {eq.name} ({eq.code}){' - ' + LEVEL_LABEL[eq.control_level] if eq.control_level in LEVEL_LABEL else ''}",
                 "meta": [("Location", loc.name), ("Monitoring point", f"{eq.name} ({eq.code})"), ("Type", eq.kind), *([("Control level", LEVEL_NAME[eq.control_level])] if eq.control_level in LEVEL_NAME else [])],
@@ -826,6 +832,10 @@ def build_record(db: Session, now: datetime, scope: set[int] | None, kind: str, 
         groups = _calibration_groups(db, locations, day_from, day_to, f.status)
     elif kind == "cleaning":
         groups = cleaning_groups(db, locations, day_from, day_to, now.date())
+    elif kind == "allergens":
+        groups = documents.dish_groups(db)
+    elif kind == "certificates":
+        groups = documents.groups(db, day_from, day_to)
     elif kind == "pest":
         groups = pest_groups(db, locations, day_from, day_to)
     elif kind == "capa":
