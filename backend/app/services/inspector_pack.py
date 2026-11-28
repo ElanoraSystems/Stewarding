@@ -115,6 +115,8 @@ def build_pack(db: Session, now: datetime, scope: set[int] | None, day_from: dat
     if can_see_lots:
         chapters.append(("Lot register", record("lots"), "No lots were received in this period."))
     chapters += [("CAPA register (corrective and preventive actions)", record("capa"), "No corrective or preventive actions were raised in this period."),
+                 ("Allergen matrix", record("allergens"), "No dishes have been entered."),
+                 ("Certificates and health register", record("certificates"), "No certificates or exclusions recorded."),
                  ("Cleaning schedule and record", record("cleaning"), "No cleaning checklists are set up."),
                  ("Pest control log", record("pest"), "No pest-control visits or sightings in this period.")]
     groups, contents, total = [], [], 0

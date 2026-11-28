@@ -19,6 +19,7 @@ interface Supplier {
   phone: string | null
   email: string | null
   active: boolean
+  documents?: { status: 'expired' | 'due_soon' | 'ok' | 'no_expiry'; status_label: string; expires_on: string | null } | null
 }
 
 const BLANK = { id: null as number | null, name: '', contact: '', phone: '', email: '' }
@@ -72,7 +73,7 @@ export function SettingsSuppliers() {
               key={s.id}
               title={s.name}
               inactive={!s.active}
-              badges={<Badge tone={s.active ? 'ok' : 'neutral'}>{s.active ? 'Active' : 'Inactive'}</Badge>}
+              badges={<><Badge tone={s.active ? 'ok' : 'neutral'}>{s.active ? 'Active' : 'Inactive'}</Badge>{s.documents && s.documents.status !== 'no_expiry' && <Badge tone={s.documents.status === 'expired' ? 'critical' : s.documents.status === 'due_soon' ? 'warn' : 'ok'}>{s.documents.status === 'ok' ? 'Certificates in date' : s.documents.status === 'expired' ? 'Certificate expired' : 'Certificate expires soon'}</Badge>}</>}
               facts={[]}
               actions={[
                 { label: 'Edit', icon: Pencil, onClick: () => setForm({ id: s.id, name: s.name, contact: s.contact ?? '', phone: s.phone ?? '', email: s.email ?? '' }) },

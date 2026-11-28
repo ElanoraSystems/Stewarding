@@ -24,7 +24,9 @@ import { SettingsPage } from '@/pages/SettingsPage'
 import { TasksPage } from '@/pages/TasksPage'
 import { StockMovementsPage } from '@/pages/StockMovementsPage'
 import { CalibrationPage } from '@/pages/CalibrationPage'
+import { AllergenPage } from '@/pages/AllergenPage'
 import { CapaPage } from '@/pages/CapaPage'
+import { CompliancePage } from '@/pages/CompliancePage'
 import { PestPage } from '@/pages/PestPage'
 import { MonitoringPage } from '@/pages/MonitoringPage'
 import { TrainingCoursePage } from '@/pages/training/TrainingCoursePage'
@@ -53,6 +55,8 @@ export default function App() {
         <Route path="calibration" element={<RequireModule module="calibration"><CalibrationPage /></RequireModule>} />
         <Route path="capa" element={<RequireModule module="capa"><CapaPage /></RequireModule>} />
         <Route path="pest" element={<RequireModule module="pest"><PestPage /></RequireModule>} />
+        <Route path="allergens" element={<RequireModule module="allergens"><AllergenPage /></RequireModule>} />
+        <Route path="compliance" element={<RequireModule module="compliance"><CompliancePage /></RequireModule>} />
         <Route path="temperature" element={<Navigate to="/monitoring" replace />} />
         <Route path="equipment" element={<Navigate to="/settings/monitoring" replace />} />
         <Route path="inventory" element={<RequireModule module="inventory"><InventoryPage /></RequireModule>} />

@@ -179,6 +179,18 @@ def due_checks(db: Session, equipment: list[Equipment], now: datetime) -> list[d
     return out
 
 
+def late_minutes_for(db: Session, eq: Equipment, sched: EquipmentSchedule, now: datetime) -> int | None:
+    """How long after its time and the grace period a scheduled check is being recorded; none when it is on time, on demand, or a time in or out."""
+    if sched.timing == "manual" or sched.phase in ("start", "finish"):
+        return None
+    grace = get_setting(db, "temp.due_grace_minutes")
+    location = db.get(Location, eq.location_id)
+    tz, day = location.timezone, timeutil.local_date(now, location.timezone)
+    started = [s for s in expected_slots(sched, db.get(Shift, sched.shift_id) if sched.shift_id else None, tz, day) if s - timedelta(minutes=grace) <= now]
+    late = (now - started[-1]).total_seconds() / 60 - grace if started else 0
+    return int(late) if late >= 1 else None
+
+
 def already_recorded(db: Session, eq: Equipment, sched: EquipmentSchedule, now: datetime) -> bool:
     """Whether the check's current scheduled time already has a reading; on-demand checks and both halves of a time in / time out log never do:
     every item defrosted or cooled is its own entry, however many there are in a day."""
