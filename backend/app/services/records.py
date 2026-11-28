@@ -15,6 +15,8 @@ from . import metrics
 from .traceability import CONDITIONS, GROUPS
 from .receipt_search import apply_search
 from .capa import groups as capa_groups
+from .cleaning import groups as cleaning_groups
+from .pest import groups as pest_groups
 from .recall import recall_groups
 from .costing import MEASURES, category_rows, cost_report
 from .monitoring import LEVEL_LABEL, LEVEL_NAME, describe
@@ -23,7 +25,7 @@ from .settings import get_setting
 
 KINDS = {"monitoring": "Monitoring Record", "checklists": "Checklist Record", "checklist_chart": "Checklist Sign-off Sheet",
          "attendance": "Attendance Record", "attendance_sheet": "Employee Attendance Sheet", "receipts": "Receipts and Invoices", "movements": "Stock Issues and Movements",
-         "stock_cost": "Stock Cost Report", "stock_cost_category": "Stock Cost by Category", "inventory_detail": "Detailed Inventory Report", "lots": "Lot Register", "approvals": "Approval Decisions", "calibration": "Probe Calibration Record", "recall": "Lot Recall Trace", "capa": "CAPA Register"}
+         "stock_cost": "Stock Cost Report", "stock_cost_category": "Stock Cost by Category", "inventory_detail": "Detailed Inventory Report", "lots": "Lot Register", "approvals": "Approval Decisions", "calibration": "Probe Calibration Record", "recall": "Lot Recall Trace", "capa": "CAPA Register", "cleaning": "Cleaning Schedule and Record", "pest": "Pest Control Log"}
 STATUS_FILTERS = {"monitoring": ("passed", "failed", "awaiting"),
                   "checklists": ("pending", "completed", "pending_verification", "verified", "failed", "waived"),
                   "attendance": ("present", "late", "absent", "leave", "week_off"),
@@ -822,6 +824,10 @@ def build_record(db: Session, now: datetime, scope: set[int] | None, kind: str, 
         groups = _monitoring_groups(db, locations, day_from, day_to, f.equipment_id, f.status, f.equipment_kind, f.layout)
     elif kind == "calibration":
         groups = _calibration_groups(db, locations, day_from, day_to, f.status)
+    elif kind == "cleaning":
+        groups = cleaning_groups(db, locations, day_from, day_to, now.date())
+    elif kind == "pest":
+        groups = pest_groups(db, locations, day_from, day_to)
     elif kind == "capa":
         groups = capa_groups(db, locations, day_from, day_to, f.status)
     elif kind == "recall":  # one lot by its code (q), or every delivery from a supplier in the period

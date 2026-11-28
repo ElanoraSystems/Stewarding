@@ -83,6 +83,7 @@ MODULES = [
     ("monitoring", "Monitoring", "temp.view"),
     ("calibration", "Probe Calibration", "temp.view"),
     ("capa", "CAPA Log", "temp.review"),
+    ("pest", "Pest Control", "checklist.view"),
     ("equipment", "Monitoring Setup", "equipment.view"),
     ("inventory", "Inventory", "inventory.module"),
     ("stock-movements", "Stock Movements & Transfers", "stock.transfer"),

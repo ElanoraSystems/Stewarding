@@ -1,5 +1,5 @@
 import {
-  ArrowLeftRight, Bell, CalendarDays, ChartColumn, ClipboardCheck, Clock, Gauge, GraduationCap, LayoutDashboard, LogIn, Package,
+  ArrowLeftRight, Bell, Bug, CalendarDays, ChartColumn, ClipboardCheck, Clock, Gauge, GraduationCap, LayoutDashboard, LogIn, Package,
   Menu, Moon, PanelLeftClose, PanelLeftOpen, QrCode, ScrollText, Settings, ShieldAlert, Sun, Thermometer, TriangleAlert, Users, Wrench, X,
   type LucideIcon,
 } from 'lucide-react'
@@ -29,6 +29,7 @@ const ICONS: Record<string, LucideIcon> = {
   monitoring: Thermometer,
   calibration: Gauge,
   capa: ShieldAlert,
+  pest: Bug,
   equipment: Wrench,
   inventory: Package,
   'stock-movements': ArrowLeftRight,
@@ -45,7 +46,7 @@ const GROUPS: { title: string; keys: string[] }[] = [
   { title: 'Overview', keys: ['dashboard', 'tasks'] },
   { title: 'People', keys: ['check-in', 'my-schedule', 'employees', 'attendance', 'roster', 'training'] },
   { title: 'Daily operations', keys: ['checklists'] },
-  { title: 'Food safety', keys: ['monitoring', 'calibration', 'capa', 'traceability'] },
+  { title: 'Food safety', keys: ['monitoring', 'calibration', 'capa', 'pest', 'traceability'] },
   { title: 'Stock', keys: ['inventory', 'stock-movements', 'breakage'] },
   { title: 'Insights and admin', keys: ['reports', 'settings', 'audit'] },
 ]

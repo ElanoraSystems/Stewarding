@@ -25,6 +25,7 @@ import { TasksPage } from '@/pages/TasksPage'
 import { StockMovementsPage } from '@/pages/StockMovementsPage'
 import { CalibrationPage } from '@/pages/CalibrationPage'
 import { CapaPage } from '@/pages/CapaPage'
+import { PestPage } from '@/pages/PestPage'
 import { MonitoringPage } from '@/pages/MonitoringPage'
 import { TrainingCoursePage } from '@/pages/training/TrainingCoursePage'
 import { TrainingPage } from '@/pages/training/TrainingPage'
@@ -51,6 +52,7 @@ export default function App() {
         <Route path="monitoring" element={<RequireModule module="monitoring"><MonitoringPage /></RequireModule>} />
         <Route path="calibration" element={<RequireModule module="calibration"><CalibrationPage /></RequireModule>} />
         <Route path="capa" element={<RequireModule module="capa"><CapaPage /></RequireModule>} />
+        <Route path="pest" element={<RequireModule module="pest"><PestPage /></RequireModule>} />
         <Route path="temperature" element={<Navigate to="/monitoring" replace />} />
         <Route path="equipment" element={<Navigate to="/settings/monitoring" replace />} />
         <Route path="inventory" element={<RequireModule module="inventory"><InventoryPage /></RequireModule>} />

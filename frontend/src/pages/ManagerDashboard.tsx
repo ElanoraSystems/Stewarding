@@ -1,4 +1,4 @@
-import { AlertTriangle, CalendarCheck, ClipboardCheck, ClipboardList, Clock, Coffee, HeartCrack, LogIn, Package, PackageMinus, Thermometer, TriangleAlert, UserX, Wrench } from 'lucide-react'
+import { AlertTriangle, CalendarCheck, ClipboardCheck, ClipboardList, Clock, Coffee, HeartCrack, LogIn, Package, PackageMinus, ShieldAlert, Thermometer, TriangleAlert, UserX, Wrench } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { greeting, HeroCard } from '@/components/HeroCard'
@@ -37,6 +37,7 @@ interface Dashboard {
     monitoring_checks: { done: number; due: number }
     failed_checks: number
     equipment_attention: number
+    capa?: { open: number; overdue: number; awaiting_check: number }
     inventory: { qty: number; value: number }
     off_today: number
     low_stock_items: number
@@ -114,7 +115,7 @@ export function ManagerDashboard() {
   const k = data?.kpis
   const show = (section: string) => data?.sections?.includes(section) ?? true
   const approves = (kind: string) => data?.approvals?.includes(kind) ?? true
-  const urgent = k && (k.failed_checks > 0 || k.overdue_tasks > 0 || k.equipment_attention > 0)
+  const urgent = k && (k.failed_checks > 0 || k.overdue_tasks > 0 || k.equipment_attention > 0 || (k.capa?.overdue ?? 0) > 0)
 
   return (
     <div className="space-y-5">
@@ -168,6 +169,7 @@ export function ManagerDashboard() {
             {k.failed_checks > 0 && <li><Link className="underline" to="/monitoring">{k.failed_checks} failed check(s) today</Link></li>}
             {k.overdue_tasks > 0 && <li><Link className="underline" to="/checklists?view=overdue">{k.overdue_tasks} overdue task(s)</Link></li>}
             {k.equipment_attention > 0 && <li><Link className="underline" to="/equipment">{k.equipment_attention} monitoring point(s) need attention</Link></li>}
+            {(k.capa?.overdue ?? 0) > 0 && <li><Link className="underline" to="/capa">{k.capa?.overdue} CAPA(s) past their due date</Link></li>}
           </ul>
         </div>
       )}
@@ -201,6 +203,7 @@ export function ManagerDashboard() {
             <KpiCard icon={Thermometer} label="Checks recorded today" value={`${k.monitoring_checks.done} / ${k.monitoring_checks.due}`} />
             <KpiCard icon={TriangleAlert} label="Failed checks today" value={k.failed_checks} tone={k.failed_checks ? 'critical' : 'default'} />
             <KpiCard icon={Wrench} label="Points needing attention" value={k.equipment_attention} tone={k.equipment_attention ? 'warn' : 'default'} />
+            {k.capa && <KpiCard icon={ShieldAlert} label="CAPAs still open" value={k.capa.open} tone={k.capa.overdue ? 'critical' : k.capa.awaiting_check ? 'warn' : 'default'} />}
           </KpiGroup>)}
           {(show('stock') || show('breakage')) && (
           <KpiGroup title="Stock and breakage" link="/stock-movements">

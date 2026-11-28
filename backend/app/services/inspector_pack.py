@@ -7,7 +7,7 @@ from datetime import date, datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..models import (ChecklistInstance, CorrectiveAction, Employee, EmployeeLocation, Equipment, Location, Probe, ProbeCalibration,
+from ..models import (Capa, PestLog, ChecklistInstance, CorrectiveAction, Employee, EmployeeLocation, Equipment, Location, Probe, ProbeCalibration,
                       TemperatureReading, TrainingAssignment, TrainingCourse)
 from .checklists import OPEN
 from .monitoring import LEVEL_NAME, describe
@@ -75,6 +75,9 @@ def _summary(db: Session, locations: list[Location], day_from: date, day_to: dat
                                      .where(TemperatureReading.location_id.in_(ids), TemperatureReading.recorded_at >= start, TemperatureReading.recorded_at < end))),
             ("Probe calibration checks", n(select(func.count(ProbeCalibration.id)).join(Probe, Probe.id == ProbeCalibration.probe_id)
                                            .where(Probe.location_id.in_(ids), ProbeCalibration.calibrated_at >= start, ProbeCalibration.calibrated_at < end))),
+            ("CAPAs raised", n(select(func.count(Capa.id)).where(Capa.location_id.in_(ids), Capa.raised_at >= start, Capa.raised_at < end, Capa.status != "void"))),
+            ("CAPAs not yet closed", n(select(func.count(Capa.id)).where(Capa.location_id.in_(ids), Capa.status.in_(("open", "in_progress", "awaiting_check"))))),
+            ("Pest sightings", n(select(func.count(PestLog.id)).where(PestLog.location_id.in_(ids), PestLog.kind == "sighting", PestLog.logged_on >= day_from, PestLog.logged_on <= day_to))),
             ("Checklist tasks done late", n(tasks.where(ChecklistInstance.late_minutes > 0))),
             ("Checklist tasks missed (never done)", n(tasks.where(ChecklistInstance.status.in_(OPEN + ("overdue",)), ChecklistInstance.local_date < now.date())))]
     return {"title": "Summary of the period", "meta": [], "columns": [("measure", "What"), ("count", "How many")],
@@ -111,6 +114,9 @@ def build_pack(db: Session, now: datetime, scope: set[int] | None, day_from: dat
         chapters.append(("Staff training", training, ""))
     if can_see_lots:
         chapters.append(("Lot register", record("lots"), "No lots were received in this period."))
+    chapters += [("CAPA register (corrective and preventive actions)", record("capa"), "No corrective or preventive actions were raised in this period."),
+                 ("Cleaning schedule and record", record("cleaning"), "No cleaning checklists are set up."),
+                 ("Pest control log", record("pest"), "No pest-control visits or sightings in this period.")]
     groups, contents, total = [], [], 0
     for number, (title, found, none) in enumerate(chapters, 1):
         heading = f"{number}. {title}"
