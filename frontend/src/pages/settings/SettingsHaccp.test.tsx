@@ -15,7 +15,7 @@ const plan = {
 }
 const versions = [{ version: 2, current: true, saved_at: '2026-11-27T10:00:00Z', by: 'Ashfaque', note: 'Added fish' }, { version: 1, current: false, saved_at: '2026-11-01T10:00:00Z', by: 'Ashfaque', note: 'First version' }]
 
-vi.mock('@/lib/api', () => ({ api: vi.fn(async (path: string, init: { method?: string; body?: Record<string, unknown> }) => { mocks.calls.push({ path, init }); return {} }) }))
+vi.mock('@/lib/api', () => ({ api: vi.fn(async (path: string, init: { method?: string; body?: Record<string, unknown> }) => { mocks.calls.push({ path, init }); return path.startsWith('/haccp/plan/compare') ? { from: 1, to: 2, count: 2, changes: [{ title: 'Plan details', lines: ['Plan owner changed from "A" to "B"'] }, { title: 'Hot food', lines: ['Step added: Resting'] }] } : {} }) }))
 vi.mock('@/lib/auth', () => ({ useAuth: () => ({ me: { permissions: mocks.perms } }) }))
 vi.mock('@/lib/download', () => ({ downloadFile: vi.fn(async (path: string) => { mocks.downloads.push(path); return true }) }))
 vi.mock('@/lib/toast', () => ({ useRun: () => async (action: () => Promise<unknown>) => { await action(); return true }, useToast: () => vi.fn() }))
@@ -97,12 +97,32 @@ describe('SettingsHaccp', () => {
   it('lists every version, prints an earlier one, and restores it only after a confirmation', async () => {
     const user = userEvent.setup()
     render(<SettingsHaccp />)
-    expect(screen.getByText('Version 1')).toBeTruthy()
+    expect(screen.getByText('Version 1', { selector: 'span.font-medium' })).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Download version 1 as PDF' }))
     expect(mocks.downloads[0]).toContain('version=1')
     await user.click(screen.getByRole('button', { name: 'Restore version 1' }))
     expect(mocks.calls).toHaveLength(0)
     await user.click(screen.getByRole('button', { name: 'Yes, restore' }))
     expect(mocks.calls[0]).toMatchObject({ path: '/haccp/plan/versions/1/restore', init: { method: 'POST' } })
+  })
+
+  it('shows what changed between two versions in sentences', async () => {
+    const user = userEvent.setup()
+    render(<SettingsHaccp />)
+    await user.click(screen.getByRole('button', { name: 'Show what changed' }))
+    expect(mocks.calls.at(-1)?.path).toContain('/haccp/plan/compare')
+    expect(screen.getByText('2 changes from version 1 to version 2.')).toBeTruthy()
+    expect(screen.getByText('Step added: Resting')).toBeTruthy()
+  })
+
+  it('marks a step as a CCP from the decision tree and notes the answers in the hazard basis', async () => {
+    const user = userEvent.setup()
+    render(<SettingsHaccp />)
+    await user.click(screen.getAllByRole('button', { name: 'Decide CCP' })[0])
+    await user.click(screen.getByRole('button', { name: 'Yes' }))
+    await user.click(screen.getByRole('button', { name: 'Yes' }))
+    await user.click(screen.getByRole('button', { name: 'Mark the step as CCP' }))
+    expect((screen.getByLabelText('Control level of Hot food step 1') as HTMLSelectElement).value).toBe('CCP')
+    expect((screen.getByLabelText('Hot food step 1 basis 1') as HTMLInputElement).value).toContain('Decision tree: Q1 yes, Q2 yes: CCP.')
   })
 })

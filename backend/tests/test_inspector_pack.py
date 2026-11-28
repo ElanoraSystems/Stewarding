@@ -73,3 +73,12 @@ def test_training_chapter_lists_certificates_when_someone_finished_a_course(clie
     assert group["rows"][0]["certificate"] == "CERT-1" and group["rows"][0]["course"] == "Food hygiene level 2"
     assert any(c.endswith("Staff training") for c in doc["contents"])
     assert client.get(URL, headers=login(MGR)).content.startswith(b"%PDF")
+
+
+def test_the_pack_ends_with_the_current_haccp_plan(client, login, db, clock):
+    doc = pack_doc(db)
+    chapters = [g["chapter"] for g in doc["groups"] if g.get("chapter")]
+    assert chapters[-1].endswith("HACCP plan (version 1)")
+    titles = [g["title"] for g in doc["groups"]]
+    assert "Plan details" in titles and "Revision history" in titles and not any(t.startswith("1. Plan") for t in titles)
+    assert any(g.get("flow") is not None for g in doc["groups"])

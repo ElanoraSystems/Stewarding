@@ -2,6 +2,7 @@
 
 Every chapter reuses a record from records.py (the same rows as Reports); only the summary, the corrective actions and the training table are built here.
 """
+import re
 from datetime import date, datetime
 
 from sqlalchemy import func, select
@@ -84,6 +85,14 @@ def _summary(db: Session, locations: list[Location], day_from: date, day_to: dat
             "rows": [{"measure": m, "count": c} for m, c in rows], "totals": []}
 
 
+def _plan_groups(db: Session, now: datetime, scope: set[int] | None, location_id: int | None, prepared_by: str) -> tuple[str, list[dict]]:
+    """The current HACCP plan as the pack's last chapter: its details, flows, hazard analysis, control points and revisions, without the plan's own numbering."""
+    from . import haccp
+
+    doc = haccp.build_plan(db, now, scope, location_id, prepared_by)
+    return doc["period"]["label"].lower(), [{**g, "title": re.sub(r"^\d+\. ", "", g["title"])} for g in doc["groups"]]
+
+
 def _level_rank(group: dict) -> int:
     level = dict(group["meta"]).get("Control level")
     return 0 if level == LEVEL_NAME["ccp"] else 1 if level == LEVEL_NAME["oprp"] else 2
@@ -117,6 +126,8 @@ def build_pack(db: Session, now: datetime, scope: set[int] | None, day_from: dat
     chapters += [("CAPA register (corrective and preventive actions)", record("capa"), "No corrective or preventive actions were raised in this period."),
                  ("Cleaning schedule and record", record("cleaning"), "No cleaning checklists are set up."),
                  ("Pest control log", record("pest"), "No pest-control visits or sightings in this period.")]
+    plan = _plan_groups(db, now, scope, location_id, prepared_by)
+    chapters.append((f"HACCP plan ({plan[0]})", plan[1], ""))
     groups, contents, total = [], [], 0
     for number, (title, found, none) in enumerate(chapters, 1):
         heading = f"{number}. {title}"

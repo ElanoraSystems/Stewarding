@@ -69,6 +69,58 @@ def content_of(db: Session, version: int | None) -> tuple[dict, int]:
     return _upgraded(old.content), version
 
 
+TEXTS = (("owner", "Plan owner"), ("team", "HACCP team"), ("scope", "Scope"), ("products", "Products and intended use"), ("review", "Review of the plan"))
+
+
+def _said(text: str) -> str:
+    text = " ".join((text or "").split())
+    return f'"{text[:120]}{"..." if len(text) > 120 else ""}"' if text else "empty"
+
+
+def _step_changes(old: dict, new: dict) -> list[str]:
+    name, lines = new["name"], []
+    for key, label in (("kind", "type"), ("control", "control level"), ("no_action", "what happens on No"), ("no_hazard", "reason for no hazard")):
+        if old[key] != new[key]:
+            lines.append(f"{name}: {label} changed from {_said(old[key] or 'none')} to {_said(new[key] or 'none')}")
+    oh, nh = {h["hazard"]: h for h in old["hazards"]}, {h["hazard"]: h for h in new["hazards"]}
+    lines += [f"{name}: hazard added: {_said(h)}" for h in nh if h not in oh] + [f"{name}: hazard removed: {_said(h)}" for h in oh if h not in nh]
+    for h in nh.keys() & oh.keys():
+        for key, label in (("significant", "significance"), ("control", "control measure"), ("basis", "basis"), ("kind", "type")):
+            if oh[h][key] != nh[h][key]:
+                shown = (lambda v: ("significant" if v else "not significant") if key == "significant" else _said(v))
+                lines.append(f"{name}: {label} of hazard {_said(h)} changed from {shown(oh[h][key])} to {shown(nh[h][key])}")
+    return lines
+
+
+def _process_changes(old: dict, new: dict) -> list[str]:
+    lines = [f"{label} changed from {_said(old.get(key))} to {_said(new.get(key))}" for key, label in (("references", "Reference texts"), ("confirmed_on", "Flow confirmed on"), ("confirmed_by", "Flow confirmed by"))
+             if (old.get(key) or "") != (new.get(key) or "")]
+    os_, ns = {s["name"]: s for s in old["steps"]}, {s["name"]: s for s in new["steps"]}
+    lines += [f"Step added: {n}" for n in ns if n not in os_] + [f"Step removed: {n}" for n in os_ if n not in ns]
+    for n in [n for n in ns if n in os_]:
+        lines += _step_changes(os_[n], ns[n])
+    kept_old, kept_new = [n for n in os_ if n in ns], [n for n in ns if n in os_]
+    if kept_old != kept_new:
+        lines.append("Steps were put in a different order")
+    return lines
+
+
+def compare(old: dict, new: dict) -> list[dict]:
+    """What changed between two versions of the plan, in plain sentences grouped by the part of the plan: details, then each process."""
+    groups = []
+    details = [f"{label} changed from {_said(old[key])} to {_said(new[key])}" for key, label in TEXTS if (old[key] or "").strip() != (new[key] or "").strip()]
+    if details:
+        groups.append({"title": "Plan details", "lines": details})
+    po, pn = {p["name"]: p for p in old["processes"]}, {p["name"]: p for p in new["processes"]}
+    for name, process in pn.items():
+        if name not in po:
+            groups.append({"title": name, "lines": [f"New process with {len(process['steps'])} steps"]})
+        elif lines := _process_changes(po[name], process):
+            groups.append({"title": name, "lines": lines})
+    groups += [{"title": name, "lines": ["Process removed"]} for name in po if name not in pn]
+    return groups
+
+
 def _limit(c: EquipmentSchedule) -> str:
     if c.value_type == "yes_no":
         return "Must be Yes"
