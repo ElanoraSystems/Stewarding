@@ -14,7 +14,7 @@ from ..models import (ApprovalRecord, CorrectiveAction, Employee, Equipment, Equ
                       TemperatureReading, User)
 from ..pagination import paginate, row
 from ..permissions import MANAGER, SUPERVISOR
-from ..services import approvers, calibration
+from ..services import approvers, calibration, capa
 from ..services.notify import notify, recipients
 from ..services.scan import require_scan
 from ..services.settings import get_setting
@@ -151,7 +151,8 @@ def _serialize_readings(db: Session, readings: list[TemperatureReading], names: 
     actions = _latest_actions(db, [r.id for r in readings])
     lots = _lots_of(db, [r.id for r in readings])
     opened = _opened_at(db, readings)
-    out = [_serialize_reading(db, r, names, actions, lots[r.id]) for r in readings]
+    links = capa.by_reading(db, readings)
+    out = [_serialize_reading(db, r, names, actions, lots[r.id], links) for r in readings]
     for reading, item in zip(readings, out):
         started = opened.get(reading.start_reading_id) if reading.start_reading_id else None
         item["open_minutes"] = int((reading.recorded_at - started).total_seconds() // 60) if started else None
@@ -159,7 +160,7 @@ def _serialize_readings(db: Session, readings: list[TemperatureReading], names: 
 
 
 def _serialize_reading(db: Session, reading: TemperatureReading, names: dict[int, str],
-                       actions: dict[int, CorrectiveAction] | None = None, lots: list[dict] | None = None) -> dict:
+                       actions: dict[int, CorrectiveAction] | None = None, lots: list[dict] | None = None, links: dict[int, dict] | None = None) -> dict:
     out = row(reading, *READING_FIELDS)
     out["probe"] = db.scalar(select(Probe.code).where(Probe.id == reading.probe_id)) if reading.probe_id else None
     out["lots"] = lots if lots is not None else _lots_of(db, [reading.id])[reading.id]
@@ -169,6 +170,7 @@ def _serialize_reading(db: Session, reading: TemperatureReading, names: dict[int
     out["display"] = describe(reading)
     action = actions.get(reading.id) if actions is not None else _latest_action(db, reading.id)
     out["corrective_action"] = row(action, *ACTION_FIELDS) if action else None
+    out["capa"] = (links if links is not None else capa.by_reading(db, [reading])).get(reading.id)  # the CAPA this failure belongs to, if any
     return out
 
 
@@ -365,7 +367,9 @@ def _open_failure(db: Session, user: User, eq: Equipment, reading: TemperatureRe
            f"Failed {LEVEL_LABEL.get(eq.control_level, '') + ' ' if LEVEL_LABEL.get(eq.control_level) else ''}check: {eq.name} ({reading.stage}) {describe(reading)}",
            key=f"temp_fail:{reading.id}", body=f"{limits}. Corrective action and retest required.",
            priority="critical", location_id=eq.location_id, link="/monitoring", requires_ack=True)
-    if failure_count(db, eq.id, now) >= get_setting(db, "temp.repeat_failure_count"):
+    repeated = failure_count(db, eq.id, now) >= get_setting(db, "temp.repeat_failure_count")
+    capa.open_for_failure(db, eq, reading, now, repeated, text.strip() if has_text else "")
+    if repeated:
         notify(db, approvers.audience(db, eq, recipients(db, eq.location_id, MANAGER, SUPERVISOR, category="monitoring")), "equipment_maintenance",
                f"Repeated failures: {eq.name} needs review",
                key=f"maint:{eq.id}:{now.date().isoformat()}", priority="high", location_id=eq.location_id,
@@ -546,13 +550,14 @@ def _action_for(db: Session, user: User, action_id: int) -> tuple[CorrectiveActi
 @router.post("/corrective-actions/{action_id}/action")
 def record_action(action_id: int, body: ActionIn, user: User = Depends(require("temp.record")),
                   db: Session = Depends(get_db)):
-    action, _ = _action_for(db, user, action_id)
+    action, reading = _action_for(db, user, action_id)
     if action.status != "action_required":
         raise HTTPException(status.HTTP_409_CONFLICT, f"Action is {action.status}")
     now = timeutil.utc_now()
     action.action, action.taken_by, action.taken_at = body.action.strip(), user.id, now
     action.status = "retest_due"
     action.retest_due_at = now + timedelta(minutes=get_setting(db, "temp.retest_minutes"))
+    capa.add_action(db, reading, body.action)
     db.commit()
     return row(action, *ACTION_FIELDS)
 
