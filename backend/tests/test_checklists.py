@@ -1,5 +1,7 @@
+import io
 from datetime import date, datetime, time, timedelta
 
+from PIL import Image
 from sqlalchemy import select
 
 from app.models import AuditLog, ChecklistInstance, ChecklistTask, Location, Notification
@@ -9,7 +11,16 @@ from app.services import starter
 MGR = "manager@example.test"
 STEWARD = "steward.mk@example.test"
 SUP = "sup.mk@example.test"
-PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+
+
+def real_png(size=(4, 4)) -> bytes:
+    """A small genuine picture: uploads are re-encoded, so a file with only a picture's first bytes is refused."""
+    out = io.BytesIO()
+    Image.new("RGB", size, "white").save(out, "PNG")
+    return out.getvalue()
+
+
+PNG = real_png()
 
 
 def loc_id(db, code):

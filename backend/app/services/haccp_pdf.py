@@ -266,8 +266,8 @@ def haccp_to_pdf(doc: dict) -> bytes:
             steps = group["flow"]
             if not steps:
                 story.append(Paragraph(f"<i>{_esc(group.get('empty', ''))}</i>", st["small"]))
-            pages = -(-len(steps) // 20)
-            size = -(-(-(-len(steps) // pages)) // 5) * 5  # evenly over the pages it needs, whole rows of five
+            pages = max(1, -(-len(steps) // 20))  # a process with no steps still needs its heading
+            size = max(5, -(-(-(-len(steps) // pages)) // 5) * 5)  # evenly over the pages it needs, whole rows of five
             for n in range(0, len(steps), size):
                 if n:
                     story += [PageBreak(), Paragraph(_esc(f"{sub or label} (continued)"), st["sub"]), Spacer(1, 8)]

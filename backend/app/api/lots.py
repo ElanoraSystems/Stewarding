@@ -12,6 +12,7 @@ from ..audit import audit
 from ..services.deletion import delete_if_unused
 from ..db import get_db
 from ..deps import check_location, current_user, permissions_of, require, scoped_locations
+from ..updates import changes
 from ..models import (Employee, Equipment, FoodItem, Location, Lot, LotEvent, LotLink, PortionName, ReadingLot, Setting, ShelfLifeRule, Supplier,
                       TemperatureReading, User)
 from ..pagination import iso, paginate
@@ -306,7 +307,7 @@ def update_food_item(item_id: int, body: FoodItemUpdate, user: User = Depends(re
     item = db.get(FoodItem, item_id)
     if not item:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Food item not found")
-    data = body.model_dump(exclude_unset=True)
+    data = changes(body, FoodItem)
     if "name" in data:
         data["name"] = " ".join(data["name"].split())
         if not _name_free(db, data["name"], item.id):
@@ -360,7 +361,7 @@ def update_portion_name(portion_id: int, body: PortionNameUpdate, user: User = D
     portion = db.get(PortionName, portion_id)
     if not portion:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Portion name not found")
-    data = body.model_dump(exclude_unset=True)
+    data = changes(body, PortionName)
     if "name" in data:
         data["name"] = " ".join(data["name"].split())
         if _portion_taken(db, data["name"], portion.id):

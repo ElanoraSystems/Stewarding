@@ -15,6 +15,7 @@ from ..services.deletion import delete_if_unused
 from ..services.images import thumbnail_jpeg
 from ..db import get_db
 from ..deps import check_location, permissions_of, require, scoped_locations
+from ..updates import changes
 from ..models import (ItemSupplier, Employee, InventoryBalance, InventoryCategory, InventoryItem, InventoryLevel, InventoryUnit, Location,
                       Receipt, ReceiptLine, StockTransaction, Supplier, TrackedAsset, User)
 from ..pagination import paginate, row
@@ -156,7 +157,7 @@ def update_category(category_id: int, body: NameUpdate, user: User = Depends(req
     category = db.get(InventoryCategory, category_id)
     if not category:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Category not found")
-    data = body.model_dump(exclude_unset=True)
+    data = changes(body, InventoryCategory)
     if "name" in data and _name_taken(db, InventoryCategory, data["name"], category.id):
         raise HTTPException(status.HTTP_409_CONFLICT, "Category already exists")
     before = {k: getattr(category, k) for k in data}
@@ -194,7 +195,7 @@ def update_unit(unit_id: int, body: NameUpdate, user: User = Depends(require("in
     unit = db.get(InventoryUnit, unit_id)
     if not unit:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Unit not found")
-    data = body.model_dump(exclude_unset=True)
+    data = changes(body, InventoryUnit)
     if "name" in data and _name_taken(db, InventoryUnit, data["name"], unit.id):
         raise HTTPException(status.HTTP_409_CONFLICT, "Unit already exists")
     before = {k: getattr(unit, k) for k in data}
@@ -480,7 +481,7 @@ def update_item(item_id: int, body: ItemUpdate, user: User = Depends(require("in
     item = db.get(InventoryItem, item_id)
     if not item:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Item not found")
-    data = body.model_dump(exclude_unset=True)
+    data = changes(body, InventoryItem)
     others = data.pop("supplier_ids", None)
     _check_links(db, data.get("category_id"), data.get("unit_id"), data.get("supplier_id"))
     if others is not None:
@@ -752,7 +753,7 @@ def update_asset(asset_id: int, body: AssetUpdate, user: User = Depends(require(
     if not asset:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Asset not found")
     check_location(user, db, asset.location_id)
-    data = body.model_dump(exclude_unset=True)
+    data = changes(body, TrackedAsset)
     if "location_id" in data:
         check_location(user, db, data["location_id"])
     before = {k: getattr(asset, k) for k in data}
