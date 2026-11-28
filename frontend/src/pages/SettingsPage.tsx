@@ -31,6 +31,7 @@ const PAGES: Record<SectionKey, ComponentType> = {
   approvals: rules('approvals'),
   breakage: rules('breakage'),
   receiving: rules('receiving'),
+  location: rules('location'),
   locations: SettingsLocations,
   shifts: SettingsShifts,
   closures: SettingsClosures,

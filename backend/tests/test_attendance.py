@@ -351,3 +351,17 @@ def test_check_in_before_the_evening_start_still_belongs_to_that_evenings_shift(
     clock.set(2026, 3, 3, 12, 0)                                           # 16:00 Dubai on Tuesday, an hour before the shift
     r = client.post("/api/attendance/check-in", json={"location_id": loc_id(db, "MK")}, headers=login(STEWARD))
     assert r.json()["local_date"] == "2026-03-03" and r.json()["late_minutes"] == 0
+
+
+def test_each_kind_of_work_can_be_taken_off_the_work_area_on_its_own(client, login, db, clock):
+    fence(db)
+    h, m = login(STEWARD), login(MGR)
+    me = lambda: client.get("/api/auth/me", headers=h).json()  # noqa: E731
+    assert (me()["geofence"], me()["geofence_monitoring"], me()["geofence_checklists"]) == (True, True, True)  # all on until a manager says otherwise
+    assert client.put("/api/settings", json={"values": {"geofence.attendance": 0}}, headers=m).status_code == 200
+    assert (me()["geofence"], me()["geofence_monitoring"], me()["geofence_checklists"]) == (False, True, True)
+    assert check_in(client, h, db).status_code == 201  # no position needed any more
+    assert client.post("/api/attendance/check-out", json={}, headers=h).status_code == 200
+    assert client.put("/api/settings", json={"values": {"geofence.attendance": 1, "geofence.checklists": 0, "geofence.monitoring": 0}}, headers=m).status_code == 200
+    assert (me()["geofence"], me()["geofence_monitoring"], me()["geofence_checklists"]) == (True, False, False)
+    assert check_in(client, h, db).status_code == 400  # check-in is still fenced

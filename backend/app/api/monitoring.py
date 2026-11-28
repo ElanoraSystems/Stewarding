@@ -317,7 +317,7 @@ def _record(db: Session, user: User, body: ReadingIn) -> TemperatureReading:
 
 @router.post("/readings", status_code=201)
 def record_reading(body: ReadingIn, user: User = Depends(require("temp.record")), db: Session = Depends(get_db)):
-    enforce_work_area(db, body.latitude, body.longitude, body.accuracy, "record monitoring logs")  # not from home
+    enforce_work_area(db, body.latitude, body.longitude, body.accuracy, "record monitoring logs", "monitoring")  # not from home
     reading = _record(db, user, body)
     db.commit()
     return _serialize_reading(db, reading, _names(db, {reading.recorded_by}))
@@ -344,7 +344,7 @@ def record_readings(body: BatchIn, user: User = Depends(require("temp.record")),
     """Saves every measurement of one cycle (for example wash and rinse) together, or none of them."""
     if len({r.schedule_id for r in body.readings}) != len(body.readings):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "A check appears twice")
-    enforce_work_area(db, body.latitude, body.longitude, body.accuracy, "record monitoring logs")  # not from home
+    enforce_work_area(db, body.latitude, body.longitude, body.accuracy, "record monitoring logs", "monitoring")  # not from home
     _require_whole_cycle(db, user, body)
     readings = [_record(db, user, ReadingIn(equipment_id=body.equipment_id, start_reading_id=body.start_reading_id, probe_id=body.probe_id, **r.model_dump())) for r in body.readings]
     db.commit()

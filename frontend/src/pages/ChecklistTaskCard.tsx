@@ -82,7 +82,7 @@ export function ChecklistTaskCard({ item, timezone, staff, onChanged, selection 
   async function complete() {
     const ok = await run(async () => {
       const evidence = file ? await uploadFile(file) : null
-      await api(`${base}/complete`, { body: { ...(me?.geofence ? await currentPosition() : {}), comment: comment || null, reading: reading === '' ? null : Number(reading), evidence_path: evidence, late_reason: status === 'overdue' ? lateReason.trim() : null } })
+      await api(`${base}/complete`, { body: { ...(me?.geofence_checklists ? await currentPosition() : {}), comment: comment || null, reading: reading === '' ? null : Number(reading), evidence_path: evidence, late_reason: status === 'overdue' ? lateReason.trim() : null } })
     }, 'Task submitted')
     if (ok) {
       setDialog(null)

@@ -6,7 +6,7 @@ import { MonitoringRecordForm, type EquipmentItem } from '@/pages/MonitoringReco
 const mocks = vi.hoisted(() => ({ api: vi.fn(async (_path: string, _options?: unknown) => ({}) as unknown), geofence: false }))
 
 vi.mock('@/lib/api', () => ({ api: mocks.api, uploadFile: vi.fn() }))
-vi.mock('@/lib/auth', () => ({ useAuth: () => ({ me: { geofence: mocks.geofence } }) }))
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ me: { geofence_monitoring: mocks.geofence } }) }))
 vi.mock('@/lib/geo', () => ({ currentPosition: async () => ({ latitude: 29.376, longitude: 47.9775, accuracy: 12 }) }))
 vi.mock('@/lib/toast', () => ({ useRun: () => async (action: () => Promise<unknown>) => { await action(); return true } }))
 vi.mock('@/lib/useLookups', () => ({ useLookup: () => [] }))

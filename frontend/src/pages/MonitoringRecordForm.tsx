@@ -203,7 +203,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
     setBusy(true)
     const ok = await run(async () => {
       const evidence = file ? await uploadFile(file) : null
-      const where = me?.geofence ? await currentPosition() : {}  // logs are made inside the organization's work area, so the server needs the position
+      const where = me?.geofence_monitoring ? await currentPosition() : {}  // logs are made inside the organization's work area, so the server needs the position
       const common = { ...where, comment: comment || null, evidence_path: evidence, corrective_action: action || null, reference: reference || null, food_type: foods ? foodType : null, lot_ids: lots.map((l) => l.id) }
       const body = { equipment_id: Number(equipmentId), start_reading_id: prefill?.startReadingId ?? null, probe_id: chosenProbe?.id ?? null }
       if (prefill?.retestOf) {
