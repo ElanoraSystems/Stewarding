@@ -81,7 +81,7 @@ def record(body: PestIn, user: User = Depends(require("checklist.complete")), db
     db.flush()
     if log.kind == "sighting":
         capa = Capa(source="pest", title=f"{PESTS[log.pest]} sighted: {log.area}", description=log.details, location_id=log.location_id, severity="high", raised_by=user.id,
-                    raised_at=now, due_date=(now + timedelta(days=3)).date(), correction=log.action.strip())
+                    raised_at=now, due_date=capa_svc.due_in(db, log.location_id, now, 3), correction=log.action.strip())
         db.add(capa)
         db.flush()
         log.capa_id = capa.id

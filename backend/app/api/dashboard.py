@@ -57,7 +57,8 @@ DASHBOARD_DAYS = 93
 def _capa_counts(db: Session, scoped, now: datetime) -> dict:
     """CAPAs still to be put right, and how many of them are past their due date or waiting for their check."""
     live = db.scalars(scoped(select(Capa).where(Capa.status.in_(("open", "in_progress", "awaiting_check"))), Capa.location_id)).all()
-    return {"open": len(live), "overdue": sum(1 for c in live if capa_svc.is_overdue(c, now.date())), "awaiting_check": sum(1 for c in live if c.status == "awaiting_check")}
+    zone_of = capa_svc.zones(db)
+    return {"open": len(live), "overdue": sum(1 for c in live if capa_svc.is_overdue(c, capa_svc.today_at(zone_of, c.location_id, now))), "awaiting_check": sum(1 for c in live if c.status == "awaiting_check")}
 
 
 def _manager_view(db: Session, user: User, now: datetime, location_id: int | None, date_from, date_to,

@@ -21,7 +21,8 @@ export interface Capa {
   severity: 'low' | 'medium' | 'high' | 'critical'; status: Status; status_label: string; overdue: boolean
   correction: string; root_cause: string; corrective: string; preventive: string
   owner_id: number | null; owner: string; due_date: string | null; occurrences: number; raised_by: string; raised_at: string
-  readings: { id: number; at: string; stage: string; text: string }[]
+  readings: { id: number; at: string; stage: string; text: string; rejected: boolean }[]
+  history: { at: string; by: string; action: string; note: string }[]
   submitted_by: string; submitted_at: string | null; verified_by: string; verified_at: string | null; verification_note: string
 }
 interface Listing { items: Capa[]; counts: Record<Status | 'overdue', number> }
@@ -37,6 +38,7 @@ const WORK = [
   ['preventive', 'Preventive action', 'What stops the same kind of problem somewhere else'],
 ] as const
 const tone = (s: Capa) => (s.overdue || s.severity === 'critical' ? 'critical' : s.status === 'closed' ? 'ok' : s.status === 'void' ? 'neutral' : s.status === 'awaiting_check' || s.severity === 'high' ? 'warn' : 'neutral') as 'critical' | 'ok' | 'warn' | 'neutral'
+const live = (c: Capa) => c.status === 'open' || c.status === 'in_progress' || c.status === 'awaiting_check'
 const textarea = 'w-full rounded-lg border border-border-strong bg-surface p-2 text-sm focus-visible:outline-2 focus-visible:outline-brand'
 
 /** Every problem that needed putting right: what was done at once, why it happened, what stops it coming back, and a second person's check that it worked. */
@@ -84,6 +86,7 @@ export function CapaPage() {
                   </p>
                   <p className="mt-1 text-ink-muted">{c.source_label}{c.location ? `, ${c.location}` : ''}. Raised {fmtDateTime(c.raised_at)} by {c.raised_by}.{c.occurrences > 1 ? ` Failed ${c.occurrences} times.` : ''}</p>
                   <p className="text-ink-muted">Owner: {c.owner || 'not assigned'}{c.due_date ? `. Due ${fmtDate(c.due_date)}` : ''}.</p>
+                  {live(c) && c.readings.some((r) => r.rejected) && <p className="mt-1 text-danger">A failed reading behind this was rejected as a recording mistake. If it was not a real failure, a manager can mark this as raised in error.</p>}
                   {c.status === 'in_progress' && c.verification_note && <p className="mt-1 text-danger">Sent back: {c.verification_note}</p>}
                   {c.status === 'void' && <p className="mt-1 text-ink-muted">Raised in error, taken out by {c.verified_by}: {c.verification_note}</p>}
                   {c.status === 'closed' && <p className="mt-1 text-ink-muted">Checked by {c.verified_by} on {fmtDateTime(c.verified_at)}: {c.verification_note}</p>}
@@ -151,9 +154,17 @@ function CapaDetail({ capa, onClose, onChanged }: { capa: Capa; onClose: () => v
       <div className="space-y-4">
         {capa.description && <p className="text-sm text-ink-muted">{capa.description}</p>}
         {capa.readings.length > 0 && (
-          <p className="text-sm text-ink-muted">Failed readings: {capa.readings.map((r) => `${r.stage} ${r.text} at ${fmtDateTime(r.at)}`).join('; ')}</p>
+          <p className="text-sm text-ink-muted">Failed readings: {capa.readings.map((r) => `${r.stage} ${r.text} at ${fmtDateTime(r.at)}${r.rejected ? ' (rejected as a recording mistake)' : ''}`).join('; ')}</p>
         )}
         {capa.status === 'void' && <p className="text-sm text-ink-muted">Raised in error: {capa.verification_note}</p>}
+        {capa.history.length > 0 && (
+          <div className="text-sm">
+            <p className="font-medium">History</p>
+            <ul className="mt-1 space-y-1 text-ink-muted">
+              {capa.history.map((h, i) => <li key={i}>{fmtDateTime(h.at)}, {h.by}: {h.action}{h.note ? `. "${h.note}"` : ''}</li>)}
+            </ul>
+          </div>
+        )}
         {editable && (
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Owner"><Select value={value('owner_id')} onChange={set('owner_id')}><option value="">Not assigned</option>{(people ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></Field>

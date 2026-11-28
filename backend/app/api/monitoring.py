@@ -511,6 +511,7 @@ def reject_readings(body: RejectManyIn, user: User = Depends(require("temp.revie
         reading.rejected_by, reading.rejected_at, reading.reject_reason = user.id, now, body.reason.strip()
         record_decision(db, user, "reading", reading.id, False, body.reason)
         _undo_effects(db, reading, now)
+        capa.note_rejected(db, reading, user, now)
         rejected.append(reading)
         notify(db, [reading.recorded_by], "monitoring_rejected", f"Record again: {reading.stage}",
                key=f"reject_reading:{reading.id}", body=body.reason.strip(), priority="high", location_id=reading.location_id, link="/monitoring")

@@ -132,3 +132,43 @@ def test_a_capa_left_waiting_for_its_check_is_chased_every_day(client, login, db
     clock.advance(days=1)
     run(db, clock)
     assert len({n.dedupe_key for n in notes(db, "capa_check_late")}) == 2
+
+
+def test_a_capa_keeps_every_send_back_and_the_close_in_its_history(client, login, db, clock):
+    m, sup = login(MGR), login(SUP)
+    cid = client.post("/api/capa", json={"source": "audit", "title": "Hand basin blocked", "location_id": loc_id(db, "MK")}, headers=m).json()["id"]
+    client.put(f"/api/capa/{cid}", json=WORK, headers=sup)
+    for note in ("Show me the new seal", "Photo of the invoice is missing"):
+        client.post(f"/api/capa/{cid}/submit", headers=sup)
+        assert client.post(f"/api/capa/{cid}/verify", json={"decision": "reject", "note": note}, headers=m).status_code == 200
+    client.post(f"/api/capa/{cid}/submit", headers=sup)
+    done = client.post(f"/api/capa/{cid}/verify", json={"decision": "approve", "note": "All good now"}, headers=m).json()
+    assert [(h["action"], h["note"]) for h in done["history"]] == [
+        ("Sent for checking", ""), ("Sent back", "Show me the new seal"), ("Sent for checking", ""), ("Sent back", "Photo of the invoice is missing"),
+        ("Sent for checking", ""), ("Closed: it worked", "All good now")]
+    assert done["history"][1]["by"] and done["verification_note"] == "All good now"  # the card still shows the latest note
+
+
+def test_a_capa_is_overdue_from_midnight_at_its_own_outlet_not_at_utc(client, login, db, clock):
+    clock.set(2026, 3, 2, 21, 0)  # 01:00 on 3 March in Dubai, still 2 March in UTC
+    m = login(MGR)
+    made = client.post("/api/capa", json={"source": "audit", "title": "Due yesterday here", "location_id": loc_id(db, "MK"), "due_date": "2026-03-02"}, headers=m).json()
+    assert made["overdue"] is True
+    london = client.post("/api/capa", json={"source": "audit", "title": "Not due yet there", "location_id": loc_id(db, "RB"), "due_date": "2026-03-02"}, headers=m).json()
+    assert london["overdue"] is False  # London is still on 2 March
+    assert client.get("/api/dashboard", headers=m).json()["kpis"]["capa"]["overdue"] == 1
+    run(db, clock)
+    assert len(notes(db, "capa_overdue")) >= 1 and all(n.title.find("Due yesterday here") > 0 for n in notes(db, "capa_overdue"))
+
+
+def test_rejecting_a_failed_reading_as_a_mistake_is_recorded_on_its_capa_and_asks_the_managers(client, login, db, clock):
+    m = login(MGR)
+    fail(client, login, "ccp")
+    capa = client.get("/api/capa", headers=m).json()["items"][0]
+    reading_id = capa["readings"][0]["id"]
+    assert client.post("/api/monitoring/readings/reject", json={"reading_ids": [reading_id], "reason": "Typed 40 instead of 80"}, headers=m).json()["rejected"] == 1
+    after = client.get(f"/api/capa/{capa['id']}", headers=m).json()
+    assert after["readings"][0]["rejected"] is True and after["status"] == "open"
+    assert after["history"][-1]["action"].startswith("A failed reading behind it was rejected") and after["history"][-1]["note"] == "Typed 40 instead of 80"
+    assert notes(db, "capa_reading_rejected")
+    assert client.post(f"/api/capa/{capa['id']}/void", json={"reason": "It was a typing mistake"}, headers=m).json()["status"] == "void"
