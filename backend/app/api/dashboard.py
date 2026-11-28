@@ -8,10 +8,10 @@ from sqlalchemy.orm import Session
 from .. import timeutil
 from ..db import get_db
 from ..deps import check_location, permissions_of, require, role_names, scoped_locations
-from ..models import (AttendanceRecord, BreakageIncident, ChecklistInstance, ChecklistTask, CorrectiveAction, Equipment,
+from ..models import (Capa, AttendanceRecord, BreakageIncident, ChecklistInstance, ChecklistTask, CorrectiveAction, Equipment,
                       InventoryTransfer, Location, Probe, TemperatureReading, User)
 from ..permissions import STEWARD
-from ..services import approvers, calibration, compliance, metrics
+from ..services import approvers, calibration, capa as capa_svc, compliance, metrics
 from ..services.checklists import OPEN, effective_status, overdue_after
 from ..services.settings import get_setting
 from ..services.summary import grouped, pending_items
@@ -52,6 +52,12 @@ def _equipment_attention(db: Session, scope: set[int] | None, location_id: int |
 
 
 DASHBOARD_DAYS = 93
+
+
+def _capa_counts(db: Session, scoped, now: datetime) -> dict:
+    """CAPAs still to be put right, and how many of them are past their due date or waiting for their check."""
+    live = db.scalars(scoped(select(Capa).where(Capa.status.in_(("open", "in_progress", "awaiting_check"))), Capa.location_id)).all()
+    return {"open": len(live), "overdue": sum(1 for c in live if capa_svc.is_overdue(c, now.date())), "awaiting_check": sum(1 for c in live if c.status == "awaiting_check")}
 
 
 def _manager_view(db: Session, user: User, now: datetime, location_id: int | None, date_from, date_to,
@@ -111,6 +117,7 @@ def _manager_view(db: Session, user: User, now: datetime, location_id: int | Non
         "monitoring_checks": {"done": sum(t["done"] for t in temp_today), "due": sum(t["due"] for t in temp_today)},
         "failed_checks": sum(t["failed"] for t in temp_today),
         "equipment_attention": _equipment_attention(db, scope, location_id, now, no_points),
+        "capa": _capa_counts(db, scoped, now),
         "inventory": stock["total"],
         "low_stock_items": len(stock["low"]),
         "breakage_today": len(metrics.breakage_in(db, today_wins)), "breakage_month": len(metrics.breakage_in(db, month_wins)),
