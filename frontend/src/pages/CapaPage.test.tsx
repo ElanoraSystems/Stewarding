@@ -6,10 +6,10 @@ import { CapaPage, type Capa } from '@/pages/CapaPage'
 
 const base: Capa = {
   id: 1, number: 'CAPA-0001', source: 'monitoring', source_label: 'Monitoring', title: 'Chiller 1: core out of limit', description: '75 °C needed', location_id: 2, location: 'Beach Kitchen',
-  severity: 'critical', status: 'open', status_label: 'Open', overdue: false, correction: '', root_cause: '', corrective: '', preventive: '', owner_id: null, owner: '', due_date: '2026-12-02', occurrences: 2, readings: [{ id: 5, at: '2026-11-29T08:00:00Z', stage: 'core', text: '60 °C' }],
+  severity: 'critical', status: 'open', status_label: 'Open', overdue: false, correction: '', root_cause: '', corrective: '', preventive: '', owner_id: null, owner: '', due_date: '2026-12-02', occurrences: 2, readings: [{ id: 5, at: '2026-11-29T08:00:00Z', stage: 'core', text: '60 °C', rejected: false }], history: [],
   raised_by: 'System', raised_at: '2026-11-29T08:00:00Z', submitted_by: '', submitted_at: null, verified_by: '', verified_at: null, verification_note: '',
 }
-const waiting: Capa = { ...base, id: 2, number: 'CAPA-0002', title: 'Plastic in soup', source: 'complaint', source_label: 'Customer complaint', severity: 'medium', status: 'awaiting_check', status_label: 'Awaiting check', owner_id: 7, owner: 'Sam', submitted_by: 'Sam', occurrences: 1, correction: 'Soup binned', root_cause: 'Lid cracked', corrective: 'Lid replaced', preventive: 'Lids in monthly check' }
+const waiting: Capa = { ...base, history: [{ at: '2026-11-29T09:00:00Z', by: 'Sam', action: 'Sent for checking', note: '' }, { at: '2026-11-29T10:00:00Z', by: 'Pat', action: 'Sent back', note: 'Show me the new lid' }], id: 2, number: 'CAPA-0002', title: 'Plastic in soup', source: 'complaint', source_label: 'Customer complaint', severity: 'medium', status: 'awaiting_check', status_label: 'Awaiting check', owner_id: 7, owner: 'Sam', submitted_by: 'Sam', occurrences: 1, correction: 'Soup binned', root_cause: 'Lid cracked', corrective: 'Lid replaced', preventive: 'Lids in monthly check' }
 const mocks = vi.hoisted(() => ({ api: vi.fn(async (_path: string, _options?: unknown) => ({}) as unknown), userId: 7, tier: 'supervisor' }))
 
 vi.mock('@/lib/api', () => ({ api: mocks.api }))
@@ -55,6 +55,12 @@ describe('CapaPage', () => {
     await userEvent.click(screen.getAllByRole('button', { name: 'Open' })[0])
     expect(screen.getByText(/Failed readings: core 60 °C/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Raised in error' })).toBeNull()
+  })
+
+  it('shows the history of send backs and flags a rejected failed reading', async () => {
+    render(<MemoryRouter><CapaPage /></MemoryRouter>)
+    await userEvent.click(screen.getAllByRole('button', { name: 'Open' })[1])
+    expect(screen.getByText(/Pat: Sent back. "Show me the new lid"/)).toBeTruthy()
   })
 
   it('lets a manager take out a CAPA with a reason', async () => {

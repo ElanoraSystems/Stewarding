@@ -46,9 +46,10 @@ def open_for_failure(db: Session, eq: Equipment, reading: TemperatureReading, no
         add_correction(open_one, correction)
         if open_one.status == "awaiting_check":  # it failed again while waiting to be checked, so the fix did not hold
             open_one.status, open_one.verification_note = "in_progress", "Failed again after it was sent for checking"
+            log(open_one, None, "Failed again, sent back", "Failed again after it was sent for checking", now)
         return open_one
     capa = Capa(source="monitoring", title=f"{eq.name}: {reading.stage} out of limit", severity="critical" if critical else "high", location_id=eq.location_id,
-                equipment_id=eq.id, reading_ids=[reading.id], correction=(correction or "").strip(), raised_at=now, due_date=(now + timedelta(days=2 if critical else 7)).date(),
+                equipment_id=eq.id, reading_ids=[reading.id], correction=(correction or "").strip(), raised_at=now, due_date=due_in(db, eq.location_id, now, 2 if critical else 7),
                 description=f"{describe(reading)} recorded for {reading.stage} at {eq.name} ({eq.code}); limits {reading.min_limit or '-'} to {reading.max_limit or '-'} {reading.unit or ''}.".replace("  ", " "))
     db.add(capa)
     db.flush()
@@ -64,6 +65,33 @@ def people(db: Session) -> list[dict]:
     ids = db.scalars(select(User.id).join(Role, User.role_id == Role.id).join(RolePermission, RolePermission.role_id == Role.id)
                      .join(Employee, Employee.user_id == User.id).where(User.active.is_(True), Employee.status == "active", RolePermission.permission == "temp.review"))
     return sorted(({"id": i, "name": names.get(i, "")} for i in set(ids)), key=lambda p: p["name"])
+
+
+def zones(db: Session) -> dict[int, str]:
+    return {loc.id: loc.timezone for loc in db.scalars(select(Location))}
+
+
+def today_at(zone_of: dict[int, str], location_id: int | None, now: datetime) -> date:
+    """The date at the CAPA's outlet, so 'overdue' turns on at the outlet's midnight and not at UTC's."""
+    return timeutil.local_date(now, zone_of.get(location_id, "UTC"))
+
+
+def due_in(db: Session, location_id: int | None, now: datetime, days: int) -> date:
+    return today_at(zones(db), location_id, now) + timedelta(days=days)
+
+
+def log(capa: Capa, user_id: int | None, action: str, note: str | None, now: datetime) -> None:
+    """One line of the CAPA's history; the person is none when the system did it."""
+    capa.history = [*(capa.history or []), {"at": now.isoformat(), "by": user_id, "action": action, "note": (note or "").strip()}]
+
+
+def note_rejected(db: Session, reading: TemperatureReading, by: User, now: datetime) -> None:
+    """A reading rejected as a recording mistake may have been no real failure: the CAPA it opened records it and the managers are asked whether to take it out."""
+    for c in db.scalars(select(Capa).where(Capa.source == "monitoring", Capa.equipment_id == reading.equipment_id, Capa.status.in_(LIVE))):
+        if reading.id in (c.reading_ids or []):
+            log(c, by.id, "A failed reading behind it was rejected as a recording mistake", reading.reject_reason, now)
+            notify(db, recipients(db, c.location_id, MANAGER), "capa_reading_rejected", f"{number(c)}: a failed reading was rejected as a mistake",
+                   key=f"capa_rej:{c.id}:{reading.id}", body="If it was not a real failure, mark the CAPA as raised in error.", priority="high", location_id=c.location_id, link=f"/capa?open={c.id}")
 
 
 def is_overdue(capa: Capa, today: date) -> bool:
@@ -91,7 +119,9 @@ def serialize(capa: Capa, names: dict[int, str], places: dict[int, str], today: 
     who = lambda uid: names.get(uid, "") if uid else ""  # noqa: E731
     return {"id": capa.id, "number": number(capa), "source": capa.source, "source_label": SOURCES.get(capa.source, capa.source), "title": capa.title, "description": capa.description,
             "location_id": capa.location_id, "location": places.get(capa.location_id, "") if capa.location_id else "", "equipment_id": capa.equipment_id,
-            "readings": [{"id": rid, "at": readings[rid].recorded_at.isoformat(), "stage": readings[rid].stage, "text": describe(readings[rid])} for rid in (capa.reading_ids or []) if readings and rid in readings],
+            "readings": [{"id": rid, "at": readings[rid].recorded_at.isoformat(), "stage": readings[rid].stage, "text": describe(readings[rid]), "rejected": readings[rid].rejected_at is not None}
+                         for rid in (capa.reading_ids or []) if readings and rid in readings],
+            "history": [{"at": h["at"], "by": who(h["by"]) or "System", "action": h["action"], "note": h.get("note", "")} for h in (capa.history or [])],
             "severity": capa.severity, "status": capa.status, "status_label": STATUS_LABEL[capa.status], "overdue": is_overdue(capa, today),
             "correction": capa.correction, "root_cause": capa.root_cause, "corrective": capa.corrective, "preventive": capa.preventive,
             "owner_id": capa.owner_id, "owner": who(capa.owner_id), "due_date": capa.due_date.isoformat() if capa.due_date else None, "occurrences": capa.occurrences,
@@ -103,7 +133,10 @@ def serialize(capa: Capa, names: dict[int, str], places: dict[int, str], today: 
 def overdue_alerts(db: Session, now: datetime) -> int:
     """One alert when a CAPA passes its due date, to its owner and to the supervisors and managers of the place."""
     created = 0
-    for capa in db.scalars(select(Capa).where(Capa.status.in_(("open", "in_progress")), Capa.due_date.is_not(None), Capa.due_date < now.date())):
+    zone_of = zones(db)
+    for capa in db.scalars(select(Capa).where(Capa.status.in_(("open", "in_progress")), Capa.due_date.is_not(None))):
+        if capa.due_date >= today_at(zone_of, capa.location_id, now):
+            continue
         who = recipients(db, capa.location_id, SUPERVISOR, MANAGER) + ([capa.owner_id] if capa.owner_id else [])
         created += notify(db, who, "capa_overdue", f"{number(capa)} is overdue: {capa.title}", key=f"capa_late:{capa.id}:{capa.due_date}", priority="high",
                           location_id=capa.location_id, link="/capa")
@@ -116,9 +149,9 @@ def overdue_alerts(db: Session, now: datetime) -> int:
 
 def groups(db: Session, locations: list[Location], day_from: date, day_to: date, status: str | None) -> list[dict]:
     """The CAPA register as a record: one table per location, every CAPA raised in the period."""
-    names, today = user_names(db), timeutil.utc_now().date()
-    out = []
+    names, out = user_names(db), []
     for loc in locations:
+        today = timeutil.local_date(timeutil.utc_now(), loc.timezone)
         rows = []
         for c in db.scalars(select(Capa).where(Capa.location_id == loc.id, Capa.raised_at >= datetime.combine(day_from, datetime.min.time()),
                                                Capa.raised_at < datetime.combine(day_to + timedelta(days=1), datetime.min.time())).order_by(Capa.id)):

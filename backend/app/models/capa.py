@@ -35,3 +35,4 @@ class Capa(Base):
     verified_by: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
     verified_at: Mapped[datetime | None] = mapped_column(DateTime)
     verification_note: Mapped[str | None] = mapped_column(String(300))  # why it was accepted, sent back or voided
+    history: Mapped[list | None] = mapped_column(JSON, default=list)  # each send for checking, send back, close and void, with who, when and the note

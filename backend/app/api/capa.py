@@ -59,7 +59,7 @@ def _readings(db: Session, capas: list[Capa]) -> dict[int, TemperatureReading]:
 
 def _shown(db: Session, capa: Capa) -> dict:
     places = {loc.id: loc.name for loc in db.scalars(select(Location))}
-    return svc.serialize(capa, user_names(db), places, timeutil.utc_now().date(), _readings(db, [capa]))
+    return svc.serialize(capa, user_names(db), places, svc.today_at(svc.zones(db), capa.location_id, timeutil.utc_now()), _readings(db, [capa]))
 
 
 def _get(db: Session, user: User, capa_id: int) -> Capa:
@@ -88,10 +88,10 @@ def list_capas(status_filter: str | None = None, location_id: int | None = None,
         stmt = stmt.where(Capa.location_id.in_(allowed))
     if source:
         stmt = stmt.where(Capa.source == source)
-    places, names, today = {loc.id: loc.name for loc in db.scalars(select(Location))}, user_names(db), timeutil.utc_now().date()
+    places, names, zone_of, now = {loc.id: loc.name for loc in db.scalars(select(Location))}, user_names(db), svc.zones(db), timeutil.utc_now()
     capas = list(db.scalars(stmt.order_by(Capa.id.desc())))
     readings = _readings(db, capas)
-    items = [svc.serialize(c, names, places, today, readings) for c in capas]
+    items = [svc.serialize(c, names, places, svc.today_at(zone_of, c.location_id, now), readings) for c in capas]
     counts = {key: sum(1 for i in items if i["status"] == key) for key in svc.STATUS_LABEL}
     counts["overdue"] = sum(1 for i in items if i["overdue"])
     if status_filter:
@@ -156,6 +156,7 @@ def submit(capa_id: int, user: User = Depends(require("temp.review")), db: Sessi
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Write these before sending it for checking: " + ", ".join(missing))
     capa.owner_id = capa.owner_id or user.id
     capa.status, capa.submitted_by, capa.submitted_at, capa.verification_note = "awaiting_check", user.id, timeutil.utc_now(), None
+    svc.log(capa, user.id, "Sent for checking", None, capa.submitted_at)
     audit(db, user, "capa.submit", "capa", capa.id, None, None)
     notify(db, [i for i in recipients(db, capa.location_id, SUPERVISOR, MANAGER) if i not in (user.id, capa.owner_id)], "capa_check", f"{svc.number(capa)} needs checking: {capa.title}",
            key=f"capa_check:{capa.id}:{capa.submitted_at:%Y%m%d%H%M%S}", priority="high", location_id=capa.location_id, link="/capa")
@@ -174,6 +175,7 @@ def verify(capa_id: int, body: Decision, user: User = Depends(require("temp.revi
     now = timeutil.utc_now()
     capa.verified_by, capa.verified_at, capa.verification_note = user.id, now, body.note.strip()
     capa.status = "closed" if body.decision == "approve" else "in_progress"
+    svc.log(capa, user.id, "Closed: it worked" if body.decision == "approve" else "Sent back", body.note, now)
     audit(db, user, f"capa.{'close' if body.decision == 'approve' else 'reject'}", "capa", capa.id, None, {"note": body.note})
     if body.decision == "reject":
         notify(db, [i for i in {capa.owner_id, capa.submitted_by} if i], "capa_rejected", f"{svc.number(capa)} sent back: {capa.title}", key=f"capa_back:{capa.id}:{now:%Y%m%d%H%M%S}",
@@ -191,6 +193,7 @@ def void(capa_id: int, body: Reason, user: User = Depends(require("temp.review")
     if capa.status in ("closed", "void"):
         raise HTTPException(status.HTTP_409_CONFLICT, "This CAPA is already " + ("closed" if capa.status == "closed" else "voided"))
     capa.status, capa.verified_by, capa.verified_at, capa.verification_note = "void", user.id, timeutil.utc_now(), body.reason.strip()
+    svc.log(capa, user.id, "Marked as raised in error", body.reason, capa.verified_at)
     audit(db, user, "capa.void", "capa", capa.id, None, {"reason": body.reason})
     db.commit()
     return _shown(db, capa)
