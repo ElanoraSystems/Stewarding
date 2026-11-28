@@ -3,7 +3,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .. import timeutil
 from ..audit import audit
+from ..services import documents
 from ..services.deletion import delete_if_unused
 from ..db import get_db
 from ..deps import require
@@ -38,7 +40,8 @@ def list_suppliers(include_inactive: bool = False, user: User = Depends(require(
     stmt = select(Supplier).order_by(Supplier.name)
     if not include_inactive:
         stmt = stmt.where(Supplier.active.is_(True))
-    return [row(s, *FIELDS) for s in db.scalars(stmt)]
+    summary = documents.supplier_summary(db, timeutil.utc_now().date())  # the worst status of its certificates, so receiving and settings can warn about an expired one
+    return [{**row(s, *FIELDS), "documents": summary.get(s.id)} for s in db.scalars(stmt)]
 
 
 @router.post("", status_code=201)

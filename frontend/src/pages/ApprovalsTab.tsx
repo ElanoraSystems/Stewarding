@@ -9,8 +9,8 @@ import { useAuth } from '@/lib/auth'
 import { fmtDate, fmtDateTime, fmtLate } from '@/lib/format'
 import { useToast } from '@/lib/toast'
 
-export interface TaskWaiting { id: number; description: string; checklist: string; location_id: number; local_date: string; done_by: string; done_at: string; comment: string | null; has_photo: boolean; late_minutes?: number | null; late_reason?: string | null }
-export interface ReadingWaiting { id: number; equipment: string; stage: string; value: string; passed: boolean; location_id: number; done_by: string; done_at: string; comment: string | null; control?: string }
+export interface TaskWaiting { id: number; description: string; checklist: string; location_id: number; local_date: string; done_by: string; done_at: string; comment: string | null; has_photo: boolean; late_minutes?: number | null; late_reason?: string | null; burst?: { count: number; minutes: number } | null }
+export interface ReadingWaiting { id: number; equipment: string; stage: string; value: string; passed: boolean; location_id: number; done_by: string; done_at: string; comment: string | null; control?: string; late_minutes?: number | null }
 export interface Waiting { tasks: TaskWaiting[]; readings: ReadingWaiting[]; count: number }
 
 type Kind = 'tasks' | 'readings'
@@ -112,14 +112,14 @@ export function ApprovalsTab({ data, loading, reload }: { data: Waiting | null; 
           {taskGroups.map((g) => {
             const ids = g.map((t) => t.id)
             return (
-              <Fold key={`${g[0].location_id}${g[0].checklist}${g[0].local_date}`} initiallyOpen={g.length <= 3} checked={allPicked('tasks', ids)} onCheck={() => toggleMany('tasks', ids)}
-                label={g[0].checklist} title={g[0].checklist} meta={`${places.get(g[0].location_id) ?? ''} · ${fmtDate(g[0].local_date)} · ${g.length} done`} actions={decideButtons('tasks', ids, true)}>
+              <Fold key={`${g[0].location_id}${g[0].checklist}${g[0].local_date}`} initiallyOpen={g.length <= 3 || g.some((t) => t.burst)} checked={allPicked('tasks', ids)} onCheck={() => toggleMany('tasks', ids)}
+                label={g[0].checklist} title={g[0].checklist} meta={`${places.get(g[0].location_id) ?? ''} · ${fmtDate(g[0].local_date)} · ${g.length} done${g.some((t) => t.burst) ? ` · ${g.filter((t) => t.burst).length} ticked in a burst` : ''}`} actions={decideButtons('tasks', ids, true)}>
                 <ul className="divide-y divide-border border-t border-border">
                   {g.map((t) => (
                     <li key={t.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2 pl-11 pr-4">
                       <input type="checkbox" aria-label={`Select ${t.description}`} checked={picked.tasks.includes(t.id)} onChange={() => toggle('tasks', t.id)} />
                       <div className="min-w-0 flex-1 basis-56">
-                        <p className="flex flex-wrap items-center gap-2 text-sm font-medium">{t.description}{t.late_minutes ? <Badge tone="warn">Late by {fmtLate(t.late_minutes)}</Badge> : null}</p>
+                        <p className="flex flex-wrap items-center gap-2 text-sm font-medium">{t.description}{t.late_minutes ? <Badge tone="warn">Late by {fmtLate(t.late_minutes)}</Badge> : null}{t.burst ? <Badge tone="warn">Ticked in a burst: {t.burst.count} tasks in {t.burst.minutes || 1} min</Badge> : null}</p>
                         <p className="text-xs text-ink-muted">{t.done_by} · {fmtDateTime(t.done_at)}</p>
                         {t.late_minutes ? <p className="mt-0.5 text-sm text-ink-muted">Why it was late: {t.late_reason ?? ''}</p> : null}
                         {t.comment && <p className="mt-0.5 text-sm text-ink-muted">{t.comment}</p>}
@@ -151,7 +151,7 @@ export function ApprovalsTab({ data, loading, reload }: { data: Waiting | null; 
                     </p>
                     <p className="mt-0.5 text-xs text-ink-muted">{v.by} · {places.get(v.readings[0].location_id) ?? ''} · {fmtDateTime(v.readings[0].done_at)}</p>
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      {v.readings.map((r) => <Badge key={r.id} tone={r.passed ? 'ok' : 'critical'}>{r.stage}: {r.value}</Badge>)}
+                      {v.readings.map((r) => <span key={r.id} className="inline-flex items-center gap-1"><Badge tone={r.passed ? 'ok' : 'critical'}>{r.stage}: {r.value}</Badge>{r.late_minutes ? <Badge tone="warn">Late by {fmtLate(r.late_minutes)}</Badge> : null}</span>)}
                     </div>
                     {v.readings.filter((r) => r.comment).map((r) => <p key={r.id} className="mt-1 text-sm text-ink-muted">{r.stage}: {r.comment}</p>)}
                   </div>

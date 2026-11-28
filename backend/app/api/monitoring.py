@@ -22,7 +22,7 @@ from ..services.traceability import usable
 from ..services.approvals import record_decision
 from ..services.work_area import enforce_work_area
 from ..services.visibility import hidden_points
-from ..services.monitoring import (CLOSED_ACTIONS, LEVEL_LABEL, warns, may_record, already_recorded, closed_until, describe, due_checks, failure_count, food_limits_for, judge, pending_entries,
+from ..services.monitoring import (CLOSED_ACTIONS, LEVEL_LABEL, warns, may_record, already_recorded, late_minutes_for, closed_until, describe, due_checks, failure_count, food_limits_for, judge, pending_entries,
                                   resolve_alerts, resolve_chain)
 from .equipment import serialize as serialize_equipment
 from .uploads import is_valid_evidence
@@ -31,7 +31,7 @@ router = APIRouter(prefix="/api/monitoring", tags=["monitoring"])
 
 READING_FIELDS = ("id", "equipment_id", "schedule_id", "location_id", "recorded_at", "stage", "source", "parameter", "unit",
                   "value_type", "value", "reference", "food_type", "min_limit", "max_limit", "passed", "warning", "recorded_by", "comment", "evidence_path", "retest_of_id",
-                  "reviewed_by", "reviewed_at", "start_reading_id", "rejected_by", "rejected_at", "reject_reason", "probe_id")
+                  "reviewed_by", "reviewed_at", "start_reading_id", "rejected_by", "rejected_at", "reject_reason", "probe_id", "late_minutes")
 ACTION_FIELDS = ("id", "reading_id", "action", "taken_by", "taken_at", "retest_due_at", "status", "resolved_at",
                  "escalated_at")
 
@@ -294,7 +294,8 @@ def _record(db: Session, user: User, body: ReadingIn) -> TemperatureReading:
         source=sched.source, parameter=sched.parameter, unit=sched.unit, value_type=sched.value_type, value=value,
         answer=answer, reference=reference, food_type=body.food_type if limits else None, min_limit=limits[0] if limits else sched.min_value, max_limit=limits[1] if limits else sched.max_value, passed=passed, warning=warns(sched, value, passed),
         recorded_by=user.id, comment=body.comment, evidence_path=body.evidence_path, probe_id=probe.id if probe else None, retest_of_id=body.retest_of_id,
-        start_reading_id=start.id if start else None, expected_minutes=body.ready_after_minutes if sched.phase == "start" else None)
+        start_reading_id=start.id if start else None, expected_minutes=body.ready_after_minutes if sched.phase == "start" else None,
+        late_minutes=late_minutes_for(db, eq, sched, now) if body.retest_of_id is None else None)
     db.add(reading)
     db.flush()
     db.add_all(ReadingLot(reading_id=reading.id, lot_id=lot.id) for lot in lots)

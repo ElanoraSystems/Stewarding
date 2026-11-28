@@ -36,6 +36,9 @@ export const SETTINGS: SettingDef[] = [
   { key: 'temp.repeat_failure_count', section: 'monitoring-rules', kind: 'number', label: 'Repeat-failure alert at', unit: 'failures' },
   { key: 'temp.repeat_failure_days', section: 'monitoring-rules', kind: 'number', label: 'Repeat-failure window', unit: 'days' },
 
+  { key: 'docs.warn_days', section: 'monitoring-rules', kind: 'number', label: 'Warn this long before a certificate expires', unit: 'days' },
+  { key: 'health.clear_hours', section: 'monitoring-rules', kind: 'number', label: 'Someone excluded for illness may return after being symptom-free for', unit: 'hours' },
+  { key: 'allergen.review_days', section: 'monitoring-rules', kind: 'number', label: 'A dish\'s allergens must be checked again after', unit: 'days' },
   { key: 'calibration.require_probe', section: 'monitoring-rules', kind: 'toggle', label: 'A check made with a thermometer must name the probe used' },
   { key: 'calibration.interval_days', section: 'monitoring-rules', kind: 'number', label: 'A probe must be calibrated again after', unit: 'days' },
   { key: 'scan.monitoring_required', section: 'qr-codes', kind: 'toggle', label: 'Scan the location QR code (or the monitoring point\'s own) to record monitoring checks' },
@@ -43,6 +46,8 @@ export const SETTINGS: SettingDef[] = [
   { key: 'scan.valid_minutes', section: 'qr-codes', kind: 'number', label: 'A scan stays valid for', unit: 'minutes' },
 
   { key: 'approval.checklists', section: 'approvals', kind: 'toggle', label: 'Every completed checklist task needs approval' },
+  { key: 'rush.tasks', section: 'approvals', kind: 'number', label: 'Flag tasks ticked in a burst when one person ticks this many (0 turns the flag off)', unit: 'tasks' },
+  { key: 'rush.minutes', section: 'approvals', kind: 'number', label: '... within this long', unit: 'minutes' },
   { key: 'reminder.lead_minutes', section: 'approvals', kind: 'number', label: 'Reminder before a deadline', unit: 'minutes' },
   { key: 'escalation.supervisor_after_minutes', section: 'approvals', kind: 'number', label: 'Escalate to supervisor after', unit: 'minutes overdue' },
   { key: 'checklist.grace_minutes', section: 'approvals', kind: 'number', label: 'Grace period before a task counts as overdue', unit: 'minutes' },

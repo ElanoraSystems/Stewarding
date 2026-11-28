@@ -110,6 +110,8 @@ def _manager_view(db: Session, user: User, now: datetime, location_id: int | Non
     month_wins = metrics.windows_by(db, now, scope, location_id, lambda t: (t.replace(day=1), t))
     kpis = {
         "scheduled_today": scheduled, "checked_in": present, "not_checked_in": scheduled - present,
+        "not_checked_in_people": [{"name": r["name"], "shift": r["shift"], "location": w.loc.name, "started": r["status"] == "absent", "marked_absent": bool(r["recorded"])}
+                                  for a, w in zip(attendance, today_wins) for r in a["rows"] if r["day"] == w.today and r["status"] in ("absent", "not_yet_due")],
         "off_today": sum(a["week_off"] + a["on_leave"] for a in attendance),
         "absent": sum(a["absent"] for a in attendance), "on_duty": db.scalar(on_duty_stmt),
         "daily_completion": _percent_block(daily), "weekly_completion": _percent_block(weekly),
@@ -214,7 +216,7 @@ def _limit_to_permissions(view: dict, allowed: set[str], chosen: list[str] | Non
     shown = _sections(allowed, chosen)
     k, charts, empty = view["kpis"], view["charts"], {"numerator": 0, "denominator": 0, "percent": None}
     if "people" not in shown:
-        k.update(scheduled_today=0, checked_in=0, not_checked_in=0, off_today=0, absent=0, on_duty=0)
+        k.update(scheduled_today=0, checked_in=0, not_checked_in=0, not_checked_in_people=[], off_today=0, absent=0, on_duty=0)
         charts["attendance_trend"] = []
     if "checklists" not in shown:
         k.update(daily_completion=empty, weekly_completion=empty, overdue_tasks=0)

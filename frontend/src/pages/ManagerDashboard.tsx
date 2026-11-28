@@ -28,6 +28,7 @@ interface Dashboard {
     scheduled_today: number
     checked_in: number
     not_checked_in: number
+    not_checked_in_people?: { name: string; shift: string | null; location: string; started: boolean; marked_absent: boolean }[]
     absent: number
     on_duty: number
     daily_completion: Compliance
@@ -185,13 +186,17 @@ export function ManagerDashboard() {
               <span className="ml-auto underline">Review</span>
             </Link>
           )}
-          {(show('people')) && (
+          {(show('people')) && (<>
           <KpiGroup title="People today" link="/attendance">
             <KpiCard icon={CalendarCheck} label="Scheduled" value={k.scheduled_today} />
             <KpiCard icon={LogIn} label="Checked in" value={k.checked_in} tone="ok" />
             <KpiCard icon={UserX} label="Not checked in" value={k.not_checked_in} tone={k.absent ? 'warn' : 'default'} />
             <KpiCard icon={Coffee} label="Off today" value={k.off_today} />
-          </KpiGroup>)}
+          </KpiGroup>
+          {(k.not_checked_in_people ?? []).length > 0 && (
+            <p className="text-sm text-ink-muted"><span className="font-medium text-ink">Not checked in:</span> {(k.not_checked_in_people ?? []).map((p) => `${p.name} (${p.shift ?? 'no shift'}, ${p.location}${p.marked_absent ? ', marked absent' : p.started ? '' : ', not due yet'})`).join('; ')}</p>
+          )}
+          </>)}
           {(show('checklists')) && (
           <KpiGroup title="Checklists" link="/checklists">
             <KpiCard icon={ClipboardCheck} label="Today's completion" value={pct(k.daily_completion)} />
