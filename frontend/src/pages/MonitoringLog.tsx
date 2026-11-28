@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { AuthImage } from '@/components/AuthImage'
 import { DecisionDialog, type Decision } from '@/components/DecisionDialog'
 import { Badge } from '@/components/ui/badge'
@@ -40,6 +41,7 @@ interface Reading {
   rejected_by_name: string | null
   reject_reason: string | null
   corrective_action: { status: string } | null
+  capa?: { id: number; number: string } | null
 }
 
 const SIZE = 15
@@ -149,6 +151,7 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
             </dl>
             <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
               {r.corrective_action && <StatusBadge status={r.corrective_action.status} />}
+              {r.capa && <Link className="text-xs font-medium text-brand underline" to={`/capa?open=${r.capa.id}`}>{r.capa.number}</Link>}
               {approvalOf(r)}
             </div>
           </li>
@@ -174,6 +177,7 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
               <Td>
                 <Badge tone={!r.passed ? 'critical' : r.warning ? 'warn' : 'ok'}>{!r.passed ? 'Fail' : r.warning ? 'Approaching limit' : 'Pass'}</Badge>
                 {r.corrective_action && <span className="ml-1"><StatusBadge status={r.corrective_action.status} /></span>}
+                {r.capa && <Link className="ml-1 text-xs font-medium text-brand underline" to={`/capa?open=${r.capa.id}`}>{r.capa.number}</Link>}
               </Td>
               <Td>{r.recorded_by_name}</Td>
               <Td>
