@@ -6,6 +6,7 @@ import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/table'
+import { CcpTree } from '@/pages/settings/CcpTree'
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { downloadFile } from '@/lib/download'
@@ -18,6 +19,7 @@ interface Hazard { hazard: string; kind: string; significant: boolean; control: 
 interface Step { name: string; kind: 'step' | 'decision'; control: '' | 'CCP' | 'OPRP'; no_action: string; hazards: Hazard[]; no_hazard: string }
 interface Process { name: string; references: string; confirmed_on: string; confirmed_by: string; steps: Step[] }
 interface Plan { owner: string; team: string; scope: string; products: string; review: string; processes: Process[]; revisions: { version: number; date: string; by: string; note: string }[]; version: number; saved: boolean }
+interface Diff { from: number; to: number; count: number; changes: { title: string; lines: string[] }[] }
 interface VersionRow { version: number; current: boolean; saved_at: string | null; by: string; note: string }
 const blankStep = (kind: Step['kind']): Step => ({ name: '', kind, control: '', no_action: '', hazards: [], no_hazard: '' })
 const blankHazard = (): Hazard => ({ hazard: '', kind: 'Biological', significant: true, control: '', basis: '' })
@@ -50,6 +52,9 @@ function PlanForm({ plan, versions, reload }: { plan: Plan; versions: VersionRow
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [restoring, setRestoring] = useState<number | null>(null)
+  const [deciding, setDeciding] = useState<{ p: number; i: number; k: number } | null>(null)
+  const [pair, setPair] = useState<{ a: number; b: number }>({ a: versions[1]?.version ?? 0, b: versions[0]?.version ?? 0 })
+  const [diff, setDiff] = useState<Diff | null>(null)
   const canEdit = me?.permissions.includes('equipment.manage') ?? false
 
   const set = <K extends keyof Plan>(key: K, value: Plan[K]) => setForm((f) => ({ ...f, [key]: value }))
@@ -155,6 +160,7 @@ function PlanForm({ plan, versions, reload }: { plan: Plan; versions: VersionRow
                         <div className="flex flex-wrap items-center gap-2">
                           <Select aria-label={`${p.name} step ${i + 1} hazard ${k + 1} type`} className="w-36" disabled={!canEdit} value={h.kind} onChange={(e) => hazard(pi, i, k, { kind: e.target.value })}>{KINDS.map((x) => <option key={x}>{x}</option>)}</Select>
                           <label className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={!canEdit} checked={h.significant} onChange={(e) => hazard(pi, i, k, { significant: e.target.checked })} /> Significant</label>
+                          {canEdit && h.significant && <Button size="sm" variant="outline" onClick={() => setDeciding({ p: pi, i, k })}>Decide CCP</Button>}
                           {canEdit && <Button size="sm" variant="outline" aria-label={`Remove ${p.name} step ${i + 1} hazard ${k + 1}`} onClick={() => step(pi, i, { hazards: s.hazards.filter((_, j) => j !== k) })}><Trash2 className="h-4 w-4" /></Button>}
                         </div>
                         <textarea aria-label={`${p.name} step ${i + 1} hazard ${k + 1}`} rows={2} maxLength={400} placeholder="Hazard and its cause" disabled={!canEdit} className={BOX} value={h.hazard} onChange={(e) => hazard(pi, i, k, { hazard: e.target.value })} />
@@ -206,7 +212,35 @@ function PlanForm({ plan, versions, reload }: { plan: Plan; versions: VersionRow
             </li>
           ))}
         </ul>
+        {versions.length >= 2 && (
+          <div className="space-y-2 pt-2">
+            <h4 className="font-medium">Compare two versions</h4>
+            <div className="flex flex-wrap items-center gap-2">
+              <Select aria-label="From version" className="w-36" value={pair.a} onChange={(e) => setPair({ ...pair, a: Number(e.target.value) })}>{versions.map((v) => <option key={v.version} value={v.version}>Version {v.version}</option>)}</Select>
+              <span aria-hidden>to</span>
+              <Select aria-label="To version" className="w-36" value={pair.b} onChange={(e) => setPair({ ...pair, b: Number(e.target.value) })}>{versions.map((v) => <option key={v.version} value={v.version}>Version {v.version}</option>)}</Select>
+              <Button variant="outline" disabled={pair.a === pair.b} onClick={async () => { setDiff(await api<Diff>(`/haccp/plan/compare${qs({ a: pair.a, b: pair.b })}`)) }}>Show what changed</Button>
+            </div>
+            {diff && (diff.count === 0 ? <p className="text-ink-muted">Version {diff.from} and version {diff.to} read the same.</p> : (
+              <div className="space-y-3" aria-label="Changes">
+                <p className="text-ink-muted">{diff.count} change{diff.count === 1 ? '' : 's'} from version {diff.from} to version {diff.to}.</p>
+                {diff.changes.map((g) => (
+                  <div key={g.title}><p className="font-medium">{g.title}</p><ul className="list-inside list-disc text-ink-muted">{g.lines.map((l, i) => <li key={i}>{l}</li>)}</ul></div>
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
       </section>
+      {deciding && (
+        <CcpTree step={form.processes[deciding.p].steps[deciding.i].name} onClose={() => setDeciding(null)} onUse={(control, treeNote) => {
+          const { p, i, k } = deciding
+          const hazards = form.processes[p].steps[i].hazards
+          const basis = [hazards[k].basis.trim(), treeNote].filter(Boolean).join(' ')
+          step(p, i, { control, hazards: hazards.map((x, j) => (j === k && basis.length <= 300 ? { ...x, basis } : x)) })
+          setDeciding(null)
+        }} />
+      )}
     </div>
   )
 }

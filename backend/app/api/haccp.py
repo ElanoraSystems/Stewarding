@@ -142,6 +142,17 @@ def one_version(version: int, user: User = Depends(require("equipment.view")), d
     return {**content, "version": number}
 
 
+@router.get("/plan/compare")
+def compare_versions(a: int, b: int, user: User = Depends(require("equipment.view")), db: Session = Depends(get_db)):
+    """What changed going from version `a` to version `b`, in sentences."""
+    try:
+        old, new = haccp.content_of(db, a)[0], haccp.content_of(db, b)[0]
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+    changes = haccp.compare(old, new)
+    return {"from": a, "to": b, "changes": changes, "count": sum(len(g["lines"]) for g in changes)}
+
+
 @router.post("/plan/versions/{version}/restore")
 def restore(version: int, user: User = Depends(require("equipment.manage")), db: Session = Depends(get_db)):
     """An earlier version becomes the new current one under the next number; nothing is erased, so the version it replaces is kept too."""

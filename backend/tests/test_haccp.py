@@ -134,3 +134,22 @@ def test_the_plan_downloads_as_a_pdf(client, login, db, clock):
     point(client, m, db, "cooling")
     r = client.get("/api/haccp/plan/pdf", headers=m)
     assert r.status_code == 200 and r.content.startswith(b"%PDF") and "haccp-plan-v1.pdf" in r.headers["content-disposition"]
+
+
+def test_comparing_two_versions_says_in_sentences_what_changed(client, login, db, clock):
+    m = login(MGR)
+    client.put("/api/haccp/plan", json=body(), headers=m)
+    changed = body(owner="New owner", processes=[
+        {"name": "Hot food", "steps": [st("Receiving"), st("Cooking", control="CCP"), st("Resting")]},
+        {"name": "Bakery", "steps": [st("Baking")]}])
+    client.put("/api/haccp/plan", json={**changed, "new_version": True, "note": "Reworked"}, headers=m)
+    diff = client.get("/api/haccp/plan/compare?a=1&b=2", headers=m).json()
+    by_title = {g["title"]: g["lines"] for g in diff["changes"]}
+    assert diff["count"] == sum(len(v) for v in by_title.values())
+    assert 'Plan owner changed from "Head Chef" to "New owner"' in by_title["Plan details"]
+    hot = by_title["Hot food"]
+    assert "Step added: Resting" in hot and "Step removed: Cooling" in hot and 'Cooking: control level changed from "none" to "CCP"' in hot
+    assert by_title["Bakery"] == ["New process with 1 steps"] and by_title["Salads"] == ["Process removed"]
+    assert client.get("/api/haccp/plan/compare?a=1&b=1", headers=m).json()["count"] == 0
+    assert client.get("/api/haccp/plan/compare?a=1&b=9", headers=m).status_code == 404
+    assert client.get("/api/haccp/plan/compare?a=1&b=2", headers=login(STEWARD)).status_code in (200, 403)
