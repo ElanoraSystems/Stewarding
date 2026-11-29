@@ -44,6 +44,7 @@ class AnswerIn(BaseModel):
 
 class CheckIn(BaseModel):
     employee_id: int
+    week_start: date | None = None  # a missed earlier week this check is made late for; the current week when left out
     answers: list[AnswerIn] = Field(min_length=1, max_length=60)
     notes: str = Field(default="", max_length=300)
     employee_signature: str = Field(min_length=5, max_length=60)
@@ -65,7 +66,7 @@ def _answer(a: HygieneAnswer) -> dict:
 
 def _check(c: HygieneCheck, names: dict[int, str], who: dict[int, str], answers: list[HygieneAnswer]) -> dict:
     return {"id": c.id, "employee_id": c.employee_id, "employee": who.get(c.employee_id, ""), "checked_on": c.checked_on.isoformat(), "week_start": c.week_start.isoformat(),
-            "result": c.result, "notes": c.notes, "checker": names.get(c.checker_id, ""), "employee_signature": c.employee_signature, "checker_signature": c.checker_signature,
+            "result": c.result, "late": svc.is_late(c), "notes": c.notes, "checker": names.get(c.checker_id, ""), "employee_signature": c.employee_signature, "checker_signature": c.checker_signature,
             "answers": [_answer(a) for a in answers]}
 
 
@@ -112,27 +113,31 @@ def change_item(item_id: int, body: ItemPatch, user: User = Depends(require("set
 
 @router.get("/week")
 def this_week(day: date | None = None, user: User = Depends(require("temp.review")), db: Session = Depends(get_db)):
-    """Who has been checked in the week of `day` (today by default), who is still to do, who is skipped, and how many earlier weeks each person is behind."""
-    start = svc.week_start(day or _today(db))
-    staff = _staff(db, user)
+    """Any week (this one by default): who was checked, who is still to do or missed it, who is skipped, and how many earlier weeks each person is behind."""
+    today = _today(db)
+    current = svc.week_start(today)
+    start = svc.week_start(day or today)
+    mode = "future" if start > current else "past" if start < current else "current"
+    end = start + timedelta(days=6)
+    staff = [e for e in _staff(db, user) if e.date_joined is None or e.date_joined <= end]  # nobody is listed for a week before they joined
     ids = [e.id for e in staff]
     checks = {}
     for c in db.scalars(select(HygieneCheck).where(HygieneCheck.week_start == start, HygieneCheck.employee_id.in_(ids)).order_by(HygieneCheck.id)):
         checks[c.employee_id] = c  # the latest of the week
     skipped = {e: w for (e, _), w in svc.waivers(db, start, start, ids).items()}
-    gaps = svc.behind(db, staff, svc.week_start(_today(db)))
+    gaps = svc.behind(db, staff, current)
     who = user_names(db)
     rows = []
     for e in staff:
         c, w = checks.get(e.id), skipped.get(e.id)
-        rows.append({"employee_id": e.id, "employee": e.full_name, "job_title": e.job_title, "status": c.result if c else "waived" if w else "pending", "check_id": c.id if c else None,
+        rows.append({"employee_id": e.id, "employee": e.full_name, "job_title": e.job_title,
+                     "status": c.result if c else "waived" if w else {"past": "missed", "future": "upcoming"}.get(mode, "pending"), "check_id": c.id if c else None, "late": bool(c and svc.is_late(c)),
                      "waiver_id": w.id if w else None, "waiver_reason": svc.REASONS.get(w.reason, w.reason) if w else None, "waiver_note": w.note if w else None,
                      "waived_by": who.get(w.waived_by, "") if w else None, "weeks_behind": len(gaps.get(e.id, [])), "behind_weeks": [d.isoformat() for d in gaps.get(e.id, [])]})
-    counts = {k: sum(r["status"] == k for r in rows) for k in ("pending", "pass", "fail", "waived")}
-    today = _today(db)
+    counts = {k: sum(r["status"] == k for r in rows) for k in ("pending", "pass", "fail", "waived", "missed", "upcoming")}
     due_day = get_setting(db, "hygiene.due_weekday")
-    return {"week_start": start.isoformat(), "week_end": (start + timedelta(days=6)).isoformat(), "today": today.isoformat(),  # the check is due by the end of the week
-            "remind_from": (start + timedelta(days=due_day)).isoformat(), "rows": rows, "counts": {**counts, "behind": sum(r["weeks_behind"] > 0 for r in rows)}, "weeks_back": svc.LOOKBACK_WEEKS}
+    return {"week_start": start.isoformat(), "week_end": end.isoformat(), "today": today.isoformat(), "mode": mode, "remind_from": (start + timedelta(days=due_day)).isoformat(),
+            "rows": rows, "counts": {**counts, "behind": sum(r["weeks_behind"] > 0 for r in rows)}, "weeks_back": svc.LOOKBACK_WEEKS, "weeks_ahead": svc.AHEAD_WEEKS}
 
 
 class WaiverIn(BaseModel):
@@ -159,8 +164,8 @@ def skip_weeks(body: WaiverIn, user: User = Depends(require("temp.review")), db:
     now_week = svc.week_start(_today(db))
     first = svc.week_start(body.week_start)
     weeks = [first + timedelta(weeks=k) for k in range(body.weeks)]
-    if first < now_week - timedelta(weeks=svc.LOOKBACK_WEEKS) or weeks[-1] > now_week:
-        raise HTTPException(422, f"Only this week and the last {svc.LOOKBACK_WEEKS} can be skipped")
+    if first < now_week - timedelta(weeks=svc.LOOKBACK_WEEKS) or weeks[-1] > now_week + timedelta(weeks=svc.AHEAD_WEEKS):
+        raise HTTPException(422, f"Only the last {svc.LOOKBACK_WEEKS} weeks and the next {svc.AHEAD_WEEKS} can be skipped")
     taken = set(db.scalars(select(HygieneCheck.week_start).where(HygieneCheck.employee_id == emp.id, HygieneCheck.week_start.in_(weeks)))) | {w for _, w in svc.waivers(db, weeks[0], weeks[-1], [emp.id])}
     made = [HygieneWaiver(employee_id=emp.id, week_start=w, reason=body.reason, note=body.note, waived_by=user.id) for w in weeks if w not in taken]
     if not made:
@@ -199,9 +204,18 @@ def sign_check(body: CheckIn, user: User = Depends(require("temp.review")), db: 
     if not (is_valid_evidence(body.employee_signature) and is_valid_evidence(body.checker_signature)):
         raise HTTPException(422, "A signature is missing or was not saved")
     today = _today(db)
+    current = svc.week_start(today)
+    for_week = svc.week_start(body.week_start) if body.week_start else current
+    if for_week > current or for_week < current - timedelta(weeks=svc.LOOKBACK_WEEKS):
+        raise HTTPException(422, f"A check can be made for this week or one of the last {svc.LOOKBACK_WEEKS}")
+    if for_week < current:  # a late check fills a gap, so the week must still be empty
+        if db.scalar(select(HygieneCheck.id).where(HygieneCheck.employee_id == emp.id, HygieneCheck.week_start == for_week).limit(1)):
+            raise HTTPException(409, "That week already has a check")
+        if svc.waivers(db, for_week, for_week, [emp.id]):
+            raise HTTPException(409, "That week is skipped. Undo the skip first if it should be checked")
     place = db.scalar(select(EmployeeLocation.location_id).where(EmployeeLocation.employee_id == emp.id).order_by(EmployeeLocation.location_id))
     failed = [a for a in given.values() if not a.ok]
-    check = HygieneCheck(employee_id=emp.id, week_start=svc.week_start(today), checked_on=today, location_id=place, checker_id=user.id, result="fail" if failed else "pass",
+    check = HygieneCheck(employee_id=emp.id, week_start=for_week, checked_on=today, location_id=place, checker_id=user.id, result="fail" if failed else "pass",
                          notes=body.notes, employee_signature=body.employee_signature, checker_signature=body.checker_signature)
     db.add(check)
     db.flush()

@@ -19,11 +19,17 @@ STARTER = [  # (what the checker looks at, a "No" means off food work)
 ]
 
 
+def is_late(check: HygieneCheck) -> bool:
+    """A check made after the week it counts for had ended."""
+    return check.checked_on > check.week_start + timedelta(days=6)
+
+
 def week_start(day: date) -> date:
     return day - timedelta(days=day.weekday())
 
 
-LOOKBACK_WEEKS = 12  # how far back a missed week is counted and can be skipped
+LOOKBACK_WEEKS = 12  # how far back a missed week is counted, can be skipped or can still be checked late
+AHEAD_WEEKS = 12  # how far ahead a week can be skipped, for a planned holiday
 REASONS = {"leave": "On leave", "sick": "Off sick", "not_working": "Not working", "other": "Other"}
 
 
@@ -124,10 +130,10 @@ def groups(db: Session, locations: list[Location], day_from: date, day_to: date)
         for a in db.scalars(select(HygieneAnswer).where(HygieneAnswer.check_id.in_([c.id for c in checks]), HygieneAnswer.ok.is_(False))):
             answers.setdefault(a.check_id, []).append(a)
         names = {e.id: e.full_name for e in db.scalars(select(Employee).where(Employee.id.in_({c.employee_id for c in checks})))}
-        rows = [{"date": c.checked_on.strftime("%d %b %Y"), "employee": names.get(c.employee_id, ""), "checker": who.get(c.checker_id, ""), "result": "Passed" if c.result == "pass" else "Failed",
+        rows = [{"date": c.checked_on.strftime("%d %b %Y"), "week": c.week_start.strftime("%d %b %Y") + (" (late)" if is_late(c) else ""), "employee": names.get(c.employee_id, ""), "checker": who.get(c.checker_id, ""), "result": "Passed" if c.result == "pass" else "Failed",
                  "failed": "; ".join(f"{a.label}{' (critical)' if a.critical else ''}: {a.note}" for a in answers.get(c.id, [])), "notes": c.notes,
                  "_tone": {} if c.result == "pass" else {"result": "bad"}} for c in checks]
-        out.append({"title": f"Hygiene checks: {name}", "meta": [], "columns": [("date", "Date"), ("employee", "Employee"), ("checker", "Checked by"), ("result", "Result"), ("failed", "Points failed"), ("notes", "Notes")],
+        out.append({"title": f"Hygiene checks: {name}", "meta": [], "columns": [("date", "Date"), ("week", "For the week of"), ("employee", "Employee"), ("checker", "Checked by"), ("result", "Result"), ("failed", "Points failed"), ("notes", "Notes")],
                     "rows": rows, "totals": [("Checks", len(rows)), ("Passed", sum(r["result"] == "Passed" for r in rows)), ("Failed", sum(r["result"] == "Failed" for r in rows))],
                     "empty": "No hygiene checks in this period."})
         if place:
@@ -159,7 +165,7 @@ def check_pdf_doc(db: Session, check: HygieneCheck, emp: Employee, answers: list
               {"who": f"{checker} (checker)", "value": check.checker_signature, "when": check.created_at.strftime("%d %b %Y %H:%M UTC")}]
     return {"kind": "hygiene_check", "title": "Personal Hygiene Check", "period": {"label": day, "from": check.checked_on.isoformat(), "to": check.checked_on.isoformat()},
             "locations": [place.name] if place else [], "prepared_by": checker, "generated_at": stamp(now, identity["timezone"]), "organization": identity,
-            "groups": [{"title": f"{emp.full_name}: {'Passed' if check.result == 'pass' else 'Failed'}", "meta": [("Job title", emp.job_title)],
+            "groups": [{"title": f"{emp.full_name}: {'Passed' if check.result == 'pass' else 'Failed'}", "meta": [("Job title", emp.job_title), ("For the week of", check.week_start.strftime("%d %b %Y") + (" (late check)" if is_late(check) else ""))],
                         "columns": [("point", "Point checked"), ("answer", "Yes / No"), ("note", "What was wrong")], "rows": rows,
                         "totals": [("Points", len(rows)), ("Not met", sum(not a.ok for a in answers))], "empty": ""},
                        {"title": "Signatures", "meta": [], "columns": [("who", "Signed by"), ("value", "Signature"), ("when", "When")], "rows": signed, "totals": [], "empty": ""}]}

@@ -13,22 +13,23 @@ import { useAuth } from '@/lib/auth'
 import { downloadFile } from '@/lib/download'
 import { fmtDate } from '@/lib/format'
 import { useRun } from '@/lib/toast'
-import { useApi } from '@/lib/useApi'
+import { qs, useApi } from '@/lib/useApi'
 
 interface Item { id: number; label: string; critical: boolean; active: boolean }
 interface Row {
-  employee_id: number; employee: string; job_title: string; status: 'pending' | 'pass' | 'fail' | 'waived'; check_id: number | null
+  employee_id: number; employee: string; job_title: string; status: 'pending' | 'pass' | 'fail' | 'waived' | 'missed' | 'upcoming'; check_id: number | null; late: boolean
   waiver_id: number | null; waiver_reason: string | null; waiver_note: string | null; waived_by: string | null; weeks_behind: number; behind_weeks: string[]
 }
-interface Week { week_start: string; week_end: string; today: string; remind_from: string; rows: Row[]; counts: Record<Row['status'] | 'behind', number>; weeks_back: number }
-export interface Check { id: number; employee: string; checked_on: string; result: 'pass' | 'fail'; notes: string; checker: string; answers: { label: string; critical: boolean; ok: boolean; note: string }[] }
+interface Week { week_start: string; week_end: string; today: string; mode: 'past' | 'current' | 'future'; remind_from: string; rows: Row[]; counts: Record<Row['status'] | 'behind', number>; weeks_back: number; weeks_ahead: number }
+export interface Check { id: number; employee: string; checked_on: string; week_start: string; late: boolean; result: 'pass' | 'fail'; notes: string; checker: string; answers: { label: string; critical: boolean; ok: boolean; note: string }[] }
 
 const textarea = 'w-full rounded-lg border border-border-strong bg-surface p-2 text-sm focus-visible:outline-2 focus-visible:outline-brand'
-const TONE = { pending: 'warn', pass: 'ok', fail: 'critical', waived: 'neutral' } as const
-const LABEL = { pending: 'To do', pass: 'Passed', fail: 'Failed', waived: 'Skipped' } as const
+const TONE = { pending: 'warn', pass: 'ok', fail: 'critical', waived: 'neutral', missed: 'critical', upcoming: 'neutral' } as const
+const LABEL = { pending: 'To do', pass: 'Passed', fail: 'Failed', waived: 'Skipped', missed: 'Missed', upcoming: 'Upcoming' } as const
 const day = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'UTC' })
 const daysLeft = (today: string, end: string) => Math.round((Date.parse(end) - Date.parse(today)) / 86400000)
-const FILTERS = [['', 'All'], ['pending', 'To do'], ['fail', 'Failed'], ['pass', 'Passed'], ['waived', 'Skipped'], ['behind', 'Behind']] as const
+const FILTERS = [['', 'All'], ['pending', 'To do'], ['missed', 'Missed'], ['upcoming', 'Upcoming'], ['fail', 'Failed'], ['pass', 'Passed'], ['waived', 'Skipped'], ['behind', 'Behind']] as const
+const shift = (iso: string, weeks: number) => new Date(Date.parse(iso) + weeks * 7 * 86400000).toISOString().slice(0, 10)
 const REASONS = [['leave', 'On leave'], ['sick', 'Off sick'], ['not_working', 'Not working'], ['other', 'Other (say why)']] as const
 
 /** The weekly personal hygiene check: a checker goes through the list with each employee and both sign. */
@@ -49,32 +50,45 @@ export function HygienePage() {
 
 function ThisWeek() {
   const run = useRun()
-  const { data, loading, reload } = useApi<Week>('/hygiene/week')
+  const [weekDay, setWeekDay] = useState('')  // any day of the week shown; empty is this week
+  const { data, loading, reload } = useApi<Week>(`/hygiene/week${qs({ day: weekDay })}`)
   const [checking, setChecking] = useState<Row | null>(null)
   const [skipping, setSkipping] = useState<Row | null>(null)
   const undo = async (r: Row) => { if (await run(() => api(`/hygiene/waivers/${r.waiver_id}/undo`, { body: {} }), 'Skip undone')) reload() }
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>('')
   const c = data?.counts
+  const mode = data?.mode ?? 'current'
   const left = data ? daysLeft(data.today, data.week_end) : 0
   const shown = (data?.rows ?? []).filter((r) => r.employee.toLowerCase().includes(query.trim().toLowerCase()) && (!filter || (filter === 'behind' ? r.weeks_behind > 0 : r.status === filter)))
+  const go = (day: string) => { setWeekDay(day); setFilter('') }
+  const jumpToGap = (r: Row) => { setWeekDay(r.behind_weeks[0]); setQuery(r.employee); setFilter('') }  // open the first week they missed, on their own row
   return (
     <div className="space-y-4">
-      <p className="max-w-2xl text-sm text-ink-muted">Every employee is checked once a week. Go through the list with them, then both of you sign on the screen. Someone on leave or not working is skipped for the week, with a reason.</p>
+      <p className="max-w-2xl text-sm text-ink-muted">Every employee is checked once a week. Go through the list with them, then both of you sign on the screen. Someone on leave or not working is skipped for the week, with a reason. A week that was missed can still be checked late, and it is marked late.</p>
       {data && c && (
         <div className="max-w-2xl rounded-xl border border-border bg-surface p-3 text-sm">
-          <p className="flex flex-wrap items-center gap-2 font-semibold">Week of {day(data.week_start)} to {day(data.week_end)}
-            <Badge tone={left < 0 ? 'critical' : left <= 1 ? 'warn' : 'neutral'}>{left < 0 ? 'Week ended' : left === 0 ? 'Due today' : left === 1 ? 'Due tomorrow' : `${left} days left`}</Badge></p>
-          <p className="text-ink-muted">Due by the end of {day(data.week_end)}. Reminders to supervisors start on {day(data.remind_from)}. {c.pass} passed, {c.fail} failed, {c.pending} still to do, {c.waived} skipped.</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="flex flex-wrap items-center gap-2 font-semibold">Week of {day(data.week_start)} to {day(data.week_end)}
+              {mode === 'current' ? <Badge tone={left < 0 ? 'critical' : left <= 1 ? 'warn' : 'neutral'}>{left < 0 ? 'Week ended' : left === 0 ? 'Due today' : left === 1 ? 'Due tomorrow' : `${left} days left`}</Badge>
+                : <Badge tone="neutral">{mode === 'past' ? 'Past week' : 'Upcoming week'}</Badge>}</p>
+            <span className="flex gap-1">
+              <Button size="sm" variant="outline" onClick={() => go(shift(data.week_start, -1))}>Previous week</Button>
+              <Button size="sm" variant="outline" disabled={mode === 'current'} onClick={() => go('')}>This week</Button>
+              <Button size="sm" variant="outline" onClick={() => go(shift(data.week_start, 1))}>Next week</Button>
+            </span>
+          </div>
+          <p className="text-ink-muted">{mode === 'current' ? `Due by the end of ${day(data.week_end)}. Reminders to supervisors start on ${day(data.remind_from)}. ` : mode === 'past' ? 'This week has ended. Anyone missed can still be checked late, or skipped with a reason. ' : 'This week has not started. Nobody can be checked yet, but someone booked on leave can be skipped in advance. '}
+            {c.pass} passed, {c.fail} failed, {mode === 'past' ? `${c.missed} missed` : mode === 'future' ? `${c.upcoming} upcoming` : `${c.pending} still to do`}, {c.waived} skipped.</p>
         </div>
       )}
+      {!!c?.behind && mode === 'current' && <p role="status" className="max-w-2xl rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">{c.behind} {c.behind === 1 ? 'person is' : 'people are'} behind on earlier weeks. Press the red Behind badge to open their first missed week, then record a late check or skip it with a reason.</p>}
       <div className="flex flex-wrap items-center gap-2">
         <Input className="w-64" type="search" aria-label="Search by name" placeholder="Search by name" value={query} onChange={(e) => setQuery(e.target.value)} />
         <div className="flex flex-wrap gap-2" role="group" aria-label="Filter">
-          {FILTERS.map(([k, label]) => <Button key={k} size="sm" variant={filter === k ? 'default' : 'outline'} aria-pressed={filter === k} onClick={() => setFilter(k)}>{label}{c && k ? ` (${c[k]})` : ''}</Button>)}
+          {FILTERS.filter(([k]) => !k || (c?.[k] ?? 0) > 0).map(([k, label]) => <Button key={k} size="sm" variant={filter === k ? 'default' : 'outline'} aria-pressed={filter === k} onClick={() => setFilter(k)}>{label}{c && k ? ` (${c[k]})` : ''}</Button>)}
         </div>
       </div>
-      {!!c?.behind && <p role="status" className="max-w-2xl rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">{c.behind} {c.behind === 1 ? 'person is' : 'people are'} behind on earlier weeks. A check made now covers this week only, so an earlier week stays missed until it is checked in its own week or skipped with a reason.</p>}
       {loading && !data ? <Skeleton className="h-32 w-full" /> : (data?.rows ?? []).length === 0 ? <EmptyState title="Nobody to check." hint="Employees appear here once they are added under Employees and tied to an outlet you look after." /> : shown.length === 0 ? <EmptyState title="Nobody matches." hint="Clear the search or choose All." /> : (
         <ul className="space-y-2">
           {shown.map((r) => (
@@ -82,42 +96,43 @@ function ThisWeek() {
               <div className="min-w-0">
                 <p className="flex flex-wrap items-center gap-2 font-semibold">{r.employee} <span className="font-normal text-ink-muted">{r.job_title}</span>
                   <Badge tone={TONE[r.status]}>{r.status === 'waived' ? `Skipped: ${r.waiver_reason}` : LABEL[r.status]}</Badge>
-                  {r.weeks_behind > 0 && <Badge tone={r.weeks_behind > 1 ? 'critical' : 'warn'} title={`Not checked or skipped in the weeks of ${r.behind_weeks.map((w) => fmtDate(w)).join(', ')}`}>Behind {r.weeks_behind} {r.weeks_behind === 1 ? 'week' : 'weeks'}</Badge>}
+                  {r.late && <Badge tone="warn" title="Checked after the week had ended">Late</Badge>}
+                  {r.weeks_behind > 0 && mode === 'current' && <button type="button" title={`Not checked or skipped in the weeks of ${r.behind_weeks.map((w) => fmtDate(w)).join(', ')}. Press to open the first.`} onClick={() => jumpToGap(r)}><Badge tone={r.weeks_behind > 1 ? 'critical' : 'warn'}>Behind {r.weeks_behind} {r.weeks_behind === 1 ? 'week' : 'weeks'}</Badge></button>}
                 </p>
                 {r.status === 'waived' && <p className="text-ink-muted">{r.waiver_note ? `${r.waiver_note}. ` : ''}Skipped by {r.waived_by}.</p>}
               </div>
-              <div className="flex gap-1">
+              <div className="flex flex-wrap gap-1">
                 {r.status === 'waived' && <Button size="sm" variant="outline" onClick={() => undo(r)}>Undo skip</Button>}
-                {(r.status === 'pending' || r.weeks_behind > 0) && <Button size="sm" variant="outline" onClick={() => setSkipping(r)}>Skip weeks</Button>}
-                <Button size="sm" variant={r.status === 'pending' ? 'default' : 'outline'} onClick={() => setChecking(r)}>{r.status === 'pending' ? 'Check now' : r.status === 'waived' ? 'Check anyway' : 'Check again'}</Button>
+                {(r.status === 'pending' || r.status === 'missed' || r.status === 'upcoming' || (mode === 'current' && r.weeks_behind > 0)) && <Button size="sm" variant="outline" onClick={() => setSkipping(r)}>Skip weeks</Button>}
+                {mode === 'current' && <Button size="sm" variant={r.status === 'pending' ? 'default' : 'outline'} onClick={() => setChecking(r)}>{r.status === 'pending' ? 'Check now' : r.status === 'waived' ? 'Check anyway' : 'Check again'}</Button>}
+                {mode === 'past' && r.status === 'missed' && <Button size="sm" onClick={() => setChecking(r)}>Record late check</Button>}
               </div>
             </li>
           ))}
         </ul>
       )}
-      {checking && <CheckModal row={checking} onClose={() => setChecking(null)} onSaved={() => { setChecking(null); reload() }} />}
-      {skipping && data && <SkipModal row={skipping} thisWeek={data.week_start} onClose={() => setSkipping(null)} onSaved={() => { setSkipping(null); reload() }} />}
+      {checking && data && <CheckModal row={checking} lateFor={mode === 'past' ? data.week_start : undefined} onClose={() => setChecking(null)} onSaved={() => { setChecking(null); reload() }} />}
+      {skipping && data && <SkipModal row={skipping} week={data.week_start} mode={mode} onClose={() => setSkipping(null)} onSaved={() => { setSkipping(null); reload() }} />}
     </div>
   )
 }
 
 /** Skip one or more weeks for someone who is not expected to be checked, such as on leave. */
-function SkipModal({ row, thisWeek, onClose, onSaved }: { row: Row; thisWeek: string; onClose: () => void; onSaved: () => void }) {
+function SkipModal({ row, week, mode, onClose, onSaved }: { row: Row; week: string; mode: Week['mode']; onClose: () => void; onSaved: () => void }) {
   const run = useRun()
-  const options = [...row.behind_weeks, ...(row.status === 'pending' || row.status === 'waived' ? [thisWeek] : [])].filter((w, i, all) => all.indexOf(w) === i)
-  const [from, setFrom] = useState(options[0] ?? thisWeek)
-  const left = Math.max(1, options.length - Math.max(0, options.indexOf(from)))
-  const [weeks, setWeeks] = useState(left)
+  const first = mode === 'current' && row.behind_weeks.length ? row.behind_weeks[0] : week  // from the oldest missed week, so one skip clears the whole gap
+  const [from, setFrom] = useState(first)
+  const [weeks, setWeeks] = useState(mode === 'current' ? Math.max(1, row.behind_weeks.length + (row.status === 'pending' ? 1 : 0)) : 1)
   const [reason, setReason] = useState<(typeof REASONS)[number][0]>('leave')
   const [note, setNote] = useState('')
-  const count = Math.min(Math.max(1, weeks), left)
+  const count = Math.min(Math.max(1, weeks || 1), 12)
   const save = async () => { if (await run(() => api('/hygiene/waivers', { body: { employee_id: row.employee_id, week_start: from, weeks: count, reason, note: note.trim() } }), 'Weeks skipped')) onSaved() }
   return (
-    <Modal open title={`Skip weeks: ${row.employee}`} onClose={onClose} footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={reason === 'other' && note.trim().length < 3} onClick={save}>Skip {count} {count === 1 ? 'week' : 'weeks'}</Button></>}>
+    <Modal open title={`Skip weeks: ${row.employee}`} onClose={onClose} footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={!from || (reason === 'other' && note.trim().length < 3)} onClick={save}>Skip {count} {count === 1 ? 'week' : 'weeks'}</Button></>}>
       <div className="space-y-4">
-        <p className="text-sm text-ink-muted">The skipped weeks no longer count as missed and stop the reminders. Who skipped them, and why, is kept and shown on the report.</p>
-        <Field label="Starting with the week of"><Select value={from} onChange={(e) => { setFrom(e.target.value); setWeeks(Math.max(1, options.length - options.indexOf(e.target.value))) }}>{options.map((w) => <option key={w} value={w}>{fmtDate(w)}{w === thisWeek ? ' (this week)' : ''}</option>)}</Select></Field>
-        <Field label="How many weeks in a row"><Input type="number" min={1} max={left} value={weeks} onChange={(e) => setWeeks(Number(e.target.value))} /></Field>
+        <p className="text-sm text-ink-muted">The skipped weeks no longer count as missed and stop the reminders. Who skipped them, and why, is kept and shown on the report. You can skip up to 12 weeks back and 12 weeks ahead, for a planned holiday.</p>
+        <Field label="Starting with the week of"><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
+        <Field label="How many weeks in a row"><Input type="number" min={1} max={12} value={weeks} onChange={(e) => setWeeks(Number(e.target.value))} /></Field>
         <Field label="Why"><Select value={reason} onChange={(e) => setReason(e.target.value as typeof reason)}>{REASONS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</Select></Field>
         <Field label={reason === 'other' ? 'Note (required)' : 'Note (optional)'}><Input maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
       </div>
@@ -125,7 +140,7 @@ function SkipModal({ row, thisWeek, onClose, onSaved }: { row: Row; thisWeek: st
   )
 }
 
-function CheckModal({ row, onClose, onSaved }: { row: Row; onClose: () => void; onSaved: () => void }) {
+function CheckModal({ row, lateFor, onClose, onSaved }: { row: Row; lateFor?: string; onClose: () => void; onSaved: () => void }) {
   const run = useRun()
   const { data: items } = useApi<Item[]>('/hygiene/items')
   const [answers, setAnswers] = useState<Record<number, { ok: boolean; note: string }>>({})
@@ -138,14 +153,15 @@ function CheckModal({ row, onClose, onSaved }: { row: Row; onClose: () => void; 
   const png = (b: Blob, name: string) => uploadFile(new File([b], name, { type: 'image/png' }))
   const save = async () => {
     const done = await run(async () => api('/hygiene/checks', { body: {
-      employee_id: row.employee_id, notes: notes.trim(), employee_signature: await png(empSig!, 'employee.png'), checker_signature: await png(chkSig!, 'checker.png'),
+      employee_id: row.employee_id, ...(lateFor ? { week_start: lateFor } : {}), notes: notes.trim(), employee_signature: await png(empSig!, 'employee.png'), checker_signature: await png(chkSig!, 'checker.png'),
       answers: list.map((i) => ({ item_id: i.id, ok: answers[i.id].ok, note: answers[i.id].ok ? '' : answers[i.id].note.trim() })),
     } }), 'Signed and saved')
     if (done) onSaved()
   }
   return (
-    <Modal open title={`Hygiene check: ${row.employee}`} onClose={onClose} footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={!complete} onClick={save}>Sign and save</Button></>}>
+    <Modal open title={lateFor ? `Late hygiene check: ${row.employee}` : `Hygiene check: ${row.employee}`} onClose={onClose} footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={!complete} onClick={save}>Sign and save</Button></>}>
       <div className="space-y-4">
+        {lateFor && <p role="status" className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">This check is for the week of {fmtDate(lateFor)}, which has ended. It is recorded today and marked late.</p>}
         <ul className="space-y-2">
           {list.map((i) => {
             const a = answers[i.id]
@@ -180,7 +196,7 @@ export function CheckCard({ c }: { c: Check }) {
   return (
     <li className="rounded-xl border border-border bg-surface p-3 text-sm">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <p className="flex flex-wrap items-center gap-2 font-semibold">{c.employee}<Badge tone={c.result === 'pass' ? 'ok' : 'critical'}>{c.result === 'pass' ? 'Passed' : 'Failed'}</Badge><span className="font-normal text-ink-muted">{fmtDate(c.checked_on)}, checked by {c.checker}, signed by both</span></p>
+        <p className="flex flex-wrap items-center gap-2 font-semibold">{c.employee}<Badge tone={c.result === 'pass' ? 'ok' : 'critical'}>{c.result === 'pass' ? 'Passed' : 'Failed'}</Badge>{c.late && <Badge tone="warn">Late</Badge>}<span className="font-normal text-ink-muted">{c.late ? `For the week of ${fmtDate(c.week_start)}, made on ` : ''}{fmtDate(c.checked_on)}, checked by {c.checker}, signed by both</span></p>
         <Button size="sm" variant="outline" onClick={() => downloadFile(`/api/hygiene/checks/${c.id}/pdf`, 'hygiene-check.pdf')}><Download className="h-4 w-4" /> PDF</Button>
       </div>
       {c.answers.filter((a) => !a.ok).map((a) => <p key={a.label} className="text-ink-muted">No: {a.label}{a.critical ? ' (critical)' : ''}. {a.note}</p>)}

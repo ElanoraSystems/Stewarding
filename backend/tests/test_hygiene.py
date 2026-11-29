@@ -233,7 +233,8 @@ def test_skipping_is_refused_for_a_checked_week_the_future_the_wrong_person_or_a
     clock.set(2026, 3, 3, 9, 0)
     client.post("/api/hygiene/checks", json=body(client, sup, items, sid), headers=sup)
     assert waive(client, sup, sid, "2026-03-02").status_code == 409  # already checked that week
-    assert waive(client, sup, sid, "2026-03-09").status_code == 422  # next week has not started
+    assert waive(client, sup, sid, "2026-08-03").status_code == 422  # too far ahead
+    assert waive(client, sup, sid, "2026-03-09").status_code == 201  # a planned holiday next week is fine
     assert waive(client, sup, sid, "2025-01-06").status_code == 422  # too long ago
     assert waive(client, sup, sid, "2026-03-02", reason="other").status_code == 422  # "other" needs a few words of why
     assert waive(client, sup, emp_id(db, "E006"), "2026-03-02").status_code == 404  # another outlet
@@ -255,3 +256,55 @@ def test_the_register_lists_skipped_weeks_with_who_and_why_and_how_many_weeks_ea
     unchecked = next(g for g in rec if g["title"].startswith("Not checked in this period") and any(r["employee"] == "Sid Steward" for r in g["rows"]))
     assert next(r for r in unchecked["rows"] if r["employee"] == "Sid Steward")["weeks"] == 1
     assert not any(r["employee"] == "Bina Steward" for g in rec if g["title"].startswith("Not checked") for r in g["rows"])
+
+
+def check_for(client, h, items, employee, week=None, **extra):
+    payload = body(client, h, items, employee, **extra)
+    if week:
+        payload["week_start"] = week
+    return client.post("/api/hygiene/checks", json=payload, headers=h)
+
+
+def test_a_missed_week_can_still_be_checked_late_and_is_marked_late(client, login, db, clock):
+    sup, m = login(SUP), login(MGR)
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    sid, bina = emp_id(db, "E004"), emp_id(db, "E005")
+    clock.set(2026, 3, 3, 9, 0)
+    assert check_for(client, sup, items, sid).status_code == 201
+    clock.set(2026, 3, 23, 9, 0)  # the weeks of 9 and 16 March were missed
+    assert row(client, sup, sid)[0]["behind_weeks"] == ["2026-03-09", "2026-03-16"]
+    late = check_for(client, sup, items, sid, week="2026-03-09")
+    assert late.status_code == 201 and late.json()["late"] is True and late.json()["week_start"] == "2026-03-09" and late.json()["checked_on"] == "2026-03-23"
+    assert row(client, sup, sid)[0]["behind_weeks"] == ["2026-03-16"]  # that gap is filled, the other is still open
+    assert check_for(client, sup, items, sid).json()["late"] is False  # the current week is not late
+    gone, _ = row(client, sup, sid, "2026-03-09")
+    assert gone["status"] == "pass" and gone["late"] is True
+    assert check_for(client, sup, items, sid, week="2026-03-09").status_code == 409  # that week now has its check
+    assert check_for(client, sup, items, sid, week="2026-03-02").status_code == 409
+    assert waive(client, sup, bina, "2026-03-16").status_code == 201
+    assert check_for(client, sup, items, bina, week="2026-03-16").status_code == 409  # undo the skip first
+    assert check_for(client, sup, items, sid, week="2026-03-30").status_code == 422  # not for a week that has not started
+    assert check_for(client, sup, items, sid, week="2025-01-06").status_code == 422
+    rec = client.get("/api/reports/records/hygiene", params={"date_from": "2026-03-23", "date_to": "2026-03-23"}, headers=m).json()["groups"]
+    cells = [r["week"] for g in rec if g["title"].startswith("Hygiene checks") for r in g["rows"]]
+    assert "09 Mar 2026 (late)" in cells and "23 Mar 2026" in cells
+    pdf = client.get(f"/api/hygiene/checks/{late.json()['id']}/pdf", headers=sup)
+    assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
+
+
+def test_any_week_can_be_listed_past_ones_as_missed_and_future_ones_as_upcoming(client, login, db, clock):
+    sup = login(SUP)
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    sid, bina = emp_id(db, "E004"), emp_id(db, "E005")
+    clock.set(2026, 3, 3, 9, 0)
+    check_for(client, sup, items, sid)
+    clock.set(2026, 3, 18, 9, 0)
+    assert waive(client, sup, bina, "2026-03-23").status_code == 201  # next week: booked leave
+    past, week = row(client, sup, bina, "2026-03-09")
+    assert week["mode"] == "past" and past["status"] == "missed" and week["counts"]["missed"] >= 1
+    nxt, week = row(client, sup, bina, "2026-03-23")
+    assert week["mode"] == "future" and nxt["status"] == "waived" and row(client, sup, sid, "2026-03-23")[0]["status"] == "upcoming"
+    assert week["week_start"] == "2026-03-23" and week["week_end"] == "2026-03-29"
+    this, week = row(client, sup, sid, "2026-03-18")  # any day of the week finds that week
+    assert week["mode"] == "current" and week["week_start"] == "2026-03-16" and this["status"] == "pending"
+    assert row(client, sup, sid, "2026-03-02")[0]["status"] == "pass"
