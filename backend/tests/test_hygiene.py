@@ -1,4 +1,5 @@
 import io
+from datetime import date, timedelta
 
 from PIL import Image
 from sqlalchemy import select
@@ -48,6 +49,8 @@ def test_a_signed_pass_marks_the_week_done_and_keeps_both_signatures_and_every_a
     assert got["result"] == "pass" and got["checker"] == "Sam Supervisor" and len(got["answers"]) == 8 and got["employee_signature"] != got["checker_signature"]
     week = client.get("/api/hygiene/week", headers=sup).json()
     assert next(r for r in week["rows"] if r["employee_id"] == sid)["status"] == "pass"
+    assert week["week_end"] == (date.fromisoformat(week["week_start"]) + timedelta(days=6)).isoformat() and week["week_start"] <= week["today"] <= week["week_end"]
+    assert date.fromisoformat(week["remind_from"]).weekday() == 3  # the reminder day, Thursday by default
     assert client.get(f"/api/hygiene/checks?employee_id={sid}", headers=sup).json()[0]["id"] == got["id"]
 
 
@@ -168,3 +171,87 @@ def test_the_hygiene_register_lists_checks_and_who_was_not_checked_and_goes_in_t
     assert client.get("/api/reports/records/hygiene/export", params={"fmt": "pdf", "date_from": day, "date_to": day}, headers=m).content[:4] == b"%PDF"
     pack = client.get("/api/reports/inspector-pack", params={"date_from": day, "date_to": day}, headers=m)
     assert pack.status_code == 200 and pack.content[:4] == b"%PDF"
+
+
+def waive(client, h, employee, week, **extra):
+    return client.post("/api/hygiene/waivers", json={"employee_id": employee, "week_start": week, "reason": "leave", **extra}, headers=h)
+
+
+def row(client, h, employee, day=None):
+    week = client.get("/api/hygiene/week", params={"day": day} if day else {}, headers=h).json()
+    return next(r for r in week["rows"] if r["employee_id"] == employee), week
+
+
+def test_each_person_shows_how_many_earlier_weeks_they_are_behind_and_which(client, login, db, clock):
+    sup = login(SUP)
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    sid, bina = emp_id(db, "E004"), emp_id(db, "E005")
+    clock.set(2026, 3, 3, 9, 0)
+    assert row(client, sup, sid)[0]["weeks_behind"] == 0  # nobody has been checked yet, so nothing is counted as missed
+    client.post("/api/hygiene/checks", json=body(client, sup, items, sid), headers=sup)
+    clock.set(2026, 3, 23, 9, 0)  # three weeks on: the weeks of 9 and 16 March were not done
+    mine, week = row(client, sup, sid)
+    assert mine["weeks_behind"] == 2 and mine["behind_weeks"] == ["2026-03-09", "2026-03-16"] and mine["status"] == "pending"
+    assert row(client, sup, bina)[0]["weeks_behind"] == 3 and week["counts"]["behind"] >= 2
+    client.post("/api/hygiene/checks", json=body(client, sup, items, sid), headers=sup)  # a check now covers this week only
+    assert row(client, sup, sid)[0]["weeks_behind"] == 2
+    run(db, clock)
+    told = [n for n in notes(db, "hygiene_missed") if "Sid Steward (2 weeks)" in (n.body or "")]
+    assert told and all(n.priority == "high" for n in told)
+
+
+def test_a_manager_or_checker_can_skip_weeks_with_a_reason_and_it_stops_the_nagging_and_can_be_undone(client, login, db, clock):
+    sup = login(SUP)
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    sid, bina = emp_id(db, "E004"), emp_id(db, "E005")
+    clock.set(2026, 3, 3, 9, 0)
+    client.post("/api/hygiene/checks", json=body(client, sup, items, sid), headers=sup)
+    clock.set(2026, 3, 16, 9, 0)
+    made = waive(client, sup, sid, "2026-03-09", weeks=2, note="Annual leave")  # this week and the one before
+    assert made.status_code == 201 and made.json()["skipped"] == ["2026-03-09", "2026-03-16"]
+    mine, _ = row(client, sup, sid)
+    assert mine["status"] == "waived" and mine["waiver_reason"] == "On leave" and mine["waiver_note"] == "Annual leave" and mine["weeks_behind"] == 0
+    assert row(client, sup, sid, "2026-03-09")[0]["status"] == "waived"
+    clock.set(2026, 3, 19, 9, 0)  # the reminder day
+    run(db, clock)
+    assert not any("Sid Steward" in (n.body or "") for n in notes(db, "hygiene_due") + notes(db, "hygiene_missed"))
+    assert any("Bina Steward" in (n.body or "") for n in notes(db, "hygiene_due"))
+    again = waive(client, sup, sid, "2026-03-16")
+    assert again.status_code == 409  # already skipped
+    wid = mine["waiver_id"]
+    assert client.post(f"/api/hygiene/waivers/{wid}/undo", headers=sup).status_code == 200
+    assert row(client, sup, sid)[0]["status"] == "pending"
+    assert client.post(f"/api/hygiene/waivers/{wid}/undo", headers=sup).status_code == 404
+    assert waive(client, sup, sid, "2026-03-16").status_code == 201  # a voided week can be skipped again
+    assert waive(client, sup, bina, "2026-03-16", weeks=1).status_code == 201
+
+
+def test_skipping_is_refused_for_a_checked_week_the_future_the_wrong_person_or_an_unexplained_other(client, login, db, clock):
+    sup = login(SUP)
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    sid = emp_id(db, "E004")
+    clock.set(2026, 3, 3, 9, 0)
+    client.post("/api/hygiene/checks", json=body(client, sup, items, sid), headers=sup)
+    assert waive(client, sup, sid, "2026-03-02").status_code == 409  # already checked that week
+    assert waive(client, sup, sid, "2026-03-09").status_code == 422  # next week has not started
+    assert waive(client, sup, sid, "2025-01-06").status_code == 422  # too long ago
+    assert waive(client, sup, sid, "2026-03-02", reason="other").status_code == 422  # "other" needs a few words of why
+    assert waive(client, sup, emp_id(db, "E006"), "2026-03-02").status_code == 404  # another outlet
+    assert waive(client, sup, emp_id(db, "E002"), "2026-03-02").status_code == 404  # themself
+    assert waive(client, login(STEWARD), sid, "2026-03-02").status_code == 403
+
+
+def test_the_register_lists_skipped_weeks_with_who_and_why_and_how_many_weeks_each_unchecked_person_missed(client, login, db, clock):
+    sup, m = login(SUP), login(MGR)
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    sid, bina = emp_id(db, "E004"), emp_id(db, "E005")
+    clock.set(2026, 3, 3, 9, 0)
+    client.post("/api/hygiene/checks", json=body(client, sup, items, sid), headers=sup)
+    clock.set(2026, 3, 16, 9, 0)
+    assert waive(client, sup, bina, "2026-03-09", reason="sick", note="Flu").status_code == 201
+    rec = client.get("/api/reports/records/hygiene", params={"date_from": "2026-03-09", "date_to": "2026-03-16"}, headers=m).json()["groups"]
+    skipped = next(g for g in rec if g["title"].startswith("Skipped in this period") and g["rows"])
+    assert skipped["rows"][0]["employee"] == "Bina Steward" and skipped["rows"][0]["reason"] == "Off sick" and skipped["rows"][0]["note"] == "Flu" and skipped["rows"][0]["by"] == "Sam Supervisor"
+    unchecked = next(g for g in rec if g["title"].startswith("Not checked in this period") and any(r["employee"] == "Sid Steward" for r in g["rows"]))
+    assert next(r for r in unchecked["rows"] if r["employee"] == "Sid Steward")["weeks"] == 1
+    assert not any(r["employee"] == "Bina Steward" for g in rec if g["title"].startswith("Not checked") for r in g["rows"])
