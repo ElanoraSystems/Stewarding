@@ -14,7 +14,7 @@ from .notify import notify, recipients
 from .reference import user_names
 
 SOURCES = {"monitoring": "Monitoring", "checklist": "Checklist", "complaint": "Customer complaint", "audit": "Inspection or audit", "delivery": "Delivery",
-           "pest": "Pest", "recall": "Recall", "other": "Other"}
+           "pest": "Pest", "hygiene": "Personal hygiene", "recall": "Recall", "other": "Other"}
 SEVERITIES = ("low", "medium", "high", "critical")
 STATUS_LABEL = {"open": "Open", "in_progress": "In progress", "awaiting_check": "Awaiting check", "closed": "Closed", "void": "Raised in error"}
 LIVE = ("open", "in_progress", "awaiting_check")

@@ -15,6 +15,7 @@ from . import metrics
 from .traceability import CONDITIONS, GROUPS
 from .receipt_search import apply_search
 from .capa import groups as capa_groups
+from .hygiene import groups as hygiene_groups
 from . import documents
 from .cleaning import groups as cleaning_groups
 from .pest import groups as pest_groups
@@ -26,7 +27,7 @@ from .settings import get_setting
 
 KINDS = {"monitoring": "Monitoring Record", "checklists": "Checklist Record", "checklist_chart": "Checklist Sign-off Sheet",
          "attendance": "Attendance Record", "attendance_sheet": "Employee Attendance Sheet", "receipts": "Receipts and Invoices", "movements": "Stock Issues and Movements",
-         "stock_cost": "Stock Cost Report", "stock_cost_category": "Stock Cost by Category", "inventory_detail": "Detailed Inventory Report", "lots": "Lot Register", "approvals": "Approval Decisions", "calibration": "Probe Calibration Record", "recall": "Lot Recall Trace", "capa": "CAPA Register", "cleaning": "Cleaning Schedule and Record", "pest": "Pest Control Log", "allergens": "Allergen Matrix", "certificates": "Certificates and Health Register"}
+         "stock_cost": "Stock Cost Report", "stock_cost_category": "Stock Cost by Category", "inventory_detail": "Detailed Inventory Report", "lots": "Lot Register", "approvals": "Approval Decisions", "calibration": "Probe Calibration Record", "recall": "Lot Recall Trace", "capa": "CAPA Register", "cleaning": "Cleaning Schedule and Record", "pest": "Pest Control Log", "allergens": "Allergen Matrix", "certificates": "Certificates and Health Register", "hygiene": "Personal Hygiene Checks"}
 STATUS_FILTERS = {"monitoring": ("passed", "failed", "awaiting"),
                   "checklists": ("pending", "completed", "pending_verification", "verified", "failed", "waived"),
                   "attendance": ("present", "late", "absent", "leave", "week_off"),
@@ -832,6 +833,8 @@ def build_record(db: Session, now: datetime, scope: set[int] | None, kind: str, 
         groups = documents.dish_groups(db)
     elif kind == "certificates":
         groups = documents.groups(db, day_from, day_to)
+    elif kind == "hygiene":
+        groups = hygiene_groups(db, locations, day_from, day_to)
     elif kind == "pest":
         groups = pest_groups(db, locations, day_from, day_to)
     elif kind == "capa":

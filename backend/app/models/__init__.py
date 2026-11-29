@@ -1,5 +1,6 @@
 from .calibration import *  # noqa: F401,F403
 from .compliance import *  # noqa: F401,F403
+from .hygiene import *  # noqa: F401,F403
 from .capa import *  # noqa: F401,F403
 from .core import *  # noqa: F401,F403
 from .haccp import *  # noqa: F401,F403
