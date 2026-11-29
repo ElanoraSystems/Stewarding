@@ -11,6 +11,7 @@ from ..services.deletion import delete_if_unused
 from ..db import get_db
 from ..deps import require
 from ..models import Location, Role, Setting, User
+from ..updates import changes
 from ..pagination import row
 from ..services.notify import CATEGORIES, ROUTES_KEY, routes
 from ..services.settings import DEFAULTS, LIMITS, all_settings
@@ -41,8 +42,10 @@ class LocationUpdate(BaseModel):
 
 def _check_tz(name: str) -> None:
     try:
+        if not name or len(name) > 64:
+            raise ValueError
         ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
+    except (ZoneInfoNotFoundError, ValueError, OSError):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown time zone") from None
 
 
@@ -142,7 +145,7 @@ def update_location(location_id: int, body: LocationUpdate, user: User = Depends
     loc = db.get(Location, location_id)
     if not loc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Location not found")
-    data = body.model_dump(exclude_unset=True)
+    data = changes(body, Location)
     if "timezone" in data:
         _check_tz(data["timezone"])
     before = {k: getattr(loc, k) for k in data}

@@ -13,6 +13,7 @@ from ..audit import audit
 from ..db import get_db
 from ..deps import check_location, require, scoped_locations
 from ..models import Employee, InventoryItem, ItemSupplier, Location, Receipt, ReceiptLine, StockTransaction, Supplier, User
+from ..updates import changes
 from ..pagination import paginate, row
 from ..services.inventory import StockError, post_txn
 from ..services.receipt_search import apply_search
@@ -275,7 +276,7 @@ def edit_receipt(receipt_id: int, body: EditIn, user: User = Depends(require("st
     receipt = _get(db, user, receipt_id)
     if receipt.status != "posted":
         raise HTTPException(status.HTTP_409_CONFLICT, "A void document cannot be edited")
-    data = body.model_dump(exclude_unset=True)
+    data = changes(body, Receipt)
     if "invoice_number" in data:
         data["invoice_number"] = " ".join(data["invoice_number"].split()).upper()
         if not data["invoice_number"]:

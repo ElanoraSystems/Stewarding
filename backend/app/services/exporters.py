@@ -19,10 +19,15 @@ from .organization import stamp
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
+CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")  # an Excel file cannot hold these, and one stray character would stop the whole export
+
+
 def safe(value):
-    """Stops spreadsheet apps from running text that starts like a formula."""
-    if isinstance(value, str) and value[:1] in FORMULA_PREFIXES:
-        return "'" + value
+    """Cleans text for a spreadsheet: control characters are dropped, and text that starts like a formula is kept from running."""
+    if isinstance(value, str):
+        value = CONTROL_CHARACTERS.sub("", value)
+        if value[:1] in FORMULA_PREFIXES:
+            return "'" + value
     return value
 
 

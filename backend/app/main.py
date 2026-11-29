@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import scheduler
+from . import scheduler, updates
 from .api import (approvals, calibration, capa, pest, compliance, allergens, haccp, closures, rounds, absences, attendance, audit, auth, breakage, checklists, dashboard, employees, equipment, inventory,
                   label_printers, lookups, lots, notifications, organization, push, receipts, reports, roles, roster, settings as settings_api, stock, suppliers,
                   monitoring, profile, scan, training, training_admin, uploads)
@@ -27,6 +27,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Plato", lifespan=lifespan)
+updates.install(app)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in settings.cors_origins.split(",") if o.strip()],

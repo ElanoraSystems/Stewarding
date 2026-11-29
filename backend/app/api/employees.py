@@ -14,6 +14,7 @@ from ..audit import audit
 from ..db import get_db
 from ..deps import check_location, permissions_of, require, scoped_locations
 from ..models import (AttendanceRecord, ChecklistInstance, Employee, EmployeeLocation, Location, Notification, Role, ShiftAssignment, User)
+from ..updates import changes
 from ..pagination import iso, paginate, row
 from ..services.deletion import blockers
 from ..security import check_password_rules, hash_password, temporary_password
@@ -230,7 +231,7 @@ def update_employee(employee_id: int, body: EmployeeUpdate, user: User = Depends
     emp = db.get(Employee, employee_id)
     if not emp:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Employee not found")
-    data = body.model_dump(exclude_unset=True)
+    data = changes(body, Employee)
     _validate_refs(db, data.get("location_ids") or _location_ids(emp), data.get("supervisor_id"))
     before = _snapshot(emp)
     if "location_ids" in data:

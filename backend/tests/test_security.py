@@ -10,6 +10,7 @@ from app.main import app
 from app.models import Employee, User
 
 from .conftest import PASSWORD
+from .test_checklists import PNG
 from .helpers import MGR, STEWARD, STEWARD_RB, SUP, SUP_RB, item_id, loc_id
 
 PUBLIC = {("POST", "/api/auth/login"), ("POST", "/api/auth/signup"),("GET", "/api/health"), ("GET", "/api/organization/public"), ("GET", "/api/organization/logo"),
@@ -176,7 +177,7 @@ def test_uploads_are_validated_by_content_size_and_name(client, login):
     assert html.status_code == 415
     big = client.post("/api/uploads", files={"file": ("big.png", b"\x89PNG\r\n\x1a\n" + b"0" * (5 * 1024 * 1024 + 10), "image/png")}, headers=h)
     assert big.status_code == 413
-    ok = client.post("/api/uploads", files={"file": ("../../etc/passwd.png", b"\x89PNG\r\n\x1a\n" + b"0" * 16, "image/png")}, headers=h)
+    ok = client.post("/api/uploads", files={"file": ("../../etc/passwd.png", PNG, "image/png")}, headers=h)
     assert ok.status_code == 201 and ok.json()["name"].endswith(".png") and "/" not in ok.json()["name"]
     for name in ("..%2f..%2fetc%2fpasswd", "../secret", "x.exe", "A" * 32 + ".png"):
         assert client.get(f"/api/uploads/{name}", headers=h).status_code == 404

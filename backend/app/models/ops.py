@@ -132,3 +132,13 @@ class ScanEvent(Base):
     kind: Mapped[str] = mapped_column(String(12))  # equipment | location
     target_id: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = ts()
+
+
+class Upload(Base):
+    """Who uploaded an evidence file, so only people at their outlets (and managers) can open it, and so a person's uploads can be counted."""
+
+    __tablename__ = "upload"
+    name: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id"), index=True)
+    size: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = ts()

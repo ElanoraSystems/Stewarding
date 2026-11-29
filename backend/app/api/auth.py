@@ -20,7 +20,9 @@ from .employees import next_code
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-MAX_FAILURES = 5
+MAX_FAILURES = 5  # wrong passwords for one account from one address
+MAX_FAILURES_PER_ACCOUNT = 25  # for one account from anywhere, so a stranger cannot lock the owner out with five tries from their own address
+MAX_FAILURES_PER_ADDRESS = 40  # from one address across all accounts, which stops one machine trying many accounts
 WINDOW_SECONDS = 900
 _failures: dict[str, list[float]] = defaultdict(list)
 # verifying against this keeps unknown-email and wrong-password timing alike
@@ -43,16 +45,29 @@ class ChangePasswordIn(BaseModel):
     new_password: str = Field(min_length=10, max_length=128)
 
 
-def _recent_failures(email: str) -> list[float]:
+def _recent_failures(key: str) -> list[float]:
     cutoff = time.monotonic() - WINDOW_SECONDS
-    _failures[email] = [t for t in _failures[email] if t > cutoff]
-    return _failures[email]
+    kept = [t for t in _failures.get(key, ()) if t > cutoff]
+    if kept:
+        _failures[key] = kept
+    else:
+        _failures.pop(key, None)
+    if len(_failures) > 5000:  # keys made up by a stranger are swept so they cannot fill the memory
+        for old in [k for k, v in _failures.items() if not v or v[-1] <= cutoff]:
+            del _failures[old]
+    return kept
+
+
+def _address(request: Request) -> str:
+    return request.client.host if request.client else ""
 
 
 @router.post("/login")
-def login(body: LoginIn, db: Session = Depends(get_db)):
+def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     email = body.email.strip().lower()
-    if len(_recent_failures(email)) >= MAX_FAILURES:
+    pair, account, address = f"{email}|{_address(request)}", f"account:{email}", f"address:{_address(request)}"
+    if (len(_recent_failures(pair)) >= MAX_FAILURES or len(_recent_failures(account)) >= MAX_FAILURES_PER_ACCOUNT
+            or len(_recent_failures(address)) >= MAX_FAILURES_PER_ADDRESS):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts, try again later")
     user = db.scalar(select(User).where(User.email == email))
     ok = verify_password(body.password, user.password_hash if user else _DUMMY_HASH)
@@ -60,9 +75,10 @@ def login(body: LoginIn, db: Session = Depends(get_db)):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Your account is waiting for a manager to approve it")
     inactive = bool(user and (not user.active or (user.employee and user.employee.status != "active")))
     if not user or not ok or inactive:
-        _failures[email].append(time.monotonic())
+        for key in (pair, account, address):
+            _failures[key].append(time.monotonic())
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials")
-    _failures.pop(email, None)
+    _failures.pop(pair, None)
     user.last_login_at = timeutil.utc_now()
     audit(db, user, "login", "user", user.id)
     db.commit()
