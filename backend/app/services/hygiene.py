@@ -1,11 +1,11 @@
 """Weekly personal hygiene checks: the starter list of things checked and which week a day belongs to."""
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .. import timeutil
-from ..models import Capa, Employee, EmployeeLocation, HygieneAnswer, HygieneCheck, HygieneItem, Location
+from ..models import Capa, Employee, EmployeeLocation, HygieneAnswer, HygieneCheck, HygieneItem, HygieneWaiver, Location
 from ..permissions import MANAGER, SUPERVISOR
 from . import capa
 from .notify import notify, recipients
@@ -21,6 +21,37 @@ STARTER = [  # (what the checker looks at, a "No" means off food work)
 
 def week_start(day: date) -> date:
     return day - timedelta(days=day.weekday())
+
+
+LOOKBACK_WEEKS = 12  # how far back a missed week is counted and can be skipped
+REASONS = {"leave": "On leave", "sick": "Off sick", "not_working": "Not working", "other": "Other"}
+
+
+def waivers(db: Session, begin: date, end: date, employee_ids: list[int] | None = None) -> dict[tuple[int, date], HygieneWaiver]:
+    """The live waivers for weeks from `begin` to `end`, by employee and week."""
+    query = select(HygieneWaiver).where(HygieneWaiver.voided_at.is_(None), HygieneWaiver.week_start >= begin, HygieneWaiver.week_start <= end)
+    if employee_ids is not None:
+        query = query.where(HygieneWaiver.employee_id.in_(employee_ids))
+    return {(w.employee_id, w.week_start): w for w in db.scalars(query)}
+
+
+def behind(db: Session, staff: list[Employee], current: date) -> dict[int, list[date]]:
+    """For each employee the earlier weeks (oldest first, at most the last 12) with no check and no waiver.
+    Counting starts the week the first check was ever made, and the week someone joined, so nobody is behind for weeks before they could be checked."""
+    first = db.scalar(select(func.min(HygieneCheck.week_start)))
+    if first is None or not staff:
+        return {}
+    floor = max(first, current - timedelta(weeks=LOOKBACK_WEEKS))
+    ids = [e.id for e in staff]
+    done = set(db.execute(select(HygieneCheck.employee_id, HygieneCheck.week_start).where(HygieneCheck.employee_id.in_(ids), HygieneCheck.week_start >= floor)).all())
+    done |= set(waivers(db, floor, current, ids))
+    out: dict[int, list[date]] = {}
+    for e in staff:
+        weeks = [floor + timedelta(weeks=k) for k in range((current - floor).days // 7)]
+        late = [w for w in weeks if (e.id, w) not in done and (e.date_joined is None or e.date_joined <= w + timedelta(days=6))]
+        if late:
+            out[e.id] = late
+    return out
 
 
 def items(db: Session, everything: bool = False) -> list[HygieneItem]:
@@ -57,7 +88,7 @@ def open_capa(db: Session, emp: Employee, check: HygieneCheck, failed: list[Hygi
 
 
 def alerts(db: Session, now: datetime) -> int:
-    """Once a week per outlet from the chosen day: who still needs this week's check. The first run of a new week: who missed the last one."""
+    """Once a week per outlet from the chosen day: who still needs this week's check. At the start of each week: who is behind, and by how many weeks."""
     made, due_day = 0, get_setting(db, "hygiene.due_weekday")
     for loc in db.scalars(select(Location).where(Location.active.is_(True))):
         today = timeutil.local_date(now, loc.timezone)
@@ -65,16 +96,18 @@ def alerts(db: Session, now: datetime) -> int:
         staff = staff_at(db, loc.id)
         if not staff:
             continue
-        for begin, key, title, priority in ((start, "due", "still need this week's hygiene check", "normal"), (start - timedelta(days=7), "missed", "missed last week's hygiene check", "high")):
-            if key == "due" and today.weekday() < due_day:
-                continue
-            if key == "missed" and not db.scalar(select(HygieneCheck.id).where(HygieneCheck.week_start <= begin).limit(1)):
-                continue  # nobody has used the checks yet, so the first week is not a miss
-            done = set(db.scalars(select(HygieneCheck.employee_id).where(HygieneCheck.week_start == begin)))
-            late = [e for e in staff if e.id not in done and (e.date_joined is None or e.date_joined <= begin + timedelta(days=6))]
+        if today.weekday() >= due_day:
+            done = set(db.scalars(select(HygieneCheck.employee_id).where(HygieneCheck.week_start == start))) | {e for e, _ in waivers(db, start, start)}
+            late = [e for e in staff if e.id not in done and (e.date_joined is None or e.date_joined <= start + timedelta(days=6))]
             if late:
-                made += notify(db, recipients(db, loc.id, SUPERVISOR, MANAGER), f"hygiene_{key}", f"{len(late)} at {loc.name} {title}", key=f"hygiene-{key}:{loc.id}:{begin}",
-                               body=", ".join(e.full_name for e in late[:8]) + (" and more" if len(late) > 8 else ""), priority=priority, location_id=loc.id, link="/hygiene")
+                made += notify(db, recipients(db, loc.id, SUPERVISOR, MANAGER), "hygiene_due", f"{len(late)} at {loc.name} still need this week's hygiene check", key=f"hygiene-due:{loc.id}:{start}",
+                               body=", ".join(e.full_name for e in late[:8]) + (" and more" if len(late) > 8 else ""), priority="normal", location_id=loc.id, link="/hygiene")
+        gaps = behind(db, staff, start)
+        if gaps:
+            names = {e.id: e.full_name for e in staff}
+            who = [f"{names[i]} ({len(w)} week{'s' if len(w) > 1 else ''})" for i, w in sorted(gaps.items(), key=lambda kv: -len(kv[1]))]
+            made += notify(db, recipients(db, loc.id, SUPERVISOR, MANAGER), "hygiene_missed", f"{len(gaps)} at {loc.name} are behind on their hygiene check",
+                           key=f"hygiene-missed:{loc.id}:{start}", body=", ".join(who[:8]) + (" and more" if len(who) > 8 else ""), priority="high", location_id=loc.id, link="/hygiene")
     return made
 
 
@@ -98,11 +131,19 @@ def groups(db: Session, locations: list[Location], day_from: date, day_to: date)
                     "rows": rows, "totals": [("Checks", len(rows)), ("Passed", sum(r["result"] == "Passed" for r in rows)), ("Failed", sum(r["result"] == "Failed" for r in rows))],
                     "empty": "No hygiene checks in this period."})
         if place:
-            seen = {c.employee_id for c in checks}
-            missing = [{"employee": e.full_name, "job_title": e.job_title, "_tone": {"employee": "bad"}} for e in staff_at(db, place) if e.id not in seen]
+            seen, staff = {c.employee_id for c in checks}, staff_at(db, place)
+            skips = sorted(waivers(db, week_start(day_from), day_to, [e.id for e in staff]).values(), key=lambda w: (w.week_start, w.id))
+            skipped = {w.employee_id for w in skips}
+            gaps = behind(db, staff, week_start(timeutil.utc_now().date()))
+            missing = [{"employee": e.full_name, "job_title": e.job_title, "weeks": len(gaps.get(e.id, [])), "_tone": {"employee": "bad"}} for e in staff if e.id not in seen and e.id not in skipped]
             if missing:
-                out.append({"title": f"Not checked in this period: {name}", "meta": [], "columns": [("employee", "Employee"), ("job_title", "Job title")], "rows": missing,
-                            "totals": [("Not checked", len(missing))], "empty": ""})
+                out.append({"title": f"Not checked in this period: {name}", "meta": [("Weeks missed", "counted to today, up to the last 12 weeks, not counting skipped weeks")],
+                            "columns": [("employee", "Employee"), ("job_title", "Job title"), ("weeks", "Weeks missed")], "rows": missing, "totals": [("Not checked", len(missing))], "empty": ""})
+            if skips:
+                named = {e.id: e.full_name for e in staff}
+                rows = [{"employee": named[w.employee_id], "week": w.week_start.strftime("%d %b %Y"), "reason": REASONS.get(w.reason, w.reason), "note": w.note, "by": who.get(w.waived_by, "")} for w in skips]
+                out.append({"title": f"Skipped in this period: {name}", "meta": [], "columns": [("employee", "Employee"), ("week", "Week of"), ("reason", "Reason"), ("note", "Note"), ("by", "Skipped by")],
+                            "rows": rows, "totals": [("Skipped", len(rows))], "empty": ""})
     return out
 
 

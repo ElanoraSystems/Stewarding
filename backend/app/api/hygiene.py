@@ -1,5 +1,6 @@
 """Weekly personal hygiene checks: a checker goes through the list with an employee and both sign."""
-from datetime import date
+from datetime import date, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field, field_validator
@@ -10,13 +11,14 @@ from .. import timeutil
 from ..audit import audit
 from ..db import get_db
 from ..deps import current_user, permissions_of, require
-from ..models import Employee, EmployeeLocation, HygieneAnswer, HygieneCheck, HygieneItem, User
+from ..models import Employee, EmployeeLocation, HygieneAnswer, HygieneCheck, HygieneItem, HygieneWaiver, User
 from ..permissions import MANAGER
 from ..services import hygiene as svc
 from ..services.exporters import record_to_pdf
 from ..services.notify import notify, recipients
 from ..services.organization import get_organization
 from ..services.reference import user_names
+from ..services.settings import get_setting
 from .compliance import _staff_visible
 from .uploads import is_valid_evidence
 
@@ -110,15 +112,75 @@ def change_item(item_id: int, body: ItemPatch, user: User = Depends(require("set
 
 @router.get("/week")
 def this_week(day: date | None = None, user: User = Depends(require("temp.review")), db: Session = Depends(get_db)):
-    """Who has been checked in the week of `day` (today by default) and who is still to do."""
+    """Who has been checked in the week of `day` (today by default), who is still to do, who is skipped, and how many earlier weeks each person is behind."""
     start = svc.week_start(day or _today(db))
     staff = _staff(db, user)
+    ids = [e.id for e in staff]
     checks = {}
-    for c in db.scalars(select(HygieneCheck).where(HygieneCheck.week_start == start, HygieneCheck.employee_id.in_([e.id for e in staff])).order_by(HygieneCheck.id)):
+    for c in db.scalars(select(HygieneCheck).where(HygieneCheck.week_start == start, HygieneCheck.employee_id.in_(ids)).order_by(HygieneCheck.id)):
         checks[c.employee_id] = c  # the latest of the week
-    rows = [{"employee_id": e.id, "employee": e.full_name, "job_title": e.job_title,
-             "status": checks[e.id].result if e.id in checks else "pending", "check_id": checks[e.id].id if e.id in checks else None} for e in staff]
-    return {"week_start": start.isoformat(), "rows": rows, "counts": {k: sum(r["status"] == k for r in rows) for k in ("pending", "pass", "fail")}}
+    skipped = {e: w for (e, _), w in svc.waivers(db, start, start, ids).items()}
+    gaps = svc.behind(db, staff, svc.week_start(_today(db)))
+    who = user_names(db)
+    rows = []
+    for e in staff:
+        c, w = checks.get(e.id), skipped.get(e.id)
+        rows.append({"employee_id": e.id, "employee": e.full_name, "job_title": e.job_title, "status": c.result if c else "waived" if w else "pending", "check_id": c.id if c else None,
+                     "waiver_id": w.id if w else None, "waiver_reason": svc.REASONS.get(w.reason, w.reason) if w else None, "waiver_note": w.note if w else None,
+                     "waived_by": who.get(w.waived_by, "") if w else None, "weeks_behind": len(gaps.get(e.id, [])), "behind_weeks": [d.isoformat() for d in gaps.get(e.id, [])]})
+    counts = {k: sum(r["status"] == k for r in rows) for k in ("pending", "pass", "fail", "waived")}
+    today = _today(db)
+    due_day = get_setting(db, "hygiene.due_weekday")
+    return {"week_start": start.isoformat(), "week_end": (start + timedelta(days=6)).isoformat(), "today": today.isoformat(),  # the check is due by the end of the week
+            "remind_from": (start + timedelta(days=due_day)).isoformat(), "rows": rows, "counts": {**counts, "behind": sum(r["weeks_behind"] > 0 for r in rows)}, "weeks_back": svc.LOOKBACK_WEEKS}
+
+
+class WaiverIn(BaseModel):
+    employee_id: int
+    week_start: date  # any day of the first week to skip; it is moved to that week's Monday
+    weeks: int = Field(default=1, ge=1, le=svc.LOOKBACK_WEEKS)  # how many weeks in a row, for a long holiday
+    reason: Literal["leave", "sick", "not_working", "other"]
+    note: str = Field(default="", max_length=200)
+
+    @field_validator("note")
+    @classmethod
+    def _tidy(cls, v: str) -> str:
+        return v.strip()
+
+
+@router.post("/waivers", status_code=201)
+def skip_weeks(body: WaiverIn, user: User = Depends(require("temp.review")), db: Session = Depends(get_db)):
+    """Skip one or more weeks for an employee who is not expected to be checked, with the reason."""
+    emp = next((e for e in _staff(db, user) if e.id == body.employee_id), None)
+    if not emp:
+        raise HTTPException(404, "That employee is not one you can check")
+    if body.reason == "other" and len(body.note) < 3:
+        raise HTTPException(422, "Say why the week is skipped")
+    now_week = svc.week_start(_today(db))
+    first = svc.week_start(body.week_start)
+    weeks = [first + timedelta(weeks=k) for k in range(body.weeks)]
+    if first < now_week - timedelta(weeks=svc.LOOKBACK_WEEKS) or weeks[-1] > now_week:
+        raise HTTPException(422, f"Only this week and the last {svc.LOOKBACK_WEEKS} can be skipped")
+    taken = set(db.scalars(select(HygieneCheck.week_start).where(HygieneCheck.employee_id == emp.id, HygieneCheck.week_start.in_(weeks)))) | {w for _, w in svc.waivers(db, weeks[0], weeks[-1], [emp.id])}
+    made = [HygieneWaiver(employee_id=emp.id, week_start=w, reason=body.reason, note=body.note, waived_by=user.id) for w in weeks if w not in taken]
+    if not made:
+        raise HTTPException(409, "Those weeks already have a check or are already skipped")
+    db.add_all(made)
+    db.flush()
+    audit(db, user, "hygiene.skip", "hygiene_waiver", made[0].id, None, {"employee_id": emp.id, "weeks": [w.week_start.isoformat() for w in made], "reason": body.reason, "note": body.note})
+    db.commit()
+    return {"skipped": [w.week_start.isoformat() for w in made]}
+
+
+@router.post("/waivers/{waiver_id}/undo")
+def undo_skip(waiver_id: int, user: User = Depends(require("temp.review")), db: Session = Depends(get_db)):
+    waiver = db.get(HygieneWaiver, waiver_id)
+    if not waiver or waiver.voided_at or not any(e.id == waiver.employee_id for e in _staff(db, user)):
+        raise HTTPException(404, "Not found")
+    waiver.voided_by, waiver.voided_at = user.id, timeutil.utc_now()
+    audit(db, user, "hygiene.skip_undo", "hygiene_waiver", waiver.id, None, {"employee_id": waiver.employee_id, "week": waiver.week_start.isoformat()})
+    db.commit()
+    return {"ok": True}
 
 
 @router.post("/checks", status_code=201)
