@@ -10,6 +10,7 @@ from ..services.deletion import delete_if_unused
 from ..db import get_db
 from ..deps import require
 from ..models import Supplier, User
+from ..updates import changes
 from ..pagination import row
 from ..services.inventory import norm
 
@@ -64,7 +65,7 @@ def update_supplier(supplier_id: int, body: SupplierUpdate, user: User = Depends
     supplier = db.get(Supplier, supplier_id)
     if not supplier:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Supplier not found")
-    data = body.model_dump(exclude_unset=True)
+    data = changes(body, Supplier)
     if "name" in data:
         data["name"] = " ".join(data["name"].split())
         clash = db.scalar(select(Supplier).where(Supplier.name_key == norm(data["name"]), Supplier.id != supplier.id))

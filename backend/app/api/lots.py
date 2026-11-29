@@ -12,6 +12,7 @@ from ..audit import audit
 from ..services.deletion import delete_if_unused
 from ..db import get_db
 from ..deps import check_location, current_user, permissions_of, require, scoped_locations
+from ..updates import changes
 from ..models import (Employee, Equipment, FoodItem, Location, Lot, LotEvent, LotLink, PortionName, ReadingLot, Setting, ShelfLifeRule, Supplier,
                       TemperatureReading, User)
 from ..pagination import iso, paginate
@@ -143,10 +144,6 @@ def _maps(db: Session) -> dict:
             "user": dict(db.execute(select(Employee.user_id, Employee.full_name)).all())}
 
 
-def _local(moment: datetime | None, tz: str) -> str:
-    return timeutil.to_local(moment, tz).strftime("%d %b %Y %H:%M") if moment else ""
-
-
 def _day(value: date | None) -> str:
     return value.strftime("%d %b %Y") if value else ""
 
@@ -212,7 +209,7 @@ def _label(lot: Lot, maps: dict, style: str = "container") -> dict:
     return {"code": lot.code, "item": maps["item"].get(lot.food_item_id) or "", "detail": detail, "condition": CONDITIONS[lot.condition],
             "supplier": maps["supplier"].get(lot.supplier_id) or "", "supplier_lot": lot.supplier_lot or "", "produced": _day(lot.produced_on),
             "expiry": _day(lot.expiry_on), "stamp_label": "Thawed" if lot.thawed_at else "Portioned" if portion else "Received",
-            "stamped": _local(lot.thawed_at or lot.created_at, tz), "by": _initials(maps["user"].get(lot.thawed_by or lot.created_by)), "use_by": _local(lot.use_by, tz), "location": maps["location"].get(lot.location_id) or ""}
+            "stamped": timeutil.local_text(lot.thawed_at or lot.created_at, tz), "by": _initials(maps["user"].get(lot.thawed_by or lot.created_by)), "use_by": timeutil.local_text(lot.use_by, tz), "location": maps["location"].get(lot.location_id) or ""}
 
 
 @router.get("/rules")
@@ -306,7 +303,7 @@ def update_food_item(item_id: int, body: FoodItemUpdate, user: User = Depends(re
     item = db.get(FoodItem, item_id)
     if not item:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Food item not found")
-    data = body.model_dump(exclude_unset=True)
+    data = changes(body, FoodItem)
     if "name" in data:
         data["name"] = " ".join(data["name"].split())
         if not _name_free(db, data["name"], item.id):
@@ -360,7 +357,7 @@ def update_portion_name(portion_id: int, body: PortionNameUpdate, user: User = D
     portion = db.get(PortionName, portion_id)
     if not portion:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Portion name not found")
-    data = body.model_dump(exclude_unset=True)
+    data = changes(body, PortionName)
     if "name" in data:
         data["name"] = " ".join(data["name"].split())
         if _portion_taken(db, data["name"], portion.id):
@@ -611,7 +608,7 @@ def thaw_lot(lot_id: int, user: User = Depends(require("lot.split")), db: Sessio
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     was = lot.use_by
     lot.condition, lot.thawed_at, lot.thawed_by, lot.use_by = "thawed", now, user.id, use_by
-    db.add(LotEvent(lot_id=lot.id, kind="thaw", detail=f"Thawed; use by {_local(use_by, tz)}"[:300], user_id=user.id, at=now))
+    db.add(LotEvent(lot_id=lot.id, kind="thaw", detail=f"Thawed; use by {timeutil.local_text(use_by, tz)}"[:300], user_id=user.id, at=now))
     audit(db, user, "lot.thaw", "lot", lot.id, {"use_by": iso(was)}, {"use_by": iso(use_by)})
     db.commit()
     return _lot(lot, _maps(db), now)
@@ -715,15 +712,15 @@ def export_trace(lot_id: int, user: User = Depends(require("lot.view")), db: Ses
         zone = zones[x["location_id"]]
         return {"code": x["code"], "item": x["item"], "type": "Portions" if x["kind"] == "portion" else "Delivery", "supplier": x["supplier"] or "",
                 "supplier_lot": x["supplier_lot"] or "", "produced": _day(date.fromisoformat(x["produced_on"])) if x["produced_on"] else "",
-                "expiry": _day(date.fromisoformat(x["expiry_on"])) if x["expiry_on"] else "", "created": _local(_moment(x["created_at"]), zone),
-                "use_by": _local(_moment(x["use_by"]), zone), "status": x["status"].replace("_", " "), "location": x["location"] or ""}
+                "expiry": _day(date.fromisoformat(x["expiry_on"])) if x["expiry_on"] else "", "created": timeutil.local_text(_moment(x["created_at"]), zone),
+                "use_by": timeutil.local_text(_moment(x["use_by"]), zone), "status": x["status"].replace("_", " "), "location": x["location"] or ""}
 
     lot_columns = [("code", "Lot"), ("item", "Item"), ("type", "Type"), ("supplier", "Supplier"), ("supplier_lot", "Supplier lot"), ("produced", "Produced"),
                    ("expiry", "Expiry"), ("created", "Received or portioned"), ("use_by", "Use by"), ("status", "Status"), ("location", "Location")]
     use_columns = [("when", "When"), ("lot", "Lot"), ("equipment", "Monitoring point"), ("stage", "Check"), ("value", "Recorded"), ("result", "Result"), ("by", "By")]
 
     def use_row(u: dict) -> dict:
-        return {"when": _local(_moment(u["at"]), u["tz"] or tz), "lot": u["lot_code"], "equipment": u["equipment"], "stage": u["stage"],
+        return {"when": timeutil.local_text(_moment(u["at"]), u["tz"] or tz), "lot": u["lot_code"], "equipment": u["equipment"], "stage": u["stage"],
                 "value": u["display"], "result": "PASS" if u["passed"] else "FAIL", "by": u["by"] or ""}
 
     groups = [{"title": f"Lot {lot.code}", "meta": [], "columns": lot_columns, "rows": [lot_row(traced["lot"])], "totals": []},

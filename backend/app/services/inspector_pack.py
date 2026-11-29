@@ -12,7 +12,8 @@ from ..models import (Capa, PestLog, ChecklistInstance, CorrectiveAction, Employ
                       TemperatureReading, TrainingAssignment, TrainingCourse)
 from .checklists import OPEN
 from .monitoring import LEVEL_NAME, describe
-from .records import Filters, _bounds, _local, _locations, _names, build_record
+from .. import timeutil
+from .records import Filters, _bounds, _locations, _names, build_record
 
 MAX_DAYS = 93  # about a quarter: keeps a pack quick to build and sensible to print
 MAX_ROWS = 4000
@@ -33,9 +34,9 @@ def _action_groups(db: Session, locations: list[Location], day_from: date, day_t
                                    .join(Equipment, Equipment.id == TemperatureReading.equipment_id)
                                    .where(TemperatureReading.location_id == loc.id, TemperatureReading.recorded_at >= start, TemperatureReading.recorded_at < end)
                                    .order_by(CorrectiveAction.taken_at, CorrectiveAction.id)):
-            rows.append({"when": _local(a.taken_at, loc.timezone), "point": f"{eq.name} ({eq.code})", "reading": f"{r.parameter}: {describe(r)}",
+            rows.append({"when": timeutil.local_text(a.taken_at, loc.timezone), "point": f"{eq.name} ({eq.code})", "reading": f"{r.parameter}: {describe(r)}",
                          "action": a.action or "", "by": names.get(a.taken_by, ""), "status": a.status.replace("_", " ").capitalize(),
-                         "closed": _local(a.resolved_at, loc.timezone)})
+                         "closed": timeutil.local_text(a.resolved_at, loc.timezone)})
         if rows:
             groups.append({"title": f"{loc.name} - Corrective actions", "meta": [("Location", loc.name)],
                            "columns": [("when", "Taken at"), ("point", "Monitoring point"), ("reading", "Reading that failed"), ("action", "Action taken"),

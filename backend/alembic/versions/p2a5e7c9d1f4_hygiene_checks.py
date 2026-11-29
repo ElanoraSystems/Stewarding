@@ -1,7 +1,7 @@
 """weekly personal hygiene checks: the list of things checked, the signed checks and their answers
 
 Revision ID: p2a5e7c9d1f4
-Revises: n0e3c5a7b9d2
+Revises: o1f4d6b8c0e3
 """
 from typing import Sequence, Union
 
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "p2a5e7c9d1f4"
-down_revision: Union[str, Sequence[str], None] = "n0e3c5a7b9d2"
+down_revision: Union[str, Sequence[str], None] = "o1f4d6b8c0e3"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

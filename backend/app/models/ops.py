@@ -5,6 +5,7 @@ from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Intege
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..db import Base
+from ..timeutil import DEFAULT_TIMEZONE
 from .core import ts
 
 
@@ -115,7 +116,7 @@ class Organization(Base):
     registration_number: Mapped[str | None] = mapped_column(String(60))
     report_footer: Mapped[str | None] = mapped_column(String(300))
     logo: Mapped[str | None] = mapped_column(String(60))
-    timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kuwait")  # shown on reports and used for new locations
+    timezone: Mapped[str] = mapped_column(String(64), default=DEFAULT_TIMEZONE)  # shown on reports and used for new locations
     currency: Mapped[str | None] = mapped_column(String(8))  # shown with amounts; none until set
     latitude: Mapped[float | None] = mapped_column(Float)  # centre of the area check-in and check-out are limited to, for every location
     longitude: Mapped[float | None] = mapped_column(Float)
@@ -131,4 +132,14 @@ class ScanEvent(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("user.id"))
     kind: Mapped[str] = mapped_column(String(12))  # equipment | location
     target_id: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = ts()
+
+
+class Upload(Base):
+    """Who uploaded an evidence file, so only people at their outlets (and managers) can open it, and so a person's uploads can be counted."""
+
+    __tablename__ = "upload"
+    name: Mapped[str] = mapped_column(String(40), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id"), index=True)
+    size: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = ts()

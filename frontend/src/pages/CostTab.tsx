@@ -5,6 +5,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { LocationSelect } from '@/components/LocationSelect'
 import { Input } from '@/components/ui/input'
 import { EmptyState, Skeleton, Table, Td, Th } from '@/components/ui/table'
+import { useMoney } from '@/lib/money'
 import { qs, useApi } from '@/lib/useApi'
 
 interface Totals {
@@ -43,7 +44,6 @@ interface Report {
   locations?: { location_id: number; location: string; totals: Totals }[]
 }
 
-const money = (n: number | null | undefined) => (n ?? 0).toLocaleString('en-GB', { minimumFractionDigits: 3, maximumFractionDigits: 3 })
 const thisMonth = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}` }
 
 function period(month: string) {
@@ -53,6 +53,8 @@ function period(month: string) {
 }
 
 export function CostTab() {
+  const fmt = useMoney()
+  const money = (n: number | null | undefined) => fmt(n ?? 0)
   const [locationId, setLocationId] = useState<number | null>(null)
   const [month, setMonth] = useState(thisMonth())
   const { data, loading, error } = useApi<Report>(`/stock/cost-report${qs({ ...period(month), location_id: locationId })}`)

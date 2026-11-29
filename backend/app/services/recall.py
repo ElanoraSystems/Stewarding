@@ -16,10 +16,6 @@ MAX_LOTS = 100
 EVENT_TITLES = {"split": "Split", "thaw": "Thawed", "status": "Status changed"}
 
 
-def _local(moment: datetime | None, tz: str) -> str:
-    return timeutil.to_local(moment, tz).strftime("%d %b %Y %H:%M") if moment else ""
-
-
 def _amount(qty: Decimal | float | None, unit: str | None) -> str:
     return "" if qty is None else f"{Decimal(str(qty)).normalize():f} {unit or ''}".strip()
 
@@ -87,8 +83,8 @@ def lot_groups(db: Session, lot: Lot, scope: set[int] | None) -> tuple[list[dict
     def lot_row(x: Lot) -> dict:
         z = zones[x.location_id]
         return {"lot": x.code, "type": "Portions" if x.kind == "portion" else "Delivery", "food": items.get(x.food_item_id, ""), "supplier": suppliers.get(x.supplier_id, ""),
-                "supplier_lot": x.supplier_lot or "", "received": _local(x.created_at, z), "quantity": _amount(x.qty, x.unit),
-                "expiry": x.expiry_on.strftime("%d %b %Y") if x.expiry_on else "", "use_by": _local(x.use_by, z), "stored": CONDITIONS[x.condition],
+                "supplier_lot": x.supplier_lot or "", "received": timeutil.local_text(x.created_at, z), "quantity": _amount(x.qty, x.unit),
+                "expiry": x.expiry_on.strftime("%d %b %Y") if x.expiry_on else "", "use_by": timeutil.local_text(x.use_by, z), "stored": CONDITIONS[x.condition],
                 "arrival_temp": "" if x.temp_c is None else f"{x.temp_c:f} C", "by": names.get(x.created_by, ""), "status": x.status.replace("_", " ").capitalize()}
 
     origin_columns = [("lot", "Lot"), ("type", "Type"), ("food", "Food"), ("supplier", "Supplier"), ("supplier_lot", "Supplier lot"), ("received", "Received"),
@@ -113,11 +109,11 @@ def lot_groups(db: Session, lot: Lot, scope: set[int] | None) -> tuple[list[dict
                    "columns": [("invoice", "Invoice"), ("invoice_date", "Invoice date"), ("received_on", "Received on"), ("lines", "Lines"), ("total", "Total"), ("by", "Received by"),
                                ("status", "Status")], "rows": docs, "totals": [], "empty": "No receiving document from this supplier was entered for that day"})
 
-    history = [{"_at": x.created_at, "when": _local(x.created_at, zones[x.location_id]), "lot": x.code, "what": "Received" if x.kind == "received" else "Made into portions",
+    history = [{"_at": x.created_at, "when": timeutil.local_text(x.created_at, zones[x.location_id]), "lot": x.code, "what": "Received" if x.kind == "received" else "Made into portions",
                 "detail": (f"{x.pack_count} x {x.pack_description}, " if x.pack_count and x.pack_description else "") + _amount(x.qty, x.unit), "by": names.get(x.created_by, "")}
                for x in [lot, *forward]]
     for e in db.scalars(select(LotEvent).where(LotEvent.lot_id.in_([x.id for x in [lot, *forward]])).order_by(LotEvent.id)):
-        history.append({"_at": e.at, "when": _local(e.at, zones[by_id[e.lot_id].location_id]), "lot": by_id[e.lot_id].code, "what": EVENT_TITLES.get(e.kind, e.kind.capitalize()),
+        history.append({"_at": e.at, "when": timeutil.local_text(e.at, zones[by_id[e.lot_id].location_id]), "lot": by_id[e.lot_id].code, "what": EVENT_TITLES.get(e.kind, e.kind.capitalize()),
                         "detail": e.detail, "by": names.get(e.user_id, "")})
     history.sort(key=lambda h: (h["_at"], h["what"] != "Received"))
     groups.append({"title": "Where it went - portions, thawing, holds and discards", "meta": [], "columns": [("when", "When"), ("lot", "Lot"), ("what", "What happened"), ("detail", "Detail"), ("by", "By")],
@@ -134,8 +130,8 @@ def lot_groups(db: Session, lot: Lot, scope: set[int] | None) -> tuple[list[dict
     for r, named in pairs:
         rejected = r.rejected_at is not None
         failed += 0 if (r.passed or rejected) else 1
-        taken = "; ".join(f"{a.action} ({names.get(a.taken_by, '')}, {_local(a.taken_at, zones[r.location_id])}, {a.status})" for a in actions.get(r.id, []))
-        rows.append({"when": _local(r.recorded_at, zones[r.location_id]), "lot": named.code, "point": equipment.get(r.equipment_id, ""), "check": r.stage,
+        taken = "; ".join(f"{a.action} ({names.get(a.taken_by, '')}, {timeutil.local_text(a.taken_at, zones[r.location_id])}, {a.status})" for a in actions.get(r.id, []))
+        rows.append({"when": timeutil.local_text(r.recorded_at, zones[r.location_id]), "lot": named.code, "point": equipment.get(r.equipment_id, ""), "check": r.stage,
                      "recorded": describe(r), "result": "Rejected" if rejected else "PASS" if r.passed else "FAIL", "by": names.get(r.recorded_by, ""), "action": taken,
                      "_tone": {"result": "ok" if r.passed and not rejected else "bad"}})
     groups.append({"title": "Monitoring checks that named this lot or its portions", "meta": [],
@@ -160,7 +156,7 @@ def recall_groups(db: Session, locations: list[Location], scope: set[int] | None
     groups = []
     for lot in lots:
         tables, s = lot_groups(db, lot, scope)
-        overview["rows"].append({"lot": lot.code, "food": items.get(lot.food_item_id, ""), "received": _local(lot.created_at, zones[lot.location_id]), "quantity": s["received"],
+        overview["rows"].append({"lot": lot.code, "food": items.get(lot.food_item_id, ""), "received": timeutil.local_text(lot.created_at, zones[lot.location_id]), "quantity": s["received"],
                                  "used": s["used"], "remaining": s["remaining"], "discarded": s["discarded"], "failed": s["failed"]})
         groups += [{**g, "title": g["title"] if lot.code in g["title"] else f"{lot.code}: {g['title']}"} for g in tables]
     return [overview, *groups]

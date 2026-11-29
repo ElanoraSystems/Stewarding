@@ -13,6 +13,7 @@ from ..config import settings
 from ..db import get_db
 from ..deps import current_user, require
 from ..models import Organization, User
+from ..timeutil import DEFAULT_TIMEZONE
 from ..services.organization import get_organization, logo_file
 
 router = APIRouter(prefix="/api/organization", tags=["organization"])
@@ -38,7 +39,7 @@ class OrganizationIn(BaseModel):
     website: str | None = Field(default=None, max_length=200)
     registration_number: str | None = Field(default=None, max_length=60)
     report_footer: str | None = Field(default=None, max_length=300)
-    timezone: str = Field(default="Asia/Kuwait", max_length=64)
+    timezone: str = Field(default=DEFAULT_TIMEZONE, max_length=64)
     currency: str | None = Field(default=None, max_length=8)
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)

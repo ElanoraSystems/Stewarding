@@ -14,15 +14,21 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 from reportlab.platypus import CondPageBreak, Flowable, Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from ..timeutil import DEFAULT_TIMEZONE
 from .organization import stamp
 
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
+CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")  # an Excel file cannot hold these, and one stray character would stop the whole export
+
+
 def safe(value):
-    """Stops spreadsheet apps from running text that starts like a formula."""
-    if isinstance(value, str) and value[:1] in FORMULA_PREFIXES:
-        return "'" + value
+    """Cleans text for a spreadsheet: control characters are dropped, and text that starts like a formula is kept from running."""
+    if isinstance(value, str):
+        value = CONTROL_CHARACTERS.sub("", value)
+        if value[:1] in FORMULA_PREFIXES:
+            return "'" + value
     return value
 
 
@@ -38,7 +44,7 @@ def _org_lines(org: dict | None) -> list[str]:
 
 
 def _generated(report: dict) -> str:
-    tz = (report.get("organization") or {}).get("timezone") or "Asia/Kuwait"
+    tz = (report.get("organization") or {}).get("timezone") or DEFAULT_TIMEZONE
     return stamp(datetime.fromisoformat(report["generated_at"].rstrip("Z")), tz)
 
 

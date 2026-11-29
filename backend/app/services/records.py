@@ -57,10 +57,6 @@ class Filters:
     layout: str = "auto"  # monitoring: auto puts one visit on one row with a column for each measurement; lines keeps one line per reading
 
 
-def _local(dt: datetime | None, tz: str) -> str:
-    return timeutil.to_local(dt, tz).strftime("%d %b %Y %H:%M") if dt else ""
-
-
 def _limits(reading: TemperatureReading) -> str:
     if reading.value_type == "yes_no":
         return "Must be Yes"
@@ -122,7 +118,7 @@ def _grid_rows(db: Session, eq: Equipment, readings: list[TemperatureReading], a
     rows = []
     for visit in visits:
         first = visit[0]
-        when = _local(first.recorded_at, tz)
+        when = timeutil.local_text(first.recorded_at, tz)
         row: dict = {"date": when[:11], "time": when[12:]}
         tones = {}
         for r in visit:
@@ -141,7 +137,7 @@ def _grid_rows(db: Session, eq: Equipment, readings: list[TemperatureReading], a
             row["approved_by"] = f"Rejected by {names.get(rejected.rejected_by, '')}: {rejected.reject_reason}"
         elif all(r.reviewed_at for r in visit):
             last = max(visit, key=lambda r: r.reviewed_at)
-            row["approved_by"] = f"{names.get(last.reviewed_by, '')} {_local(last.reviewed_at, tz)}".strip()
+            row["approved_by"] = f"{names.get(last.reviewed_by, '')} {timeutil.local_text(last.reviewed_at, tz)}".strip()
         else:
             row["approved_by"] = "Awaiting approval"
         taken = []
@@ -178,7 +174,7 @@ def _calibration_groups(db: Session, locations: list[Location], day_from: date, 
                 Probe.location_id == loc.id, ProbeCalibration.calibrated_at >= start, ProbeCalibration.calibrated_at < end).order_by(ProbeCalibration.calibrated_at)):
             if (status == "passed" and not c.passed) or (status == "failed" and c.passed):
                 continue
-            rows.append({"when": _local(c.calibrated_at, loc.timezone), "probe": f"{probe.name} ({probe.code})", "method": METHOD_LABEL[c.method],
+            rows.append({"when": timeutil.local_text(c.calibrated_at, loc.timezone), "probe": f"{probe.name} ({probe.code})", "method": METHOD_LABEL[c.method],
                          "reference": f"{c.reference_c.normalize():f} °C", "reading": f"{c.reading_c.normalize():f} °C", "deviation": f"{c.reading_c - c.reference_c:+.2f} °C",
                          "result": "Passed" if c.passed else "Failed", "by": names.get(c.calibrated_by, ""), "comment": c.comment or "",
                          "_tone": {"result": "ok" if c.passed else "bad"}})
@@ -233,15 +229,15 @@ def _monitoring_groups(db: Session, locations: list[Location], day_from: date, d
                 a = actions.get(r.id)
                 taken = f"{a.action} ({names.get(a.taken_by, '')}, {a.status.replace('_', ' ')})" if a and a.action else (
                     a.status.replace("_", " ") if a else "")
-                when = _local(r.recorded_at, loc.timezone)
-                out = (_local(time_out[r.id], loc.timezone) if r.id in time_out else "Pending") if r.schedule_id in lead else ""
+                when = timeutil.local_text(r.recorded_at, loc.timezone)
+                out = (timeutil.local_text(time_out[r.id], loc.timezone) if r.id in time_out else "Pending") if r.schedule_id in lead else ""
                 rows.append({
                     "date": when[:11], "time": when[12:], "time_out": out, "check": r.stage[:1].upper() + r.stage[1:].replace("_", " "), "measure": r.parameter,
                     "value": describe(r), "limits": _limits(r),
                     "result": "Pass" if r.passed else "FAIL", "reference": r.reference or "",
                     "recorded_by": names.get(r.recorded_by, ""), "late": _late_text(r.late_minutes), **({"_tone": {"late": "warn"}} if r.late_minutes else {}),
                     "approved_by": f"Rejected by {names.get(r.rejected_by, '')}: {r.reject_reason}" if r.rejected_at
-                    else f"{names.get(r.reviewed_by, '')} {_local(r.reviewed_at, loc.timezone)}".strip() if r.reviewed_at else "Awaiting approval",
+                    else f"{names.get(r.reviewed_by, '')} {timeutil.local_text(r.reviewed_at, loc.timezone)}".strip() if r.reviewed_at else "Awaiting approval",
                     "corrective_action": taken, "probe": probes.get(r.probe_id, "")})
             failed = sum(1 for r in readings if not r.passed)
             columns = [("date", "Date"), ("time", "Time in" if lead else "Time")] + ([("time_out", "Time out")] if lead else []) + [
@@ -466,7 +462,7 @@ def _approval_groups(db: Session, locations: list[Location], day_from: date, day
                 kind, what = "Alert", alert.title
             else:
                 continue
-            rows.append({"when": _local(rec.created_at, loc.timezone), "kind": kind, "what": what,
+            rows.append({"when": timeutil.local_text(rec.created_at, loc.timezone), "kind": kind, "what": what,
                          "decision": rec.decision.capitalize(), "by": names.get(rec.decided_by, ""), "comment": rec.reason or ""})
         if rows or by_location:
             groups.append({
@@ -503,12 +499,12 @@ def _checklist_groups(db: Session, locations: list[Location], day_from: date, da
         for inst, task, template in db.execute(stmt):
             rows_by_template.setdefault(f"{template.name} ({template.frequency})", []).append({
                 "date": inst.local_date.strftime("%d %b %Y"), "task": inst.task_text or task.description, "status": inst.status.replace("_", " "),
-                "completed_by": names.get(inst.completed_by, ""), "completed_at": _local(inst.completed_at, loc.timezone),
+                "completed_by": names.get(inst.completed_by, ""), "completed_at": timeutil.local_text(inst.completed_at, loc.timezone),
                 "reading": "" if inst.reading is None else f"{inst.reading.normalize():f}",
                 "comment": inst.comment or inst.waive_reason or "",
                 "late": _late_text(inst.late_minutes), "late_reason": inst.late_reason or "",
                 **({"_tone": {"late": "warn", "late_reason": "warn"}} if inst.late_minutes else {}),  # amber, in the preview, the PDF and the Excel
-                "verified_by": names.get(inst.verified_by, ""), "verified_at": _local(inst.verified_at, loc.timezone)})
+                "verified_by": names.get(inst.verified_by, ""), "verified_at": timeutil.local_text(inst.verified_at, loc.timezone)})
         for title, rows in rows_by_template.items():
             counts = {s: sum(1 for r in rows if r["status"] == s) for s in ("verified", "pending verification", "completed", "failed")}
             columns = [("date", "Date"), ("task", "Task"), ("status", "Status"), ("completed_by", "Completed by"),
@@ -769,7 +765,7 @@ def _movement_groups(db: Session, locations: list[Location], f: Filters, day_fro
         rows = []
         for t in txns:
             item = items[t.item_id]
-            when = _local(t.occurred_at, loc.timezone)
+            when = timeutil.local_text(t.occurred_at, loc.timezone)
             rows.append({"date": when[:11], "time": when[12:], "item": f"{item.code} - {item.name}", "category": categories.get(item.category_id, ""),
                          "type": t.txn_type.replace("_", " ").capitalize(), "qty": t.qty_delta, "by": names.get(t.user_id, ""),
                          "reason": t.reason or "", "reference": f"{t.ref_type} #{t.ref_id}" if t.ref_type else ""})
@@ -800,10 +796,10 @@ def _lot_groups(db: Session, locations: list[Location], f: Filters, day_from: da
         lots = list(db.scalars(stmt.order_by(Lot.created_at, Lot.id)))
         if not lots:
             continue
-        rows = [{"lot": lot.code, "received": _local(lot.created_at, loc.timezone), "food": items.get(lot.food_item_id, ""),
+        rows = [{"lot": lot.code, "received": timeutil.local_text(lot.created_at, loc.timezone), "food": items.get(lot.food_item_id, ""),
                  "supplier": suppliers.get(lot.supplier_id, ""), "stored": CONDITIONS[lot.condition],
                  "quantity": f"{lot.qty:f} {lot.unit or ''}".strip() if lot.qty is not None else "",
-                 "arrival_temp": "" if lot.temp_c is None else f"{lot.temp_c:f} C", "use_by": _local(lot.use_by, loc.timezone),
+                 "arrival_temp": "" if lot.temp_c is None else f"{lot.temp_c:f} C", "use_by": timeutil.local_text(lot.use_by, loc.timezone),
                  "status": lot.status.replace("_", " ").capitalize()} for lot in lots]
         groups.append({
             "title": f"{loc.name} - Lot register", "meta": [("Location", loc.name)],

@@ -27,8 +27,8 @@ class DishIn(BaseModel):
 
     @field_validator("allergens")
     @classmethod
-    def _known(cls, value: dict[str, str]) -> dict[str, str]:
-        if any(k not in KEYS or v not in svc.LEVELS for k, v in value.items()):
+    def _known(cls, value: dict[str, str] | None) -> dict[str, str] | None:
+        if value is not None and any(k not in KEYS or v not in svc.LEVELS for k, v in value.items()):
             raise ValueError("Unknown allergen or level")
         return value
 

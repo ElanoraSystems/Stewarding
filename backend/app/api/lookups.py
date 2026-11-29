@@ -10,6 +10,7 @@ from ..services.deletion import delete_if_unused
 from ..db import get_db
 from ..deps import current_user, require
 from ..models import LookupValue, User
+from ..updates import changes
 from ..pagination import row
 from ..services.inventory import norm
 
@@ -70,7 +71,7 @@ def update_lookup(lookup_id: int, body: LookupUpdate, user: User = Depends(requi
     item = db.get(LookupValue, lookup_id)
     if not item:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Value not found")
-    data = body.model_dump(exclude_unset=True)
+    data = changes(body, LookupValue)
     if "value" in data:
         data["value"] = " ".join(data["value"].split())
         clash = db.scalar(select(LookupValue).where(LookupValue.kind == item.kind, LookupValue.value_key == norm(data["value"]),

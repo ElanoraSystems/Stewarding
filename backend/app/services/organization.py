@@ -6,8 +6,8 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..models import Organization
+from ..timeutil import DEFAULT_TIMEZONE
 
-DEFAULT_TIMEZONE = "Asia/Kuwait"
 FIELDS = ("name", "legal_name", "address", "phone", "email", "website", "registration_number", "report_footer")
 
 
