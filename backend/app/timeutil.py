@@ -1,6 +1,8 @@
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+DEFAULT_TIMEZONE = "Asia/Kuwait"  # used when an organization or place has none set
+
 # Callers use `timeutil.utc_now()` (not a from-import) so tests can replace the clock.
 
 
@@ -11,6 +13,11 @@ def utc_now() -> datetime:
 
 def to_local(dt: datetime, tz: str) -> datetime:
     return dt.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(tz))
+
+
+def local_text(dt: datetime | None, tz: str) -> str:
+    """A moment as it reads on a report, in the place's own time; empty when there is none."""
+    return to_local(dt, tz).strftime("%d %b %Y %H:%M") if dt else ""
 
 
 def local_date(dt: datetime, tz: str) -> date:

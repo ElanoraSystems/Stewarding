@@ -14,6 +14,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 from reportlab.platypus import CondPageBreak, Flowable, Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from ..timeutil import DEFAULT_TIMEZONE
 from .organization import stamp
 
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
@@ -43,7 +44,7 @@ def _org_lines(org: dict | None) -> list[str]:
 
 
 def _generated(report: dict) -> str:
-    tz = (report.get("organization") or {}).get("timezone") or "Asia/Kuwait"
+    tz = (report.get("organization") or {}).get("timezone") or DEFAULT_TIMEZONE
     return stamp(datetime.fromisoformat(report["generated_at"].rstrip("Z")), tz)
 
 
