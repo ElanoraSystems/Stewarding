@@ -10,7 +10,7 @@ from ..permissions import MANAGER, STEWARD, SUPERVISOR
 from . import summary
 from .checklists import OPEN, alerts_for, is_closed, overdue_after
 from .inventory import shortage_rows
-from . import approvers, calibration, capa, documents
+from . import approvers, calibration, capa, documents, hygiene
 from .notify import notify, recipients
 from .settings import get_setting
 from .visibility import norm_title
@@ -337,6 +337,7 @@ def run_alerts(db: Session, now: datetime) -> dict[str, int]:
     totals["probes"] = probe_alerts(db, now)
     totals["capa"] = capa.overdue_alerts(db, now)
     totals["documents"] = documents.alerts(db, now)
+    totals["hygiene"] = hygiene.alerts(db, now)
     totals["low_stock"] = low_stock(db, now)
     totals["closed"] = close_stale_alerts(db, now)
     totals["rounds"] = round_reminders(db, now)

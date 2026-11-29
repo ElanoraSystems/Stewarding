@@ -17,7 +17,7 @@ from ..permissions import MANAGER, SUPERVISOR
 from ..services.reference import user_names
 
 router = APIRouter(prefix="/api/capa", tags=["capa"])
-Source = Literal["monitoring", "checklist", "complaint", "audit", "delivery", "pest", "recall", "other"]
+Source = Literal["monitoring", "checklist", "complaint", "audit", "delivery", "pest", "hygiene", "recall", "other"]
 Severity = Literal["low", "medium", "high", "critical"]
 
 

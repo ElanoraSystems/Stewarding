@@ -32,6 +32,8 @@ export const REPORTS: ReportDef[] = [
     about: 'Every dish on the menu against the 14 allergens that must be declared, with when it was last checked and by whom.' },
   { key: 'certificates', title: 'Certificates and health register', section: 'Food safety', filters: [],
     about: 'Supplier and staff certificates with their expiry dates and status, and illness exclusions that started in the period.' },
+  { key: 'hygiene', title: 'Personal hygiene checks', section: 'Food safety', filters: [],
+    about: 'Every signed weekly hygiene check in the period with who was checked, who checked them and the result and points failed, then who was not checked at all.' },
   { key: 'cleaning', title: 'Cleaning schedule and record', section: 'Food safety', filters: [],
     about: 'Every cleaning task at each location with how it is done, how often and by when, and how many times it was done, done late or missed in the period. It is built from the checklists in the Cleaning category.' },
   { key: 'pest', title: 'Pest control log', section: 'Food safety', filters: [],

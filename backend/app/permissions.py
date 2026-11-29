@@ -86,6 +86,8 @@ MODULES = [
     ("pest", "Pest Control", "checklist.view"),
     ("allergens", "Allergen Matrix", "checklist.view"),
     ("compliance", "Certificates & Health", "temp.review"),
+    ("hygiene", "Hygiene Checks", "temp.review"),
+    ("my-hygiene", "My Hygiene Checks", "attendance.self"),
     ("equipment", "Monitoring Setup", "equipment.view"),
     ("inventory", "Inventory", "inventory.module"),
     ("stock-movements", "Stock Movements & Transfers", "stock.transfer"),

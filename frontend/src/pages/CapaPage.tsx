@@ -28,7 +28,7 @@ export interface Capa {
 interface Listing { items: Capa[]; counts: Record<Status | 'overdue', number> }
 interface Person { id: number; name: string }
 
-const SOURCES = [['complaint', 'Customer complaint'], ['audit', 'Inspection or audit'], ['delivery', 'Delivery'], ['pest', 'Pest'], ['checklist', 'Checklist'], ['recall', 'Recall'], ['monitoring', 'Monitoring'], ['other', 'Other']] as const
+const SOURCES = [['complaint', 'Customer complaint'], ['audit', 'Inspection or audit'], ['delivery', 'Delivery'], ['pest', 'Pest'], ['hygiene', 'Personal hygiene'], ['checklist', 'Checklist'], ['recall', 'Recall'], ['monitoring', 'Monitoring'], ['other', 'Other']] as const
 const SEVERITIES = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['critical', 'Critical']] as const
 const FILTERS = [['', 'All'], ['open', 'Open'], ['in_progress', 'In progress'], ['awaiting_check', 'Awaiting check'], ['closed', 'Closed'], ['void', 'Raised in error'], ['overdue', 'Overdue']] as const
 const WORK = [

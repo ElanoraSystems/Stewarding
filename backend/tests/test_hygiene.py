@@ -1,0 +1,169 @@
+import io
+
+from PIL import Image
+from sqlalchemy import select
+
+from app.models import Capa, Employee, HygieneAnswer, Notification
+
+from .helpers import MGR, STEWARD, STEWARD_RB, SUP, SUP_RB
+from .test_alerts import notes, run
+
+
+def png():
+    out = io.BytesIO()
+    Image.new("RGB", (8, 8), (10, 20, 30)).save(out, "PNG")
+    return out.getvalue()
+
+
+def sign(client, h):
+    r = client.post("/api/uploads", files={"file": ("sig.png", png(), "image/png")}, headers=h)
+    assert r.status_code == 201, r.text
+    return r.json()["name"]
+
+
+def emp_id(db, code):
+    return db.scalar(select(Employee.id).where(Employee.employee_code == code))
+
+
+def body(client, h, items, employee, bad=(), note="Not clean"):
+    return {"employee_id": employee, "employee_signature": sign(client, h), "checker_signature": sign(client, h),
+            "answers": [{"item_id": i["id"], "ok": i["id"] not in bad, "note": "" if i["id"] not in bad else note} for i in items]}
+
+
+def test_the_list_starts_with_the_usual_points_and_only_checkers_see_it(client, login):
+    items = client.get("/api/hygiene/items", headers=login(SUP)).json()
+    assert len(items) == 8 and any(i["critical"] for i in items) and items[0]["label"].startswith("Clean uniform")
+    assert client.get("/api/hygiene/items", headers=login(STEWARD)).status_code == 403
+
+
+def test_a_signed_pass_marks_the_week_done_and_keeps_both_signatures_and_every_answer(client, login, db):
+    sup = login(SUP)
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    sid = emp_id(db, "E004")
+    before = client.get("/api/hygiene/week", headers=sup).json()
+    assert before["counts"]["pending"] >= 1 and all(r["employee"] != "Sam Supervisor" for r in before["rows"])  # nobody checks themself
+    made = client.post("/api/hygiene/checks", json=body(client, sup, items, sid), headers=sup)
+    assert made.status_code == 201, made.text
+    got = made.json()
+    assert got["result"] == "pass" and got["checker"] == "Sam Supervisor" and len(got["answers"]) == 8 and got["employee_signature"] != got["checker_signature"]
+    week = client.get("/api/hygiene/week", headers=sup).json()
+    assert next(r for r in week["rows"] if r["employee_id"] == sid)["status"] == "pass"
+    assert client.get(f"/api/hygiene/checks?employee_id={sid}", headers=sup).json()[0]["id"] == got["id"]
+
+
+def test_marking_no_needs_a_reason_and_a_critical_no_tells_the_manager_and_fails_the_check(client, login, db):
+    sup = login(SUP)
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    sid = emp_id(db, "E004")
+    critical = next(i["id"] for i in items if i["critical"])
+    assert client.post("/api/hygiene/checks", json=body(client, sup, items, sid, bad={critical}, note=""), headers=sup).status_code == 422
+    made = client.post("/api/hygiene/checks", json=body(client, sup, items, sid, bad={critical}), headers=sup)
+    assert made.status_code == 201 and made.json()["result"] == "fail"
+    assert next(r for r in client.get("/api/hygiene/week", headers=sup).json()["rows"] if r["employee_id"] == sid)["status"] == "fail"
+    told = db.scalars(select(Notification).where(Notification.kind == "hygiene_failed")).all()
+    assert told and told[0].priority == "high" and "critical" in told[0].title
+
+
+def test_a_check_is_refused_when_it_is_incomplete_unsigned_or_signed_twice_with_one_signature(client, login, db):
+    sup = login(SUP)
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    sid = emp_id(db, "E004")
+    ok = body(client, sup, items, sid)
+    assert client.post("/api/hygiene/checks", json={**ok, "answers": ok["answers"][:-1]}, headers=sup).status_code == 422
+    assert client.post("/api/hygiene/checks", json={**ok, "answers": ok["answers"] + ok["answers"][:1]}, headers=sup).status_code == 422
+    assert client.post("/api/hygiene/checks", json={**ok, "employee_signature": ok["checker_signature"]}, headers=sup).status_code == 422
+    assert client.post("/api/hygiene/checks", json={**ok, "employee_signature": "f" * 32 + ".png"}, headers=sup).status_code == 422
+    assert client.get("/api/hygiene/checks", headers=sup).json() == []
+
+
+def test_a_checker_cannot_check_themself_or_someone_at_another_outlet(client, login, db):
+    sup = login(SUP)
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    assert client.post("/api/hygiene/checks", json=body(client, sup, items, emp_id(db, "E002")), headers=sup).status_code == 404
+    assert client.post("/api/hygiene/checks", json=body(client, sup, items, emp_id(db, "E006")), headers=sup).status_code == 404
+    assert client.post("/api/hygiene/checks", json=body(client, sup, items, emp_id(db, "E004")), headers=sup).status_code == 201
+
+
+def test_editing_the_list_never_changes_a_signed_check_and_only_a_manager_can_edit(client, login, db):
+    m, sup = login(MGR), login(SUP)
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    made = client.post("/api/hygiene/checks", json=body(client, sup, items, emp_id(db, "E004")), headers=sup).json()
+    assert client.post("/api/hygiene/items", json={"label": "Beard net on"}, headers=sup).status_code == 403
+    first = items[0]
+    assert client.patch(f"/api/hygiene/items/{first['id']}", json={"label": "Fresh uniform", "active": False}, headers=m).status_code == 200
+    added = client.post("/api/hygiene/items", json={"label": "Beard net on", "critical": False}, headers=m)
+    assert added.status_code == 201
+    assert len(client.get("/api/hygiene/items", headers=sup).json()) == 8  # one hidden, one added
+    old = client.get("/api/hygiene/checks", headers=sup).json()[0]
+    assert old["id"] == made["id"] and old["answers"][0]["label"].startswith("Clean uniform")
+    assert db.scalars(select(HygieneAnswer).where(HygieneAnswer.check_id == made["id"])).first().label.startswith("Clean uniform")
+    assert client.get("/api/hygiene/week", headers=login(STEWARD_RB)).status_code == 403
+
+
+def critical_id(items):
+    return next(i["id"] for i in items if i["critical"])
+
+
+def test_the_employee_gets_their_own_copy_and_pdf_and_nobody_else_does(client, login, db):
+    sup, steward = login(SUP), login(STEWARD)
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    made = client.post("/api/hygiene/checks", json=body(client, sup, items, emp_id(db, "E004")), headers=sup).json()
+    told = notes(db, "hygiene_signed")
+    assert len(told) == 1 and "passed" in told[0].title and told[0].link == "/my-hygiene"
+    mine = client.get("/api/hygiene/mine", headers=steward).json()
+    assert [c["id"] for c in mine] == [made["id"]] and mine[0]["checker"] == "Sam Supervisor"
+    assert client.get("/api/hygiene/mine", headers=login(STEWARD_RB)).json() == []
+    for h, code in ((steward, 200), (sup, 200), (login(STEWARD_RB), 404), (login(SUP_RB), 404)):
+        r = client.get(f"/api/hygiene/checks/{made['id']}/pdf", headers=h)
+        assert r.status_code == code, (h, r.text)
+    assert client.get(f"/api/hygiene/checks/{made['id']}/pdf", headers=steward).content[:4] == b"%PDF"
+
+
+def test_a_critical_failure_opens_one_capa_that_a_second_one_joins_and_a_minor_one_opens_none(client, login, db):
+    sup = login(SUP)
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    sid = emp_id(db, "E004")
+    minor = next(i["id"] for i in items if not i["critical"])
+    client.post("/api/hygiene/checks", json=body(client, sup, items, sid, bad={minor}), headers=sup)
+    assert db.scalars(select(Capa).where(Capa.source == "hygiene")).all() == []
+    client.post("/api/hygiene/checks", json=body(client, sup, items, sid, bad={critical_id(items)}), headers=sup)
+    client.post("/api/hygiene/checks", json=body(client, sup, items, sid, bad={critical_id(items)}), headers=sup)
+    db.expire_all()
+    capas = db.scalars(select(Capa).where(Capa.source == "hygiene")).all()
+    assert len(capas) == 1 and capas[0].occurrences == 2 and "Sid Steward" in capas[0].title and capas[0].status == "open"
+
+
+def test_supervisors_are_reminded_from_the_chosen_day_and_told_who_missed_last_week(client, login, db, clock):
+    sup = login(SUP)
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    clock.set(2026, 3, 3, 9, 0)  # Tuesday
+    run(db, clock)
+    assert notes(db, "hygiene_due") == [] and notes(db, "hygiene_missed") == []
+    client.post("/api/hygiene/checks", json=body(client, sup, items, emp_id(db, "E004")), headers=sup)  # only Sid is checked
+    clock.set(2026, 3, 5, 9, 0)  # Thursday, the default reminder day
+    run(db, clock)
+    due = notes(db, "hygiene_due")
+    assert due and all("still need this week's hygiene check" in n.title for n in due) and not any("Sid Steward" in (n.body or "") for n in due)
+    before = len(due)
+    run(db, clock)
+    assert len(notes(db, "hygiene_due")) == before  # once a week
+    clock.set(2026, 3, 9, 9, 0)  # the Monday after: this week's check was done for Sid only
+    run(db, clock)
+    missed = notes(db, "hygiene_missed")
+    assert missed and all(n.priority == "high" for n in missed) and not any("Sid Steward" in (n.body or "") for n in missed)
+
+
+def test_the_hygiene_register_lists_checks_and_who_was_not_checked_and_goes_in_the_inspector_pack(client, login, db):
+    sup, m = login(SUP), login(MGR)
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    client.post("/api/hygiene/checks", json=body(client, sup, items, emp_id(db, "E004"), bad={critical_id(items)}), headers=sup)
+    day = client.get("/api/hygiene/week", headers=sup).json()["week_start"]
+    rec = client.get("/api/reports/records/hygiene", params={"date_from": day, "date_to": day}, headers=m)
+    assert rec.status_code == 200, rec.text
+    groups = rec.json()["groups"]
+    checks = next(g for g in groups if g["title"].startswith("Hygiene checks: ") and g["rows"])
+    assert checks["rows"][0]["employee"] == "Sid Steward" and checks["rows"][0]["result"] == "Failed" and "(critical)" in checks["rows"][0]["failed"]
+    assert any(g["title"].startswith("Not checked") for g in groups)
+    assert client.get("/api/reports/records/hygiene/export", params={"fmt": "pdf", "date_from": day, "date_to": day}, headers=m).content[:4] == b"%PDF"
+    pack = client.get("/api/reports/inspector-pack", params={"date_from": day, "date_to": day}, headers=m)
+    assert pack.status_code == 200 and pack.content[:4] == b"%PDF"

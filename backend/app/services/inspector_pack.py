@@ -127,7 +127,8 @@ def build_pack(db: Session, now: datetime, scope: set[int] | None, day_from: dat
                  ("Allergen matrix", record("allergens"), "No dishes have been entered."),
                  ("Certificates and health register", record("certificates"), "No certificates or exclusions recorded."),
                  ("Cleaning schedule and record", record("cleaning"), "No cleaning checklists are set up."),
-                 ("Pest control log", record("pest"), "No pest-control visits or sightings in this period.")]
+                 ("Pest control log", record("pest"), "No pest-control visits or sightings in this period."),
+                 ("Personal hygiene checks", record("hygiene"), "No personal hygiene checks in this period.")]
     plan = _plan_groups(db, now, scope, location_id, prepared_by)
     chapters.append((f"HACCP plan ({plan[0]})", plan[1], ""))
     groups, contents, total = [], [], 0
