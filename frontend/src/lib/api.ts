@@ -16,6 +16,19 @@ export const tokenStore = {
   clear: () => sessionStorage.removeItem(TOKEN_KEY),
 }
 
+/** What to tell someone when the server gave no useful words of its own. */
+const PLAIN: Record<number, string> = {
+  401: 'Your session has ended. Sign in again.', 403: 'You are not allowed to do that. Ask your manager if you need it.',
+  404: 'That could not be found. It may have been removed.', 413: 'That file is too large. Use one under 5 MB.',
+  415: 'That kind of file is not accepted. Use a JPEG, PNG, WebP or PDF.', 429: 'Too many tries. Wait a few minutes and try again.',
+}
+const GENERIC = new Set(['Request failed', 'Not Found', 'Forbidden', 'Unauthorized', 'Not authenticated', 'Internal Server Error', 'Method Not Allowed', 'Bad Request'])
+
+export function plainMessage(status: number, message: string): string {
+  if (!GENERIC.has(message)) return message
+  return PLAIN[status] ?? (status >= 500 ? 'Something went wrong on our side. Try again, and tell your manager if it keeps happening.' : 'That did not work. Check what you entered and try again.')
+}
+
 function messageOf(detail: unknown): string {
   if (typeof detail === 'string') return detail
   if (Array.isArray(detail)) {
@@ -39,11 +52,11 @@ async function send<T>(path: string, init: RequestInit): Promise<T> {
       headers: { ...(init.headers ?? {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     })
   } catch {
-    throw new ApiError(0, 'Cannot reach the server. Check that the backend is running and that the dev proxy points at it (VITE_API_TARGET).')
+    throw new ApiError(0, 'Cannot reach the server. Check your connection and try again. Nothing you entered is lost until you close this screen.')
   }
   if (!response.ok) {
     const detail = await response.json().then((d) => d.detail).catch(() => undefined)
-    throw new ApiError(response.status, messageOf(detail), detail)
+    throw new ApiError(response.status, plainMessage(response.status, messageOf(detail)), detail)
   }
   return response.json() as Promise<T>
 }

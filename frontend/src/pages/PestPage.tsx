@@ -40,7 +40,7 @@ export function PestPage() {
         </div>
       </div>
       <p className="text-sm text-ink-muted">Report any sign of pests the moment it is seen: droppings, insects, gnawing. A sighting opens a CAPA for the supervisors. Log each visit from the pest-control company so there is a record for inspectors.</p>
-      {loading && !data ? <Skeleton className="h-32 w-full" /> : (data ?? []).length === 0 ? <EmptyState title="Nothing logged yet." /> : (
+      {loading && !data ? <Skeleton className="h-32 w-full" /> : (data ?? []).length === 0 ? <EmptyState title="Nothing logged yet." hint="Record each pest-control visit and each sighting. A sighting opens a CAPA so it is followed up." /> : (
         <ul className="space-y-3">
           {(data ?? []).map((e) => (
             <li key={e.id} className="rounded-xl border border-border bg-surface p-4 text-sm">

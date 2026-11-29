@@ -72,7 +72,7 @@ export function CapaPage() {
       </div>
 
       {loading && !data ? <Skeleton className="h-32 w-full" /> : items.length === 0 ? (
-        <EmptyState title="Nothing here. A CAPA appears when a critical control point fails, or when you raise one." />
+        <EmptyState title="Nothing here." hint="A CAPA appears on its own when a critical control point fails or a sighting is logged, or you can raise one yourself." />
       ) : (
         <ul className="space-y-3">
           {items.map((c) => (

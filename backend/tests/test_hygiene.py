@@ -131,6 +131,7 @@ def test_a_critical_failure_opens_one_capa_that_a_second_one_joins_and_a_minor_o
     db.expire_all()
     capas = db.scalars(select(Capa).where(Capa.source == "hygiene")).all()
     assert len(capas) == 1 and capas[0].occurrences == 2 and "Sid Steward" in capas[0].title and capas[0].status == "open"
+    assert {n.link for n in notes(db, "capa_opened")} == {f"/capa?open={capas[0].id}"}  # the alert opens that CAPA, not the list
 
 
 def test_supervisors_are_reminded_from_the_chosen_day_and_told_who_missed_last_week(client, login, db, clock):

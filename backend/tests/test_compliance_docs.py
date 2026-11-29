@@ -70,6 +70,7 @@ def test_a_person_is_excluded_for_illness_and_returns_only_after_enough_symptom_
     emp = db.scalar(select(Employee.id).where(Employee.employee_code == "E005"))
     made = client.post("/api/compliance/exclusions", json={"employee_id": emp, "symptoms": "vomiting", "note": "Sent home"}, headers=sup)
     assert made.status_code == 201 and made.json()["excluded"] is True
+    assert {n.link for n in notes(db, "staff_excluded")} == {"/compliance?tab=health"}
     assert client.post("/api/compliance/exclusions", json={"employee_id": emp, "symptoms": "fever"}, headers=sup).status_code == 409
     xid = made.json()["id"]
     early = client.post(f"/api/compliance/exclusions/{xid}/return", json={"symptom_free_since": "2026-03-01", "note": "Feeling better"}, headers=sup)

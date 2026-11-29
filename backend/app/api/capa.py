@@ -115,7 +115,7 @@ def raise_capa(body: CapaIn, user: User = Depends(require("temp.review")), db: S
     db.flush()
     audit(db, user, "capa.raise", "capa", capa.id, None, {"title": capa.title, "source": capa.source})
     if body.owner_id and body.owner_id != user.id:
-        notify(db, [body.owner_id], "capa_assigned", f"{svc.number(capa)} assigned to you: {capa.title}", key=f"capa_own:{capa.id}:{body.owner_id}", location_id=capa.location_id, link="/capa")
+        notify(db, [body.owner_id], "capa_assigned", f"{svc.number(capa)} assigned to you: {capa.title}", key=f"capa_own:{capa.id}:{body.owner_id}", location_id=capa.location_id, link=f"/capa?open={capa.id}")
     db.commit()
     return _shown(db, capa)
 
@@ -140,7 +140,7 @@ def edit_capa(capa_id: int, body: CapaEdit, user: User = Depends(require("temp.r
         capa.status = "in_progress"
     audit(db, user, "capa.edit", "capa", capa.id, {k: str(v) for k, v in before.items()}, {k: str(v) for k, v in changes.items()})
     if changes.get("owner_id") and changes["owner_id"] != user.id and before.get("owner_id") != changes["owner_id"]:
-        notify(db, [changes["owner_id"]], "capa_assigned", f"{svc.number(capa)} assigned to you: {capa.title}", key=f"capa_own:{capa.id}:{changes['owner_id']}", location_id=capa.location_id, link="/capa")
+        notify(db, [changes["owner_id"]], "capa_assigned", f"{svc.number(capa)} assigned to you: {capa.title}", key=f"capa_own:{capa.id}:{changes['owner_id']}", location_id=capa.location_id, link=f"/capa?open={capa.id}")
     db.commit()
     return _shown(db, capa)
 
@@ -159,7 +159,7 @@ def submit(capa_id: int, user: User = Depends(require("temp.review")), db: Sessi
     svc.log(capa, user.id, "Sent for checking", None, capa.submitted_at)
     audit(db, user, "capa.submit", "capa", capa.id, None, None)
     notify(db, [i for i in recipients(db, capa.location_id, SUPERVISOR, MANAGER) if i not in (user.id, capa.owner_id)], "capa_check", f"{svc.number(capa)} needs checking: {capa.title}",
-           key=f"capa_check:{capa.id}:{capa.submitted_at:%Y%m%d%H%M%S}", priority="high", location_id=capa.location_id, link="/capa")
+           key=f"capa_check:{capa.id}:{capa.submitted_at:%Y%m%d%H%M%S}", priority="high", location_id=capa.location_id, link=f"/capa?open={capa.id}")
     db.commit()
     return _shown(db, capa)
 
@@ -179,7 +179,7 @@ def verify(capa_id: int, body: Decision, user: User = Depends(require("temp.revi
     audit(db, user, f"capa.{'close' if body.decision == 'approve' else 'reject'}", "capa", capa.id, None, {"note": body.note})
     if body.decision == "reject":
         notify(db, [i for i in {capa.owner_id, capa.submitted_by} if i], "capa_rejected", f"{svc.number(capa)} sent back: {capa.title}", key=f"capa_back:{capa.id}:{now:%Y%m%d%H%M%S}",
-               body=body.note, priority="high", location_id=capa.location_id, link="/capa")
+               body=body.note, priority="high", location_id=capa.location_id, link=f"/capa?open={capa.id}")
     db.commit()
     return _shown(db, capa)
 
