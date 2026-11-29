@@ -1,5 +1,6 @@
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
@@ -23,7 +24,8 @@ const textarea = 'w-full rounded-lg border border-border-strong bg-surface p-2 t
 
 /** Certificates that expire (suppliers and staff) and who is off food handling because of illness. */
 export function CompliancePage() {
-  const [tab, setTab] = useState<'docs' | 'health'>('docs')
+  const [params] = useSearchParams()
+  const [tab, setTab] = useState<'docs' | 'health'>(params.get('tab') === 'health' ? 'health' : 'docs')  // an illness alert links here with ?tab=health
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-semibold">Certificates and health</h1>
@@ -57,7 +59,7 @@ function Documents() {
           <Button key={k} size="sm" variant={filter === k ? 'default' : 'outline'} aria-pressed={filter === k} onClick={() => setFilter(k)}>{label}{data && k ? ` (${data.counts[k]})` : ''}</Button>
         ))}
       </div>
-      {loading && !data ? <Skeleton className="h-32 w-full" /> : items.length === 0 ? <EmptyState title="No certificates here yet." /> : (
+      {loading && !data ? <Skeleton className="h-32 w-full" /> : items.length === 0 ? <EmptyState title="No certificates here yet." hint="Add each licence, certificate and food handler card with its expiry date, and you are alerted before it runs out." /> : (
         <ul className="space-y-2">
           {items.map((d) => (
             <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-3 text-sm">
@@ -111,7 +113,7 @@ function Exclusions() {
         <p className="max-w-2xl text-sm text-ink-muted">Someone with vomiting, diarrhoea, fever, jaundice or an infected sore must stay off food handling. They return once symptom-free for {data?.clear_hours ?? 48} hours. Supervisors and managers are told when you record one.</p>
         <Button onClick={() => setAdding(true)}><Plus className="h-4 w-4" /> Record an illness</Button>
       </div>
-      {loading && !data ? <Skeleton className="h-24 w-full" /> : (data?.items ?? []).length === 0 ? <EmptyState title="Nobody is excluded." /> : (
+      {loading && !data ? <Skeleton className="h-24 w-full" /> : (data?.items ?? []).length === 0 ? <EmptyState title="Nobody is excluded." hint="When someone has vomiting, diarrhoea, fever, jaundice or an infected sore, record it so they stay off food work until cleared." /> : (
         <ul className="space-y-2">
           {data!.items.map((x) => (
             <li key={x.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-3 text-sm">

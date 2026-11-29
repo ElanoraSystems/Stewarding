@@ -45,7 +45,7 @@ function ThisWeek() {
   return (
     <div className="space-y-4">
       <p className="max-w-2xl text-sm text-ink-muted">Every employee is checked once a week. Go through the list with them, then both of you sign on the screen.{data && ` Week of ${fmtDate(data.week_start)}: ${data.counts.pass} passed, ${data.counts.fail} failed, ${data.counts.pending} still to do.`}</p>
-      {loading && !data ? <Skeleton className="h-32 w-full" /> : (data?.rows ?? []).length === 0 ? <EmptyState title="Nobody to check." /> : (
+      {loading && !data ? <Skeleton className="h-32 w-full" /> : (data?.rows ?? []).length === 0 ? <EmptyState title="Nobody to check." hint="Employees appear here once they are added under Employees and tied to an outlet you look after." /> : (
         <ul className="space-y-2">
           {data!.rows.map((r) => (
             <li key={r.employee_id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-3 text-sm">
@@ -99,6 +99,11 @@ function CheckModal({ row, onClose, onSaved }: { row: Row; onClose: () => void; 
           })}
         </ul>
         <Field label="Notes (optional)"><textarea className={textarea} rows={2} maxLength={300} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+        {list.length > 0 && (() => {
+          const no = list.filter((i) => answers[i.id]?.ok === false)
+          const left = list.length - list.filter((i) => answers[i.id]).length
+          return <p role="status" className={`rounded-lg px-3 py-2 text-sm ${no.length ? 'bg-danger-soft text-danger' : 'bg-brand-soft'}`}>{left ? `${left} of ${list.length} points still to answer.` : no.length ? `${no.length} point${no.length > 1 ? 's' : ''} not met${no.some((i) => i.critical) ? ', including a critical one: a CAPA will be opened and the managers told' : ''}.` : `All ${list.length} points met.`} This record is final once you both sign.</p>
+        })()}
         <Field label={`${row.employee} signs here`}><SignaturePad onChange={setEmpSig} /></Field>
         <Field label="Checker signs here"><SignaturePad onChange={setChkSig} /></Field>
       </div>
@@ -121,7 +126,7 @@ export function CheckCard({ c }: { c: Check }) {
 
 function Signed() {
   const { data, loading } = useApi<Check[]>('/hygiene/checks')
-  return loading && !data ? <Skeleton className="h-32 w-full" /> : (data ?? []).length === 0 ? <EmptyState title="No checks signed yet." /> : (
+  return loading && !data ? <Skeleton className="h-32 w-full" /> : (data ?? []).length === 0 ? <EmptyState title="No checks signed yet." hint="Open This week, press Check now beside someone, go through the points and sign. The signed check is kept here." /> : (
     <div className="space-y-2">
       <p className="max-w-2xl text-sm text-ink-muted">Each signed check is sent to the employee as well. A critical failure opens a CAPA for the managers; if it was an illness, also record it under Certificates and health so they are kept off food work.</p>
       <ul className="space-y-2">{data!.map((c) => <CheckCard key={c.id} c={c} />)}</ul>

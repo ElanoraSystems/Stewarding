@@ -55,7 +55,7 @@ def open_for_failure(db: Session, eq: Equipment, reading: TemperatureReading, no
     db.flush()
     notify(db, approvers.audience(db, eq, recipients(db, eq.location_id, MANAGER, SUPERVISOR, category="monitoring")), "capa_opened",
            f"{number(capa)} opened: {capa.title}", key=f"capa:{capa.id}", body="Write what was done, why it happened and how it will be prevented.",
-           priority="high", location_id=eq.location_id, link="/capa")
+           priority="high", location_id=eq.location_id, link=f"/capa?open={capa.id}")
     return capa
 
 
@@ -139,11 +139,11 @@ def overdue_alerts(db: Session, now: datetime) -> int:
             continue
         who = recipients(db, capa.location_id, SUPERVISOR, MANAGER) + ([capa.owner_id] if capa.owner_id else [])
         created += notify(db, who, "capa_overdue", f"{number(capa)} is overdue: {capa.title}", key=f"capa_late:{capa.id}:{capa.due_date}", priority="high",
-                          location_id=capa.location_id, link="/capa")
+                          location_id=capa.location_id, link=f"/capa?open={capa.id}")
     for capa in db.scalars(select(Capa).where(Capa.status == "awaiting_check", Capa.submitted_at < now - CHECK_REMINDER)):
         who = [i for i in recipients(db, capa.location_id, SUPERVISOR, MANAGER) if i not in (capa.owner_id, capa.submitted_by)]
         created += notify(db, who, "capa_check_late", f"{number(capa)} is still waiting to be checked: {capa.title}", key=f"capa_wait:{capa.id}:{now.date()}", priority="high",
-                          location_id=capa.location_id, link="/capa")
+                          location_id=capa.location_id, link=f"/capa?open={capa.id}")
     return created
 
 

@@ -9,7 +9,7 @@ export function MyHygienePage() {
     <div className="space-y-4">
       <h1 className="text-2xl font-semibold">My hygiene checks</h1>
       <p className="max-w-2xl text-sm text-ink-muted">Your weekly personal hygiene check is done with a supervisor, and you both sign. Your signed copy is kept here.</p>
-      {loading && !data ? <Skeleton className="h-24 w-full" /> : (data ?? []).length === 0 ? <EmptyState title="No checks signed yet." /> : <ul className="space-y-2">{data!.map((c) => <CheckCard key={c.id} c={c} />)}</ul>}
+      {loading && !data ? <Skeleton className="h-24 w-full" /> : (data ?? []).length === 0 ? <EmptyState title="No checks signed yet." hint="Your supervisor checks you once a week and you both sign on the screen. Your signed copy and a PDF appear here." /> : <ul className="space-y-2">{data!.map((c) => <CheckCard key={c.id} c={c} />)}</ul>}
     </div>
   )
 }

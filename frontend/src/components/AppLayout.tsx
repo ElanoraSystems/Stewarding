@@ -1,5 +1,5 @@
 import {
-  ArrowLeftRight, BadgeCheck, Bell, Bug, CalendarDays, ChartColumn, ClipboardCheck, Clock, Gauge, GraduationCap, Hand, LayoutDashboard, LogIn, Package,
+  ArrowLeftRight, BadgeCheck, ChevronDown, Bell, Bug, CalendarDays, ChartColumn, ClipboardCheck, Clock, Gauge, GraduationCap, Hand, LayoutDashboard, LogIn, Package,
   Menu, Moon, PanelLeftClose, PanelLeftOpen, QrCode, ScrollText, Settings, ShieldAlert, Sun, Thermometer, TriangleAlert, Users, Wheat, Wrench, X,
   type LucideIcon,
 } from 'lucide-react'
@@ -78,12 +78,19 @@ export function AppLayout() {
   // on wide screens the menu can be hidden to give the page the whole width; the choice is remembered on this device
   const [hidden, setHidden] = useState(() => { try { return localStorage.getItem('menu-hidden') === '1' } catch { return false } })
   const toggleMenu = () => setHidden((h) => { try { localStorage.setItem('menu-hidden', h ? '0' : '1') } catch { /* private mode */ } return !h })
+  // with many modules the groups fold away except the one in use; a choice made by the person is remembered on this device
+  const [folded, setFolded] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem('menu-groups') ?? '{}') } catch { return {} } })
+  const fold = (title: string, now: boolean) => setFolded((f) => { const next = { ...f, [title]: now }; try { localStorage.setItem('menu-groups', JSON.stringify(next)) } catch { /* private mode */ } return next })
   if (!me) return null
 
   const known = new Set([...GROUPS.flatMap((g) => g.keys), ...IN_SETTINGS])
   const groups = [...GROUPS, { title: 'More', keys: me.modules.map((m) => m.key).filter((k) => !known.has(k)) }]
     .map(({ title, keys }) => ({ title, modules: keys.flatMap((k) => me.modules.filter((m) => m.key === k)) }))
     .filter((g) => g.modules.length > 0)
+  const inUse = (key: string) => (key === 'dashboard' ? pathname === '/' : pathname === `/${key}` || pathname.startsWith(`/${key}/`))
+  const crowded = groups.reduce((n, g) => n + g.modules.length, 0) > 12
+  // true = the group's links are showing: the person's own choice wins, else a crowded menu keeps open only the group in use
+  const shown = (title: string, modules: { key: string }[]) => folded[title] === undefined ? !crowded || modules.some((m) => inUse(m.key)) : !folded[title]
   const current = me.modules.find(({ key }) => (key === 'dashboard' ? pathname === '/' : pathname === `/${key}` || pathname.startsWith(`/${key}/`)))
 
   return (
@@ -104,8 +111,16 @@ export function AppLayout() {
         <nav aria-label="Main" className="flex-1 overflow-y-auto px-3 pb-4">
           {groups.map(({ title, modules }) => (
             <div key={title} role="group" aria-label={title} className="space-y-0.5">
-              <p className="px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-white/40">{title}</p>
-              {modules.map(({ key, label }) => {
+              <button
+                type="button"
+                aria-expanded={shown(title, modules)}
+                onClick={() => fold(title, shown(title, modules))}
+                className="flex w-full items-center justify-between px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-white/40 hover:text-white/70"
+              >
+                {title}
+                <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', !shown(title, modules) && '-rotate-90')} aria-hidden />
+              </button>
+              {shown(title, modules) && modules.map(({ key, label }) => {
             const Icon = ICONS[key] ?? LayoutDashboard
             return (
               <NavLink

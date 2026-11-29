@@ -86,7 +86,7 @@ def record(body: PestIn, user: User = Depends(require("checklist.complete")), db
         db.flush()
         log.capa_id = capa.id
         notify(db, recipients(db, log.location_id, MANAGER, SUPERVISOR), "capa_opened", f"{capa_svc.number(capa)} opened: {capa.title}", key=f"capa:{capa.id}",
-               body="Find where they are getting in and what stops it happening again.", priority="high", location_id=log.location_id, link="/capa")
+               body="Find where they are getting in and what stops it happening again.", priority="high", location_id=log.location_id, link=f"/capa?open={capa.id}")
     audit(db, user, "pest.record", "pest_log", log.id, None, {"kind": log.kind, "pest": log.pest, "area": log.area})
     db.commit()
     return shown(log, user_names(db), {loc.id: loc.name for loc in db.scalars(select(Location))}, _capas(db, [log]))

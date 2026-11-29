@@ -52,7 +52,7 @@ def open_capa(db: Session, emp: Employee, check: HygieneCheck, failed: list[Hygi
     db.add(row)
     db.flush()
     notify(db, recipients(db, check.location_id, MANAGER, SUPERVISOR), "capa_opened", f"{capa.number(row)} opened: {title}", key=f"capa:{row.id}",
-           body="Decide whether they stay off food work, and write what was done and how it will be prevented.", priority="high", location_id=check.location_id, link="/capa")
+           body="Decide whether they stay off food work, and write what was done and how it will be prevented.", priority="high", location_id=check.location_id, link=f"/capa?open={row.id}")
     return row
 
 

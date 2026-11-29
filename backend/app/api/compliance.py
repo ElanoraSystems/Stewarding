@@ -149,7 +149,7 @@ def exclude(body: ExclusionIn, user: User = Depends(require("temp.review")), db:
     db.flush()
     place = db.scalar(select(EmployeeLocation.location_id).where(EmployeeLocation.employee_id == emp.id).order_by(EmployeeLocation.location_id))
     notify(db, [i for i in recipients(db, place, SUPERVISOR, MANAGER) if i != user.id], "staff_excluded", f"{emp.full_name} is excluded from food handling ({svc.SYMPTOMS[body.symptoms].lower()})",
-           key=f"excl:{x.id}", priority="high", location_id=place, link="/compliance")
+           key=f"excl:{x.id}", priority="high", location_id=place, link="/compliance?tab=health")
     audit(db, user, "compliance.exclude", "staff_exclusion", x.id, None, {"employee_id": emp.id, "symptoms": body.symptoms})
     db.commit()
     return _exclusion(x, svc.subjects(db)[1], user_names(db), get_setting(db, "health.clear_hours"), now)

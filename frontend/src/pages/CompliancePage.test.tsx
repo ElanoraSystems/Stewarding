@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CompliancePage } from '@/pages/CompliancePage'
 
@@ -22,7 +23,7 @@ describe('CompliancePage', () => {
   beforeEach(() => mocks.api.mockClear())
 
   it('lists certificates with their status and counts the expired and expiring ones', () => {
-    render(<CompliancePage />)
+    render(<MemoryRouter><CompliancePage /></MemoryRouter>)
     expect(screen.getByText('Gulf Fresh Foods')).toBeTruthy()
     expect(screen.getByText('Expired', { selector: 'span.font-semibold, span' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Expired (1)' })).toBeTruthy()
@@ -30,7 +31,7 @@ describe('CompliancePage', () => {
   })
 
   it('adds a certificate for a supplier', async () => {
-    render(<CompliancePage />)
+    render(<MemoryRouter><CompliancePage /></MemoryRouter>)
     await userEvent.click(screen.getByRole('button', { name: /Add a certificate/ }))
     await userEvent.selectOptions(screen.getByLabelText('Supplier'), '5')
     await userEvent.selectOptions(screen.getByLabelText('Kind of document'), 'food_licence')
@@ -39,7 +40,7 @@ describe('CompliancePage', () => {
   })
 
   it('returns an excluded person to work only with a date and a note', async () => {
-    render(<CompliancePage />)
+    render(<MemoryRouter><CompliancePage /></MemoryRouter>)
     await userEvent.click(screen.getByRole('tab', { name: 'Illness exclusions' }))
     await userEvent.click(screen.getByRole('button', { name: 'Return to work' }))
     const clear = screen.getByRole('button', { name: 'Clear to return' }) as HTMLButtonElement
