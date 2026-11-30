@@ -303,10 +303,16 @@ def _steward_filter(user: User):
 @router.get("/instances")
 def list_instances(location_id: int | None = None, day: date | None = None, date_from: date | None = None,
                    date_to: date | None = None, frequency: str | None = None,
-                   status_: str | None = Query(None, alias="status"), mine: bool = False, page: int = 1, size: int = 50,
+                   status_: str | None = Query(None, alias="status"), mine: bool = False, carry_over: bool = False,
+                   page: int = 1, size: int = 50,
                    user: User = Depends(require("checklist.view")), db: Session = Depends(get_db)):
     now = timeutil.utc_now()
     stmt = _base_stmt()
+    if carry_over:  # tasks of an earlier day that are still open and not yet due, e.g. a night shift's after midnight; `day` is the date they carry over into
+        if not day:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Say which day they carry over into")
+        stmt = stmt.where(ChecklistInstance.local_date < day, ChecklistInstance.status.in_(OPEN), ChecklistInstance.due_at > now)
+        day = None
     allowed = scoped_locations(user, db)
     if location_id is not None:
         check_location(user, db, location_id)

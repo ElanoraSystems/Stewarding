@@ -50,6 +50,9 @@ export function ChecklistsPage() {
       ? { location_id: locationId, status: 'overdue', frequency, size: 200 }  // every date, so the overdue count can be worked through in one place
       : { location_id: locationId, status, frequency, ...(view === 'week' ? { date_from: range.from, date_to: range.to } : { day }), size: 200 })}`,
   )
+  // after midnight yesterday's unfinished tasks are not yet due (a night shift): keep them in front, so today's list is not done by mistake
+  const carried = useApi<{ items: Instance[] }>(view === 'day' && locationId !== null && day === todayIso() ? `/checklists/instances${qs({ location_id: locationId, carry_over: true, day, size: 200 })}` : null)
+  const carriedItems = view === 'day' && day === todayIso() ? carried.data?.items ?? [] : []
   const places = new Map((me?.locations ?? []).map((l) => [l.id, l.name]))
   const staff = useApi<{ items: EmployeeRow[] }>(me?.permissions.includes('employee.view') ? '/employees?size=200&status=active' : null)
   const items = data?.items ?? []
@@ -85,11 +88,11 @@ export function ChecklistsPage() {
   }
 
   // the tasks of a day as one section per checklist (Opening, Closing and so on) instead of one long mixed list
-  const cards = (list: Instance[], opened = status !== '' || frequency !== '') => (
+  const cards = (list: Instance[], opened = status !== '' || frequency !== '', headsUp?: string) => (
     <ChecklistGroups items={list} places={view === 'overdue' ? places : undefined} timezone={timezone} openAll={opened}
       selection={selecting ? { selectable: new Set(selectable), selected, onSet: (ids, on) => setSelected((s) => (on ? [...new Set([...s, ...ids])] : s.filter((id) => !ids.includes(id)))) } : undefined}
       renderTask={(i) => (
-        <ChecklistTaskCard key={i.id} item={i} timezone={timezone} staff={staff.data?.items ?? []} onChanged={reload}
+        <ChecklistTaskCard key={i.id} item={i} timezone={timezone} staff={staff.data?.items ?? []} onChanged={() => { reload(); carried.reload() }} headsUp={headsUp}
           selection={selecting && selectable.includes(i.id) ? { checked: selected.includes(i.id), onToggle: () => toggle(i.id) } : undefined} />
       )} />
   )
@@ -185,7 +188,19 @@ export function ChecklistsPage() {
                 </section>
               ))}
             </div>
-          ) : cards(items)}
+          ) : (
+            <>
+              {carriedItems.length > 0 && (
+                <section aria-label="Still open from yesterday" className="space-y-2 rounded-md border border-warning bg-warning/5 p-3">
+                  <h2 className="text-sm font-semibold">Still open from yesterday</h2>
+                  <p className="text-sm text-ink-muted">These are not due yet. If you are still on last night's shift, do these first; today's list is below.</p>
+                  {cards(carriedItems, true)}
+                </section>
+              )}
+              {carriedItems.length > 0 && <h2 className="text-sm font-semibold text-ink-muted">Today, {fmtDate(day)}</h2>}
+              {cards(items, undefined, carriedItems.length > 0 ? `Yesterday's tasks are still open. This one is for today, ${fmtDate(day)}. Do yesterday's first if you are still on that shift.` : undefined)}
+            </>
+          )}
         </>
       )}
       <Modal

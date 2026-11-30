@@ -61,6 +61,25 @@ def test_yesterdays_completion_does_not_count_today(client, login, db, clock):
     assert len(today) == 1 and today[0]["status"] == "not_started" and today[0]["id"] != task["id"]
 
 
+def test_after_midnight_yesterdays_open_tasks_are_listed_as_carried_over_until_they_fall_due(client, login, db, clock):
+    for task in db.scalars(select(ChecklistTask)):  # no time and no shift: due at the day-end hour next morning
+        task.deadline_time, task.shift_id = None, None
+    db.commit()
+    generate(client, login, db)
+    h = login(STEWARD)
+    done = find(client, h, "Clean drains")
+    assert client.post(f"/api/checklists/instances/{done['id']}/complete", json={}, headers=h).status_code == 200
+    clock.set(2026, 3, 3, 0, 30)  # just after midnight, a night shift still working
+    generate(client, login, db)
+    carried = instances(client, h, carry_over="true", day="2026-03-03")
+    assert carried and {i["local_date"] for i in carried} == {"2026-03-02"}
+    assert done["id"] not in {i["id"] for i in carried}  # only what is still to do
+    assert all(i["local_date"] == "2026-03-03" for i in instances(client, h, day="2026-03-03"))
+    assert client.get("/api/checklists/instances?carry_over=true", headers=h).status_code == 422
+    clock.set(2026, 3, 3, 12, 0)  # the day-end hour has passed: they are overdue now, not carried over
+    assert instances(client, h, carry_over="true", day="2026-03-03") == []
+
+
 def test_scheduler_run_creates_for_every_location_and_marks_overdue(client, login, db, clock):
     result = run_cycle(db, clock.now)
     assert result["created"] > 0 and result["overdue"] == 0

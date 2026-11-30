@@ -42,6 +42,17 @@ describe('ChecklistTaskCard late tasks', () => {
     expect((screen.getByRole('button', { name: 'Submit' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
+  it('shows a heads-up in the Complete dialog only when one is given', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<ChecklistTaskCard item={task({ effective_status: 'in_progress' })} staff={[]} onChanged={() => undefined} timezone="UTC" headsUp="Yesterday's tasks are still open." />)
+    await user.click(screen.getByRole('button', { name: /Complete/ }))
+    expect(screen.getByRole('note').textContent).toContain("Yesterday's tasks are still open")
+    unmount()
+    render(<ChecklistTaskCard item={task({ effective_status: 'in_progress' })} staff={[]} onChanged={() => undefined} timezone="UTC" />)
+    await user.click(screen.getByRole('button', { name: /Complete/ }))
+    expect(screen.queryByRole('note')).toBeNull()
+  })
+
   it('tags a task completed late with how late it was and why', () => {
     render(<ChecklistTaskCard item={task({ status: 'verified', effective_status: 'verified', late_minutes: 75, late_reason: 'Delivery kept the team busy' })} staff={[]} onChanged={() => undefined} timezone="UTC" />)
     expect(screen.getByText('Late by 1 h 15 min')).toBeTruthy()
