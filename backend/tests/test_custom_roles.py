@@ -167,11 +167,11 @@ def test_built_in_roles_report_their_default_permissions_so_an_edit_can_be_undon
     assert changed["permissions"] == ["dashboard.view"] and changed["defaults"] == listed["steward"]["defaults"]
 
 
-def apply_head_chef_migration(db):
+def apply_head_chef_migration(db, file="p0d4f8b2e6a9_head_chef_role.py"):
     import importlib.util, pathlib
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
-    path = pathlib.Path(__file__).parent.parent / "alembic" / "versions" / "p0d4f8b2e6a9_head_chef_role.py"
+    path = pathlib.Path(__file__).parent.parent / "alembic" / "versions" / file
     spec = importlib.util.spec_from_file_location("head_chef", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -184,6 +184,7 @@ def apply_head_chef_migration(db):
 def test_the_head_chef_role_approves_monitoring_and_sees_nothing_of_stock_staff_or_pay(client, login, db, clock):
     apply_head_chef_migration(db)
     apply_head_chef_migration(db)                                                    # running it again changes nothing
+    apply_head_chef_migration(db, "s5d8b0f2a4c7_hygiene_check_permission.py")         # roles that could review keep the hygiene checks
     assert db.scalars(select(Role).where(Role.name == "head_chef")).all().__len__() == 1
     chef = hire(client, db, login(MGR), "head_chef", "headchef@example.com")
     for url in ("/api/monitoring/due", "/api/monitoring/readings", "/api/monitoring/corrective-actions", "/api/checklists/instances", "/api/notifications"):

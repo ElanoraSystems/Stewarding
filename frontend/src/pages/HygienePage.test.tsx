@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { HygienePage } from '@/pages/HygienePage'
 import { MyHygienePage } from '@/pages/MyHygienePage'
 
-const mocks = vi.hoisted(() => ({ api: vi.fn(async (_path: string, _options?: unknown) => ({}) as unknown), upload: vi.fn(async () => 'sig.png'), download: vi.fn(async () => true), paths: [] as string[], digital: false }))
+const mocks = vi.hoisted(() => ({ api: vi.fn(async (_path: string, _options?: unknown) => ({}) as unknown), upload: vi.fn(async () => 'sig.png'), download: vi.fn(async () => true), paths: [] as string[], digital: false, permissions: ['temp.review', 'settings.manage', 'hygiene.check'] }))
 const none = { has_login: true, response: null, late: false, waiver_id: null, waiver_reason: null, waiver_note: null, waived_by: null, weeks_behind: 0, behind_weeks: [] }
 const week = { week_start: '2026-11-23', week_end: '2026-11-29', today: '2026-11-26', mode: 'current', digital: false, remind_from: '2026-11-26', weeks_back: 12, weeks_ahead: 12, counts: { pending: 1, pass: 0, fail: 1, waived: 1, missed: 0, upcoming: 0, behind: 1 }, rows: [
   { ...none, employee_id: 4, employee: 'Sid Steward', job_title: 'Steward', status: 'pending', check_id: null, weeks_behind: 2, behind_weeks: ['2026-11-09', '2026-11-16'] },
@@ -22,7 +22,7 @@ const disputed = [{ ...base, id: 12, employee: 'Sid Steward', checked_on: '2026-
 
 vi.mock('@/lib/api', () => ({ api: mocks.api, uploadFile: mocks.upload }))
 vi.mock('@/lib/download', () => ({ downloadFile: mocks.download }))
-vi.mock('@/lib/auth', () => ({ useAuth: () => ({ me: { permissions: ['temp.review', 'settings.manage'] } }) }))
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ me: { permissions: mocks.permissions } }) }))
 vi.mock('@/lib/toast', () => ({ useRun: () => async (action: () => Promise<unknown>) => (await action(), true) }))
 vi.mock('@/components/SignaturePad', () => ({ SignaturePad: ({ onChange }: { onChange: (b: Blob | null) => void }) => <button onClick={() => onChange(new Blob(['x']))}>Draw signature</button> }))
 vi.mock('@/lib/useApi', () => ({
@@ -31,7 +31,7 @@ vi.mock('@/lib/useApi', () => ({
 }))
 
 describe('HygienePage', () => {
-  beforeEach(() => { mocks.api.mockClear(); mocks.download.mockClear(); mocks.paths.length = 0; mocks.digital = false })
+  beforeEach(() => { mocks.api.mockClear(); mocks.download.mockClear(); mocks.paths.length = 0; mocks.digital = false; mocks.permissions = ['temp.review', 'settings.manage', 'hygiene.check'] })
 
   it('shows who is still to do and who failed this week', () => {
     render(<MemoryRouter><HygienePage /></MemoryRouter>)
@@ -81,6 +81,15 @@ describe('HygienePage', () => {
     expect(path).toBe('/hygiene/checks')
     expect(options.body.week_start).toBe('2026-11-09')
     expect(options.body.employee_id).toBe(4)
+  })
+
+  it('lets a checker who cannot review do the checks but not skip weeks or undo a skip', async () => {
+    mocks.permissions = ['hygiene.check']  // a chef de partie
+    render(<MemoryRouter><HygienePage /></MemoryRouter>)
+    expect(screen.getAllByRole('button', { name: 'Check now' }).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: 'Skip weeks' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Undo skip' })).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'What is checked' })).toBeNull()
   })
 
   it('says how many weeks someone is behind and lets a skip be undone', async () => {

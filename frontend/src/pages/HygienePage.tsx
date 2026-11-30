@@ -55,6 +55,8 @@ export function HygienePage() {
 
 function ThisWeek() {
   const run = useRun()
+  const { me } = useAuth()
+  const canSkip = me?.permissions.includes('temp.review') ?? false  // skipping a week is a reviewer's call; a checker only checks
   const [weekDay, setWeekDay] = useState('')  // any day of the week shown; empty is this week
   const { data, loading, reload } = useApi<Week>(`/hygiene/week${qs({ day: weekDay })}`)
   const [checking, setChecking] = useState<Row | null>(null)
@@ -87,7 +89,7 @@ function ThisWeek() {
             {c.pass} passed, {c.fail} failed, {mode === 'past' ? `${c.missed} missed` : mode === 'future' ? `${c.upcoming} upcoming` : `${c.pending} still to do`}, {c.waived} skipped.</p>
         </div>
       )}
-      {!!c?.behind && mode === 'current' && <p role="status" className="max-w-2xl rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">{c.behind} {c.behind === 1 ? 'person is' : 'people are'} behind on earlier weeks. Press the red Behind badge to open their first missed week, then record a late check or skip it with a reason.</p>}
+      {!!c?.behind && mode === 'current' && <p role="status" className="max-w-2xl rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">{c.behind} {c.behind === 1 ? 'person is' : 'people are'} behind on earlier weeks. Press the red Behind badge to open their first missed week, then record a late check{canSkip ? ' or skip it with a reason' : ''}.</p>}
       <div className="flex flex-wrap items-center gap-2">
         <Input className="w-64" type="search" aria-label="Search by name" placeholder="Search by name" value={query} onChange={(e) => setQuery(e.target.value)} />
         <div className="flex flex-wrap gap-2" role="group" aria-label="Filter">
@@ -110,8 +112,8 @@ function ThisWeek() {
                 {r.status === 'waived' && <p className="text-ink-muted">{r.waiver_note ? `${r.waiver_note}. ` : ''}Skipped by {r.waived_by}.</p>}
               </div>
               <div className="flex flex-wrap gap-1">
-                {r.status === 'waived' && <Button size="sm" variant="outline" onClick={() => undo(r)}>Undo skip</Button>}
-                {(r.status === 'pending' || r.status === 'missed' || r.status === 'upcoming' || (mode === 'current' && r.weeks_behind > 0)) && <Button size="sm" variant="outline" onClick={() => setSkipping(r)}>Skip weeks</Button>}
+                {canSkip && r.status === 'waived' && <Button size="sm" variant="outline" onClick={() => undo(r)}>Undo skip</Button>}
+                {canSkip && (r.status === 'pending' || r.status === 'missed' || r.status === 'upcoming' || (mode === 'current' && r.weeks_behind > 0)) && <Button size="sm" variant="outline" onClick={() => setSkipping(r)}>Skip weeks</Button>}
                 {mode === 'current' && <Button size="sm" variant={r.status === 'pending' ? 'default' : 'outline'} onClick={() => setChecking(r)}>{r.status === 'pending' ? 'Check now' : r.status === 'waived' ? 'Check anyway' : 'Check again'}</Button>}
                 {mode === 'past' && r.status === 'missed' && <Button size="sm" onClick={() => setChecking(r)}>Record late check</Button>}
               </div>

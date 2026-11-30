@@ -394,3 +394,44 @@ def test_an_unanswered_digital_check_reminds_the_employee_once_after_two_days(cl
     run(db, clock)
     due = notes(db, "hygiene_ack_due")
     assert len(due) == 1 and db.get(User, due[0].user_id).email == STEWARD and due[0].link == "/my-hygiene"
+
+
+CDP_PERMISSIONS = ["dashboard.view", "attendance.self", "checklist.view", "checklist.complete", "temp.view", "temp.record", "notification.view", "training.view", "hygiene.check"]
+
+
+def test_a_chef_de_partie_can_do_the_hygiene_checks_but_not_skip_resolve_or_review(client, login, db):
+    from .test_custom_roles import hire, make_role
+    m, sup = login(MGR), login(SUP)
+    assert make_role(client, m, label="Chef de Partie", tier="steward", permissions=CDP_PERMISSIONS).status_code == 201
+    cdp = hire(client, db, m, "chef_de_partie", "cdp@example.com", job_title="Chef de Partie")
+    mods = {x["key"] for x in client.get("/api/auth/me", headers=cdp).json()["modules"]}
+    assert "hygiene" in mods and not mods & {"compliance", "capa"}  # the checks, but none of the reviewer screens
+    items = client.get("/api/hygiene/items", headers=cdp)
+    assert items.status_code == 200
+    items = items.json()
+    week = client.get("/api/hygiene/week", headers=cdp).json()
+    names = {r["employee"] for r in week["rows"]}
+    assert "Sid Steward" in names and "Test Person" not in names  # others at their outlet, never themself
+    sid = emp_id(db, "E004")
+    boss = db.scalar(select(Employee).join(User, Employee.user_id == User.id).where(User.email == SUP))  # a supervisor at the same outlet
+    assert boss and boss.id not in {r["employee_id"] for r in week["rows"]}  # never someone senior
+    assert check_for(client, cdp, items, boss.id).status_code == 404
+    made = check_for(client, cdp, items, sid)
+    assert made.status_code == 201 and made.json()["checker"] == "Test Person"
+    assert client.get(f"/api/hygiene/checks/{made.json()['id']}/pdf", headers=cdp).status_code == 200
+    assert client.get("/api/hygiene/checks", headers=cdp).status_code == 200
+    assert waive(client, cdp, sid, "2026-03-02").status_code == 403  # skipping a week is a reviewer's call
+    assert client.post("/api/hygiene/waivers/1/undo", headers=cdp).status_code == 403
+    assert client.post(f"/api/hygiene/checks/{made.json()['id']}/resolve", json={"note": "Looked into it"}, headers=cdp).status_code == 403
+    assert client.post("/api/hygiene/items", json={"label": "Beard net on"}, headers=cdp).status_code == 403
+    assert client.get("/api/compliance/people", headers=cdp).status_code == 403  # no review rights
+    assert check_for(client, cdp, items, emp_id(db, "E006")).status_code == 404  # another outlet
+    assert client.get("/api/hygiene/week", headers=login(STEWARD)).status_code == 403  # an ordinary steward still cannot
+    assert check_for(client, sup, items, sid).status_code == 201  # supervisors are unaffected
+
+
+def test_the_hygiene_permission_is_in_the_role_catalog_and_built_in_reviewers_have_it(client, login, db):
+    catalog = client.get("/api/roles/catalog", headers=login(MGR)).json()
+    assert any(p["key"] == "hygiene.check" for g in catalog["groups"] for p in g["permissions"])
+    assert "hygiene.check" in client.get("/api/auth/me", headers=login(SUP)).json()["permissions"]
+    assert "hygiene.check" not in client.get("/api/auth/me", headers=login(STEWARD)).json()["permissions"]
