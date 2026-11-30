@@ -1,5 +1,6 @@
 import { Download, Plus } from 'lucide-react'
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { SignaturePad } from '@/components/SignaturePad'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -15,13 +16,16 @@ import { fmtDate } from '@/lib/format'
 import { useRun } from '@/lib/toast'
 import { qs, useApi } from '@/lib/useApi'
 
+type Response = 'signed' | 'pending' | 'acknowledged' | 'disputed'
 interface Item { id: number; label: string; critical: boolean; active: boolean }
 interface Row {
   employee_id: number; employee: string; job_title: string; status: 'pending' | 'pass' | 'fail' | 'waived' | 'missed' | 'upcoming'; check_id: number | null; late: boolean
+  has_login: boolean; response: Response | null
   waiver_id: number | null; waiver_reason: string | null; waiver_note: string | null; waived_by: string | null; weeks_behind: number; behind_weeks: string[]
 }
-interface Week { week_start: string; week_end: string; today: string; mode: 'past' | 'current' | 'future'; remind_from: string; rows: Row[]; counts: Record<Row['status'] | 'behind', number>; weeks_back: number; weeks_ahead: number }
-export interface Check { id: number; employee: string; checked_on: string; week_start: string; late: boolean; result: 'pass' | 'fail'; notes: string; checker: string; answers: { label: string; critical: boolean; ok: boolean; note: string }[] }
+interface Week { week_start: string; week_end: string; today: string; mode: 'past' | 'current' | 'future'; digital: boolean; remind_from: string; rows: Row[]; counts: Record<Row['status'] | 'behind', number>; weeks_back: number; weeks_ahead: number }
+export interface Check { id: number; employee: string; checked_on: string; week_start: string; late: boolean; result: 'pass' | 'fail'; notes: string; checker: string; checker_code: string; checker_title: string
+  signoff: 'signature' | 'digital'; response: Response; responded_at: string | null; response_note: string; resolved_by: string | null; resolved_at: string | null; resolution_note: string; answers: { label: string; critical: boolean; ok: boolean; note: string }[] }
 
 const textarea = 'w-full rounded-lg border border-border-strong bg-surface p-2 text-sm focus-visible:outline-2 focus-visible:outline-brand'
 const TONE = { pending: 'warn', pass: 'ok', fail: 'critical', waived: 'neutral', missed: 'critical', upcoming: 'neutral' } as const
@@ -32,10 +36,11 @@ const FILTERS = [['', 'All'], ['pending', 'To do'], ['missed', 'Missed'], ['upco
 const shift = (iso: string, weeks: number) => new Date(Date.parse(iso) + weeks * 7 * 86400000).toISOString().slice(0, 10)
 const REASONS = [['leave', 'On leave'], ['sick', 'Off sick'], ['not_working', 'Not working'], ['other', 'Other (say why)']] as const
 
-/** The weekly personal hygiene check: a checker goes through the list with each employee and both sign. */
+/** The weekly personal hygiene check: a checker goes through the list with each employee. Both sign on the screen, or the checker is recorded from their login and the employee acknowledges. */
 export function HygienePage() {
   const { me } = useAuth()
-  const [tab, setTab] = useState<'week' | 'signed' | 'list'>('week')
+  const [params] = useSearchParams()
+  const [tab, setTab] = useState<'week' | 'signed' | 'list'>(params.get('tab') === 'signed' ? 'signed' : 'week')  // a dispute alert links here with ?tab=signed
   const tabs = [['week', 'This week'], ['signed', 'Signed checks'], ...(me?.permissions.includes('settings.manage') ? [['list', 'What is checked']] : [])] as [typeof tab, string][]
   return (
     <div className="space-y-4">
@@ -97,6 +102,9 @@ function ThisWeek() {
                 <p className="flex flex-wrap items-center gap-2 font-semibold">{r.employee} <span className="font-normal text-ink-muted">{r.job_title}</span>
                   <Badge tone={TONE[r.status]}>{r.status === 'waived' ? `Skipped: ${r.waiver_reason}` : LABEL[r.status]}</Badge>
                   {r.late && <Badge tone="warn" title="Checked after the week had ended">Late</Badge>}
+                  {r.response === 'pending' && <Badge tone="warn">Awaiting {r.employee.split(' ')[0]}</Badge>}
+                  {r.response === 'acknowledged' && <Badge tone="ok">Acknowledged</Badge>}
+                  {r.response === 'disputed' && <Badge tone="critical">Disputed</Badge>}
                   {r.weeks_behind > 0 && mode === 'current' && <button type="button" title={`Not checked or skipped in the weeks of ${r.behind_weeks.map((w) => fmtDate(w)).join(', ')}. Press to open the first.`} onClick={() => jumpToGap(r)}><Badge tone={r.weeks_behind > 1 ? 'critical' : 'warn'}>Behind {r.weeks_behind} {r.weeks_behind === 1 ? 'week' : 'weeks'}</Badge></button>}
                 </p>
                 {r.status === 'waived' && <p className="text-ink-muted">{r.waiver_note ? `${r.waiver_note}. ` : ''}Skipped by {r.waived_by}.</p>}
@@ -111,7 +119,7 @@ function ThisWeek() {
           ))}
         </ul>
       )}
-      {checking && data && <CheckModal row={checking} lateFor={mode === 'past' ? data.week_start : undefined} onClose={() => setChecking(null)} onSaved={() => { setChecking(null); reload() }} />}
+      {checking && data && <CheckModal row={checking} digital={data.digital} lateFor={mode === 'past' ? data.week_start : undefined} onClose={() => setChecking(null)} onSaved={() => { setChecking(null); reload() }} />}
       {skipping && data && <SkipModal row={skipping} week={data.week_start} mode={mode} onClose={() => setSkipping(null)} onSaved={() => { setSkipping(null); reload() }} />}
     </div>
   )
@@ -140,7 +148,7 @@ function SkipModal({ row, week, mode, onClose, onSaved }: { row: Row; week: stri
   )
 }
 
-function CheckModal({ row, lateFor, onClose, onSaved }: { row: Row; lateFor?: string; onClose: () => void; onSaved: () => void }) {
+function CheckModal({ row, digital, lateFor, onClose, onSaved }: { row: Row; digital: boolean; lateFor?: string; onClose: () => void; onSaved: () => void }) {
   const run = useRun()
   const { data: items } = useApi<Item[]>('/hygiene/items')
   const [answers, setAnswers] = useState<Record<number, { ok: boolean; note: string }>>({})
@@ -148,18 +156,22 @@ function CheckModal({ row, lateFor, onClose, onSaved }: { row: Row; lateFor?: st
   const [empSig, setEmpSig] = useState<Blob | null>(null)
   const [chkSig, setChkSig] = useState<Blob | null>(null)
   const list = items ?? []
+  const checkerDraws = !digital  // digital: the checker is recorded from their login, so they do not draw
+  const employeeDraws = !digital || !row.has_login  // someone with no login to answer on still signs on the screen
+  const sendsToEmployee = digital && row.has_login
   const set = (id: number, patch: Partial<{ ok: boolean; note: string }>) => setAnswers((a) => ({ ...a, [id]: { ...{ ok: true, note: '' }, ...a[id], ...patch } }))
-  const complete = list.length > 0 && list.every((i) => answers[i.id] && (answers[i.id].ok || answers[i.id].note.trim().length >= 3)) && !!empSig && !!chkSig
+  const complete = list.length > 0 && list.every((i) => answers[i.id] && (answers[i.id].ok || answers[i.id].note.trim().length >= 3)) && (!employeeDraws || !!empSig) && (!checkerDraws || !!chkSig)
   const png = (b: Blob, name: string) => uploadFile(new File([b], name, { type: 'image/png' }))
   const save = async () => {
     const done = await run(async () => api('/hygiene/checks', { body: {
-      employee_id: row.employee_id, ...(lateFor ? { week_start: lateFor } : {}), notes: notes.trim(), employee_signature: await png(empSig!, 'employee.png'), checker_signature: await png(chkSig!, 'checker.png'),
+      employee_id: row.employee_id, ...(lateFor ? { week_start: lateFor } : {}), notes: notes.trim(),
+      ...(employeeDraws ? { employee_signature: await png(empSig!, 'employee.png') } : {}), ...(checkerDraws ? { checker_signature: await png(chkSig!, 'checker.png') } : {}),
       answers: list.map((i) => ({ item_id: i.id, ok: answers[i.id].ok, note: answers[i.id].ok ? '' : answers[i.id].note.trim() })),
-    } }), 'Signed and saved')
+    } }), sendsToEmployee ? `Saved and sent to ${row.employee}` : 'Signed and saved')
     if (done) onSaved()
   }
   return (
-    <Modal open title={lateFor ? `Late hygiene check: ${row.employee}` : `Hygiene check: ${row.employee}`} onClose={onClose} footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={!complete} onClick={save}>Sign and save</Button></>}>
+    <Modal open title={lateFor ? `Late hygiene check: ${row.employee}` : `Hygiene check: ${row.employee}`} onClose={onClose} footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={!complete} onClick={save}>{sendsToEmployee ? `Save and send to ${row.employee.split(' ')[0]}` : 'Sign and save'}</Button></>}>
       <div className="space-y-4">
         {lateFor && <p role="status" className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">This check is for the week of {fmtDate(lateFor)}, which has ended. It is recorded today and marked late.</p>}
         <ul className="space-y-2">
@@ -183,37 +195,67 @@ function CheckModal({ row, lateFor, onClose, onSaved }: { row: Row; lateFor?: st
         {list.length > 0 && (() => {
           const no = list.filter((i) => answers[i.id]?.ok === false)
           const left = list.length - list.filter((i) => answers[i.id]).length
-          return <p role="status" className={`rounded-lg px-3 py-2 text-sm ${no.length ? 'bg-danger-soft text-danger' : 'bg-brand-soft'}`}>{left ? `${left} of ${list.length} points still to answer.` : no.length ? `${no.length} point${no.length > 1 ? 's' : ''} not met${no.some((i) => i.critical) ? ', including a critical one: a CAPA will be opened and the managers told' : ''}.` : `All ${list.length} points met.`} This record is final once you both sign.</p>
+          return <p role="status" className={`rounded-lg px-3 py-2 text-sm ${no.length ? 'bg-danger-soft text-danger' : 'bg-brand-soft'}`}>{left ? `${left} of ${list.length} points still to answer.` : no.length ? `${no.length} point${no.length > 1 ? 's' : ''} not met${no.some((i) => i.critical) ? ', including a critical one: a CAPA will be opened and the managers told' : ''}.` : `All ${list.length} points met.`}{sendsToEmployee ? ` It is recorded under your login and sent to ${row.employee} to acknowledge or dispute.` : ' This record is final once you both sign.'}</p>
         })()}
-        <Field label={`${row.employee} signs here`}><SignaturePad onChange={setEmpSig} /></Field>
-        <Field label="Checker signs here"><SignaturePad onChange={setChkSig} /></Field>
+        {digital && <p className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-ink-muted">Digital sign-off: you are recorded as the checker from your login, with your employee ID and the time. {row.has_login ? `${row.employee} will get the result on their own screen to acknowledge it, or to say they do not agree.` : `${row.employee} has no login to answer on, so they sign on the screen.`}</p>}
+        {employeeDraws && <Field label={`${row.employee} signs here`}><SignaturePad onChange={setEmpSig} /></Field>}
+        {checkerDraws && <Field label="Checker signs here"><SignaturePad onChange={setChkSig} /></Field>}
       </div>
     </Modal>
   )
 }
 
-export function CheckCard({ c }: { c: Check }) {
+export function CheckCard({ c, mine, canResolve, onChanged }: { c: Check; mine?: boolean; canResolve?: boolean; onChanged?: () => void }) {
+  const run = useRun()
+  const [answering, setAnswering] = useState<'dispute' | 'resolve' | null>(null)
+  const [note, setNote] = useState('')
+  const acknowledge = async () => { if (await run(() => api(`/hygiene/checks/${c.id}/respond`, { body: { action: 'acknowledge' } }), 'Acknowledged')) onChanged?.() }
+  const send = async () => {
+    const path = answering === 'resolve' ? `/hygiene/checks/${c.id}/resolve` : `/hygiene/checks/${c.id}/respond`
+    const body = answering === 'resolve' ? { note: note.trim() } : { action: 'dispute', note: note.trim() }
+    if (await run(() => api(path, { body }), answering === 'resolve' ? 'Dispute resolved' : 'Your objection was sent to the managers')) { setAnswering(null); setNote(''); onChanged?.() }
+  }
+  const digital = c.signoff === 'digital'
   return (
     <li className="rounded-xl border border-border bg-surface p-3 text-sm">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <p className="flex flex-wrap items-center gap-2 font-semibold">{c.employee}<Badge tone={c.result === 'pass' ? 'ok' : 'critical'}>{c.result === 'pass' ? 'Passed' : 'Failed'}</Badge>{c.late && <Badge tone="warn">Late</Badge>}<span className="font-normal text-ink-muted">{c.late ? `For the week of ${fmtDate(c.week_start)}, made on ` : ''}{fmtDate(c.checked_on)}, checked by {c.checker}, signed by both</span></p>
+        <p className="flex flex-wrap items-center gap-2 font-semibold">{c.employee}<Badge tone={c.result === 'pass' ? 'ok' : 'critical'}>{c.result === 'pass' ? 'Passed' : 'Failed'}</Badge>{c.late && <Badge tone="warn">Late</Badge>}
+          {c.response === 'pending' && <Badge tone="warn">Awaiting acknowledgement</Badge>}{c.response === 'acknowledged' && <Badge tone="ok">Acknowledged</Badge>}{c.response === 'disputed' && <Badge tone={c.resolved_at ? 'neutral' : 'critical'}>{c.resolved_at ? 'Dispute resolved' : 'Disputed'}</Badge>}
+          <span className="font-normal text-ink-muted">{c.late ? `For the week of ${fmtDate(c.week_start)}, made on ` : ''}{fmtDate(c.checked_on)}, {digital ? `recorded digitally by ${c.checker}${c.checker_code ? ` (ID ${c.checker_code})` : ''}` : `checked by ${c.checker}, signed by both`}</span></p>
         <Button size="sm" variant="outline" onClick={() => downloadFile(`/api/hygiene/checks/${c.id}/pdf`, 'hygiene-check.pdf')}><Download className="h-4 w-4" /> PDF</Button>
       </div>
       {c.answers.filter((a) => !a.ok).map((a) => <p key={a.label} className="text-ink-muted">No: {a.label}{a.critical ? ' (critical)' : ''}. {a.note}</p>)}
       {c.notes && <p className="text-ink-muted">{c.notes}</p>}
+      {c.response === 'disputed' && <p className="text-danger">{mine ? 'You do not agree' : `${c.employee} does not agree`}: {c.response_note}</p>}
+      {c.resolved_at && <p className="text-ink-muted">Resolved by {c.resolved_by}: {c.resolution_note}</p>}
+      {mine && c.response === 'pending' && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="text-ink-muted">Is this check fair and correct?</span>
+          <Button size="sm" onClick={acknowledge}>Acknowledge</Button>
+          <Button size="sm" variant="outline" onClick={() => setAnswering('dispute')}>I do not agree</Button>
+        </div>
+      )}
+      {canResolve && c.response === 'disputed' && !c.resolved_at && <div className="mt-2"><Button size="sm" onClick={() => setAnswering('resolve')}>Resolve the dispute</Button></div>}
+      {answering && (
+        <Modal open title={answering === 'resolve' ? `Resolve: ${c.employee}'s dispute` : 'Say what you do not agree with'} onClose={() => setAnswering(null)}
+          footer={<><Button variant="outline" onClick={() => setAnswering(null)}>Cancel</Button><Button disabled={note.trim().length < 5} onClick={send}>{answering === 'resolve' ? 'Resolve' : 'Send to the managers'}</Button></>}>
+          <Field label={answering === 'resolve' ? 'What was decided (required)' : 'Why (required)'}><textarea className={textarea} rows={3} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+        </Modal>
+      )}
     </li>
   )
 }
 
 function Signed() {
-  const { data, loading } = useApi<Check[]>('/hygiene/checks')
+  const { me } = useAuth()
+  const { data, loading, reload } = useApi<Check[]>('/hygiene/checks')
   const [query, setQuery] = useState('')
   const found = (data ?? []).filter((c) => c.employee.toLowerCase().includes(query.trim().toLowerCase()))
   return loading && !data ? <Skeleton className="h-32 w-full" /> : (data ?? []).length === 0 ? <EmptyState title="No checks signed yet." hint="Open This week, press Check now beside someone, go through the points and sign. The signed check is kept here." /> : (
     <div className="space-y-2">
-      <p className="max-w-2xl text-sm text-ink-muted">Each signed check is sent to the employee as well. A critical failure opens a CAPA for the managers; if it was an illness, also record it under Certificates and health so they are kept off food work.</p>
+      <p className="max-w-2xl text-sm text-ink-muted">Each check is sent to the employee as well. When sign-off is digital they acknowledge it, or say they do not agree, and a manager resolves any dispute. A critical failure opens a CAPA for the managers; if it was an illness, also record it under Certificates and health so they are kept off food work.</p>
       <Input className="w-64" type="search" aria-label="Search by name" placeholder="Search by name" value={query} onChange={(e) => setQuery(e.target.value)} />
-      {found.length === 0 ? <EmptyState title="Nobody matches." hint="Clear the search to see every signed check." /> : <ul className="space-y-2">{found.map((c) => <CheckCard key={c.id} c={c} />)}</ul>}
+      {found.length === 0 ? <EmptyState title="Nobody matches." hint="Clear the search to see every signed check." /> : <ul className="space-y-2">{found.map((c) => <CheckCard key={c.id} c={c} canResolve={me?.permissions.includes('settings.manage')} onChanged={reload} />)}</ul>}
     </div>
   )
 }

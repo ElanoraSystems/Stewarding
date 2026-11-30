@@ -24,6 +24,20 @@ def is_late(check: HygieneCheck) -> bool:
     return check.checked_on > check.week_start + timedelta(days=6)
 
 
+ACK_REMIND_DAYS = 2  # a digital check nobody has answered after this long is flagged to the employee again
+
+
+def response_text(c: HygieneCheck) -> str:
+    """How the employee stands on a check, in words for the register and the PDF."""
+    if c.response == "pending":
+        return "Awaiting acknowledgement"
+    if c.response == "acknowledged":
+        return f"Acknowledged {c.responded_at:%d %b %Y}" if c.responded_at else "Acknowledged"
+    if c.response == "disputed":
+        return f"Disputed: {c.response_note}" + (" (resolved)" if c.resolved_at else " (open)")
+    return "Signed"
+
+
 def week_start(day: date) -> date:
     return day - timedelta(days=day.weekday())
 
@@ -114,6 +128,11 @@ def alerts(db: Session, now: datetime) -> int:
             who = [f"{names[i]} ({len(w)} week{'s' if len(w) > 1 else ''})" for i, w in sorted(gaps.items(), key=lambda kv: -len(kv[1]))]
             made += notify(db, recipients(db, loc.id, SUPERVISOR, MANAGER), "hygiene_missed", f"{len(gaps)} at {loc.name} are behind on their hygiene check",
                            key=f"hygiene-missed:{loc.id}:{start}", body=", ".join(who[:8]) + (" and more" if len(who) > 8 else ""), priority="high", location_id=loc.id, link="/hygiene")
+    for check in db.scalars(select(HygieneCheck).where(HygieneCheck.response == "pending", HygieneCheck.checked_on <= now.date() - timedelta(days=ACK_REMIND_DAYS))):
+        emp = db.get(Employee, check.employee_id)
+        if emp and emp.user_id:
+            made += notify(db, [emp.user_id], "hygiene_ack_due", "Your hygiene check is still waiting for your answer", key=f"hygiene-ack:{check.id}",
+                           body="Open it to acknowledge it, or to say you do not agree.", priority="high", location_id=check.location_id, link="/my-hygiene")
     return made
 
 
@@ -131,9 +150,9 @@ def groups(db: Session, locations: list[Location], day_from: date, day_to: date)
             answers.setdefault(a.check_id, []).append(a)
         names = {e.id: e.full_name for e in db.scalars(select(Employee).where(Employee.id.in_({c.employee_id for c in checks})))}
         rows = [{"date": c.checked_on.strftime("%d %b %Y"), "week": c.week_start.strftime("%d %b %Y") + (" (late)" if is_late(c) else ""), "employee": names.get(c.employee_id, ""), "checker": who.get(c.checker_id, ""), "result": "Passed" if c.result == "pass" else "Failed",
-                 "failed": "; ".join(f"{a.label}{' (critical)' if a.critical else ''}: {a.note}" for a in answers.get(c.id, [])), "notes": c.notes,
-                 "_tone": {} if c.result == "pass" else {"result": "bad"}} for c in checks]
-        out.append({"title": f"Hygiene checks: {name}", "meta": [], "columns": [("date", "Date"), ("week", "For the week of"), ("employee", "Employee"), ("checker", "Checked by"), ("result", "Result"), ("failed", "Points failed"), ("notes", "Notes")],
+                 "failed": "; ".join(f"{a.label}{' (critical)' if a.critical else ''}: {a.note}" for a in answers.get(c.id, [])), "notes": c.notes, "response": response_text(c),
+                 "_tone": ({} if c.result == "pass" else {"result": "bad"}) | ({"response": "bad"} if c.response == "disputed" and not c.resolved_at else {"response": "warn"} if c.response == "pending" else {})} for c in checks]
+        out.append({"title": f"Hygiene checks: {name}", "meta": [], "columns": [("date", "Date"), ("week", "For the week of"), ("employee", "Employee"), ("checker", "Checked by"), ("result", "Result"), ("failed", "Points failed"), ("response", "Employee response"), ("notes", "Notes")],
                     "rows": rows, "totals": [("Checks", len(rows)), ("Passed", sum(r["result"] == "Passed" for r in rows)), ("Failed", sum(r["result"] == "Failed" for r in rows))],
                     "empty": "No hygiene checks in this period."})
         if place:
@@ -161,11 +180,25 @@ def check_pdf_doc(db: Session, check: HygieneCheck, emp: Employee, answers: list
     place = db.get(Location, check.location_id) if check.location_id else None
     identity = report_identity(db)
     rows = [{"point": a.label + (" (critical)" if a.critical else ""), "answer": "Yes" if a.ok else "No", "note": a.note, "_tone": {} if a.ok else {"answer": "bad"}} for a in answers]
-    signed = [{"who": f"{emp.full_name} (employee)", "value": check.employee_signature, "when": check.created_at.strftime("%d %b %Y %H:%M UTC")},
-              {"who": f"{checker} (checker)", "value": check.checker_signature, "when": check.created_at.strftime("%d %b %Y %H:%M UTC")}]
+    stamp_at = check.created_at.strftime("%d %b %Y %H:%M UTC")
+    if check.signoff == "digital":
+        boss = db.scalar(select(Employee).where(Employee.user_id == check.checker_id))
+        who_checks = f"{checker} (checker" + (f", ID {boss.employee_code}, {boss.job_title}" if boss else "") + ")"
+        if check.response == "signed":  # no login to answer on, so they signed on the screen
+            theirs = {"who": f"{emp.full_name} (employee)", "value": check.employee_signature, "how": "Signed on the screen", "when": stamp_at}
+        else:
+            how = {"pending": "Awaiting acknowledgement", "acknowledged": "Acknowledged from their own login", "disputed": f"Does not agree: {check.response_note}"}[check.response]
+            if check.resolved_at:
+                how += f". Resolved by {user_names(db).get(check.resolved_by, '')} on {check.resolved_at:%d %b %Y}: {check.resolution_note}"
+            theirs = {"who": f"{emp.full_name} (employee)", "value": "", "how": how, "when": check.responded_at.strftime("%d %b %Y %H:%M UTC") if check.responded_at else ""}
+        signed = [{"who": who_checks, "value": "", "how": "Recorded digitally from their login", "when": stamp_at}, theirs]
+    else:
+        signed = [{"who": f"{emp.full_name} (employee)", "value": check.employee_signature, "how": "Signed on the screen", "when": stamp_at},
+                  {"who": f"{checker} (checker)", "value": check.checker_signature, "how": "Signed on the screen", "when": stamp_at}]
+    cols = [("who", "Signed by")] + ([("value", "Signature")] if any(r["value"] for r in signed) else []) + [("how", "How"), ("when", "When")]
     return {"kind": "hygiene_check", "title": "Personal Hygiene Check", "period": {"label": day, "from": check.checked_on.isoformat(), "to": check.checked_on.isoformat()},
             "locations": [place.name] if place else [], "prepared_by": checker, "generated_at": stamp(now, identity["timezone"]), "organization": identity,
             "groups": [{"title": f"{emp.full_name}: {'Passed' if check.result == 'pass' else 'Failed'}", "meta": [("Job title", emp.job_title), ("For the week of", check.week_start.strftime("%d %b %Y") + (" (late check)" if is_late(check) else ""))],
                         "columns": [("point", "Point checked"), ("answer", "Yes / No"), ("note", "What was wrong")], "rows": rows,
                         "totals": [("Points", len(rows)), ("Not met", sum(not a.ok for a in answers))], "empty": ""},
-                       {"title": "Signatures", "meta": [], "columns": [("who", "Signed by"), ("value", "Signature"), ("when", "When")], "rows": signed, "totals": [], "empty": ""}]}
+                       {"title": "Sign-off", "meta": [], "columns": cols, "rows": signed, "totals": [], "empty": ""}]}
