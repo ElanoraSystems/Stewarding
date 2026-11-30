@@ -12,7 +12,7 @@ from ..audit import audit
 from ..db import get_db
 from ..deps import current_user, permissions_of, require
 from ..models import Employee, EmployeeLocation, HygieneAnswer, HygieneCheck, HygieneItem, HygieneWaiver, User
-from ..permissions import MANAGER
+from ..permissions import MANAGER, STEWARD, SUPERVISOR
 from ..services import hygiene as svc
 from ..services.exporters import record_to_pdf
 from ..services.notify import notify, recipients
@@ -83,15 +83,20 @@ def _today(db: Session) -> date:
     return timeutil.local_date(timeutil.utc_now(), get_organization(db)["timezone"])
 
 
+_TIER_RANK = {STEWARD: 0, SUPERVISOR: 1, MANAGER: 2}
+
+
 def _staff(db: Session, user: User) -> list[Employee]:
-    """Active employees this checker may check, never the checker themself."""
+    """Active employees this checker may check: never themself, never someone more senior."""
     visible = _staff_visible(db, user)
+    rank = _TIER_RANK[user.role.tier]
+    senior = {u.id for u in db.scalars(select(User)) if _TIER_RANK[u.role.tier] > rank}
     return [e for e in db.scalars(select(Employee).where(Employee.status == "active").order_by(Employee.full_name))
-            if e.user_id != user.id and (visible is None or e.id in visible)]
+            if e.user_id != user.id and e.user_id not in senior and (visible is None or e.id in visible)]
 
 
 @router.get("/items")
-def list_items(user: User = Depends(require("temp.review")), db: Session = Depends(get_db)):
+def list_items(user: User = Depends(require("hygiene.check")), db: Session = Depends(get_db)):
     return [_item(i) for i in svc.items(db, everything=user.role.tier == MANAGER)]
 
 
@@ -121,7 +126,7 @@ def change_item(item_id: int, body: ItemPatch, user: User = Depends(require("set
 
 
 @router.get("/week")
-def this_week(day: date | None = None, user: User = Depends(require("temp.review")), db: Session = Depends(get_db)):
+def this_week(day: date | None = None, user: User = Depends(require("hygiene.check")), db: Session = Depends(get_db)):
     """Any week (this one by default): who was checked, who is still to do or missed it, who is skipped, and how many earlier weeks each person is behind."""
     today = _today(db)
     current = svc.week_start(today)
@@ -198,7 +203,7 @@ def undo_skip(waiver_id: int, user: User = Depends(require("temp.review")), db: 
 
 
 @router.post("/checks", status_code=201)
-def sign_check(body: CheckIn, user: User = Depends(require("temp.review")), db: Session = Depends(get_db)):
+def sign_check(body: CheckIn, user: User = Depends(require("hygiene.check")), db: Session = Depends(get_db)):
     emp = next((e for e in _staff(db, user) if e.id == body.employee_id), None)
     if not emp:
         raise HTTPException(404, "That employee is not one you can check")
@@ -256,7 +261,7 @@ def sign_check(body: CheckIn, user: User = Depends(require("temp.review")), db: 
 
 
 @router.get("/checks")
-def history(employee_id: int | None = None, limit: int = 50, user: User = Depends(require("temp.review")), db: Session = Depends(get_db)):
+def history(employee_id: int | None = None, limit: int = 50, user: User = Depends(require("hygiene.check")), db: Session = Depends(get_db)):
     staff = {e.id: e.full_name for e in _staff(db, user)}
     query = select(HygieneCheck).where(HygieneCheck.employee_id.in_(list(staff))).order_by(HygieneCheck.id.desc()).limit(max(1, min(limit, 200)))
     if employee_id is not None:
@@ -295,7 +300,7 @@ def check_pdf(check_id: int, user: User = Depends(current_user), db: Session = D
     """The signed check as a PDF, for the employee it is about and for a checker who may see that employee."""
     check = db.get(HygieneCheck, check_id)
     emp = db.get(Employee, check.employee_id) if check else None
-    allowed = bool(emp) and (emp.user_id == user.id or ("temp.review" in permissions_of(user) and any(e.id == emp.id for e in _staff(db, user))))
+    allowed = bool(emp) and (emp.user_id == user.id or ("hygiene.check" in permissions_of(user) and any(e.id == emp.id for e in _staff(db, user))))
     if not allowed:
         raise HTTPException(404, "Not found")
     answers = db.scalars(select(HygieneAnswer).where(HygieneAnswer.check_id == check.id).order_by(HygieneAnswer.id)).all()
