@@ -1,10 +1,12 @@
 import io
 from datetime import date, timedelta
 
+import pytest
 from PIL import Image
 from sqlalchemy import select
 
-from app.models import Capa, Employee, HygieneAnswer, Notification
+from app.models import Capa, Employee, EmployeeLocation, HygieneAnswer, Notification, User
+from app.services import settings
 
 from .helpers import MGR, STEWARD, STEWARD_RB, SUP, SUP_RB
 from .test_alerts import notes, run
@@ -308,3 +310,87 @@ def test_any_week_can_be_listed_past_ones_as_missed_and_future_ones_as_upcoming(
     this, week = row(client, sup, sid, "2026-03-18")  # any day of the week finds that week
     assert week["mode"] == "current" and week["week_start"] == "2026-03-16" and this["status"] == "pending"
     assert row(client, sup, sid, "2026-03-02")[0]["status"] == "pass"
+
+
+@pytest.fixture
+def digital(monkeypatch):
+    monkeypatch.setitem(settings.DEFAULTS, "hygiene.digital_signoff", 1)
+
+
+def digital_body(items, employee, **extra):
+    return {"employee_id": employee, "answers": [{"item_id": i["id"], "ok": True, "note": ""} for i in items], **extra}
+
+
+def test_a_digital_check_needs_no_signature_records_who_made_it_and_waits_for_the_employee(client, login, db, digital):
+    sup, steward = login(SUP), login(STEWARD)
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    sid = emp_id(db, "E004")
+    assert client.get("/api/hygiene/week", headers=sup).json()["digital"] is True
+    made = client.post("/api/hygiene/checks", json=digital_body(items, sid), headers=sup)
+    assert made.status_code == 201, made.text
+    got = made.json()
+    assert got["signoff"] == "digital" and got["response"] == "pending" and got["employee_signature"] == "" and got["checker_signature"] == ""
+    assert got["checker"] == "Sam Supervisor" and got["checker_code"] == "E002" and got["checker_title"] == "Stewarding Supervisor"  # who made it comes from the login
+    told = notes(db, "hygiene_signed")
+    assert len(told) == 1 and "needs your answer" in told[0].title and told[0].priority == "high"
+    assert next(r for r in client.get("/api/hygiene/week", headers=sup).json()["rows"] if r["employee_id"] == sid)["response"] == "pending"
+    assert client.post(f"/api/hygiene/checks/{got['id']}/respond", json={"action": "acknowledge"}, headers=sup).status_code == 404  # only the employee answers
+    assert client.post(f"/api/hygiene/checks/{got['id']}/respond", json={"action": "acknowledge"}, headers=login(STEWARD_RB)).status_code == 404
+    done = client.post(f"/api/hygiene/checks/{got['id']}/respond", json={"action": "acknowledge"}, headers=steward)
+    assert done.status_code == 200 and done.json()["response"] == "acknowledged" and done.json()["responded_at"]
+    assert client.post(f"/api/hygiene/checks/{got['id']}/respond", json={"action": "dispute", "note": "Changed my mind"}, headers=steward).status_code == 409
+    assert client.get("/api/hygiene/mine", headers=steward).json()[0]["response"] == "acknowledged"
+    assert client.get(f"/api/hygiene/checks/{got['id']}/pdf", headers=steward).content[:4] == b"%PDF"
+
+
+def test_the_employee_can_dispute_a_check_the_managers_are_told_and_only_a_manager_resolves_it(client, login, db, digital):
+    sup, steward, m = login(SUP), login(STEWARD), login(MGR)
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    made = client.post("/api/hygiene/checks", json=digital_body(items, emp_id(db, "E004")), headers=sup).json()
+    assert client.post(f"/api/hygiene/checks/{made['id']}/respond", json={"action": "dispute", "note": "no"}, headers=steward).status_code == 422  # say why
+    disputed = client.post(f"/api/hygiene/checks/{made['id']}/respond", json={"action": "dispute", "note": "My nails were fine, I had just washed"}, headers=steward)
+    assert disputed.status_code == 200 and disputed.json()["response"] == "disputed"
+    told = notes(db, "hygiene_disputed")
+    assert told and all(n.priority == "high" and "My nails were fine" in (n.body or "") for n in told) and {db.get(User, n.user_id).email for n in told} >= {SUP, MGR}
+    assert client.post(f"/api/hygiene/checks/{made['id']}/resolve", json={"note": "Spoke to both, rechecking"}, headers=sup).status_code == 403
+    assert client.post(f"/api/hygiene/checks/{made['id']}/resolve", json={"note": "ok"}, headers=m).status_code == 422
+    done = client.post(f"/api/hygiene/checks/{made['id']}/resolve", json={"note": "Spoke to both, rechecking"}, headers=m)
+    assert done.status_code == 200 and done.json()["resolved_by"] == "Maya Manager" and done.json()["resolution_note"] == "Spoke to both, rechecking"
+    assert client.post(f"/api/hygiene/checks/{made['id']}/resolve", json={"note": "Again please"}, headers=m).status_code == 404
+    assert any("Disputed: My nails were fine" in r["response"] and r["response"].endswith("(resolved)")
+               for g in client.get("/api/reports/records/hygiene", params={"date_from": done.json()["checked_on"], "date_to": done.json()["checked_on"]}, headers=m).json()["groups"] for r in g["rows"] if "response" in r)
+    assert client.get(f"/api/hygiene/checks/{made['id']}/pdf", headers=steward).status_code == 200
+
+
+def test_in_digital_mode_someone_with_no_login_still_signs_on_the_screen_and_a_check_keeps_the_mode_it_was_made_in(client, login, db, monkeypatch):
+    sup = login(SUP)
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    sid = emp_id(db, "E004")
+    drawn = client.post("/api/hygiene/checks", json=body(client, sup, items, sid), headers=sup).json()  # the default: both draw
+    assert drawn["signoff"] == "signature" and drawn["response"] == "signed"
+    monkeypatch.setitem(settings.DEFAULTS, "hygiene.digital_signoff", 1)
+    nobody = Employee(employee_code="E900", full_name="Nia Nologin", job_title="Steward", status="active")
+    db.add(nobody)
+    db.flush()
+    db.add(EmployeeLocation(employee_id=nobody.id, location_id=db.scalar(select(EmployeeLocation.location_id).where(EmployeeLocation.employee_id == sid))))  # at the checker's outlet
+    db.commit()
+    assert client.post("/api/hygiene/checks", json=digital_body(items, nobody.id), headers=sup).status_code == 422  # no login to answer on
+    signed = client.post("/api/hygiene/checks", json=digital_body(items, nobody.id, employee_signature=sign(client, sup)), headers=sup)
+    assert signed.status_code == 201 and signed.json()["signoff"] == "digital" and signed.json()["response"] == "signed" and signed.json()["checker_signature"] == ""
+    assert client.get(f"/api/hygiene/checks/{signed.json()['id']}/pdf", headers=sup).status_code == 200
+    assert next(c for c in client.get("/api/hygiene/checks", headers=sup).json() if c["id"] == drawn["id"])["signoff"] == "signature"  # the old one is unchanged
+    assert next(r for r in client.get("/api/hygiene/week", headers=sup).json()["rows"] if r["employee_id"] == nobody.id)["has_login"] is False
+
+
+def test_an_unanswered_digital_check_reminds_the_employee_once_after_two_days(client, login, db, clock, digital):
+    sup = login(SUP)
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    clock.set(2026, 3, 3, 9, 0)
+    client.post("/api/hygiene/checks", json=digital_body(items, emp_id(db, "E004")), headers=sup)
+    run(db, clock)
+    assert notes(db, "hygiene_ack_due") == []
+    clock.set(2026, 3, 6, 9, 0)
+    run(db, clock)
+    run(db, clock)
+    due = notes(db, "hygiene_ack_due")
+    assert len(due) == 1 and db.get(User, due[0].user_id).email == STEWARD and due[0].link == "/my-hygiene"

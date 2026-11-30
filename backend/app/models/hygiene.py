@@ -31,8 +31,15 @@ class HygieneCheck(Base):
     result: Mapped[str] = mapped_column(String(10))  # pass or fail
     notes: Mapped[str] = mapped_column(String(300), default="")
     employee_signature: Mapped[str] = mapped_column(String(60))  # an uploaded image
-    checker_signature: Mapped[str] = mapped_column(String(60))
+    checker_signature: Mapped[str] = mapped_column(String(60))  # empty when the check was signed off digitally
     created_at: Mapped[datetime] = ts()
+    signoff: Mapped[str] = mapped_column(String(10), default="signature")  # signature: both drew a signature. digital: the checker is recorded from their login and the employee answers on their own screen
+    response: Mapped[str] = mapped_column(String(12), default="signed")  # signed, or for a digital check: pending, acknowledged or disputed
+    responded_at: Mapped[datetime | None] = mapped_column(DateTime)
+    response_note: Mapped[str] = mapped_column(String(300), default="")  # why the employee disputes it
+    resolved_by: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime)
+    resolution_note: Mapped[str] = mapped_column(String(300), default="")
 
 
 class HygieneAnswer(Base):

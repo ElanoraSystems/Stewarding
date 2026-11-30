@@ -38,6 +38,7 @@ export const SETTINGS: SettingDef[] = [
 
   { key: 'docs.warn_days', section: 'monitoring-rules', kind: 'number', label: 'Warn this long before a certificate expires', unit: 'days' },
   { key: 'health.clear_hours', section: 'monitoring-rules', kind: 'number', label: 'Someone excluded for illness may return after being symptom-free for', unit: 'hours' },
+  { key: 'hygiene.digital_signoff', section: 'monitoring-rules', kind: 'toggle', label: 'Sign hygiene checks digitally: the checker is recorded from their login and the employee acknowledges or disputes on their own screen (off: both draw a signature)' },
   { key: 'hygiene.due_weekday', section: 'monitoring-rules', kind: 'number', label: 'Remind about the weekly hygiene checks still to do from this day', unit: '0 Monday to 6 Sunday' },
   { key: 'allergen.review_days', section: 'monitoring-rules', kind: 'number', label: 'A dish\'s allergens must be checked again after', unit: 'days' },
   { key: 'calibration.require_probe', section: 'monitoring-rules', kind: 'toggle', label: 'A check made with a thermometer must name the probe used' },
