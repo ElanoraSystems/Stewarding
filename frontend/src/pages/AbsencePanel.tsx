@@ -29,6 +29,75 @@ interface Absence {
 
 const today = () => new Date().toISOString().slice(0, 10)
 
+interface Unclosed {
+  id: number
+  employee_name: string
+  location_name: string | null
+  local_date: string
+  check_in_at: string
+}
+
+const OUTCOMES = [['absent', 'Absent'], ['sick_leave', 'Sick leave'], ['day_off', 'Week off']] as const
+
+/** Check-ins nobody closed. A manager turns each into an absence, sick leave or week off; shown only when switched on in Settings. */
+function MissedPunchOuts({ onChanged }: { onChanged: () => void }) {
+  const run = useRun()
+  const list = useApi<{ enabled: boolean; items: Unclosed[] }>('/attendance/missed-checkout')
+  const [pick, setPick] = useState<{ row: Unclosed; type: string } | null>(null)
+  const [reason, setReason] = useState('')
+  if (!list.data?.enabled || list.data.items.length === 0) return null
+
+  async function convert(event: FormEvent) {
+    event.preventDefault()
+    if (!pick) return
+    if (await run(() => api(`/attendance/${pick.row.id}/day-off`, { body: { reason, absence_type: pick.type } }), 'Changed')) {
+      setPick(null)
+      setReason('')
+      list.reload()
+      onChanged()
+    }
+  }
+
+  return (
+    <Card className="mb-6">
+      <CardHeader className="p-6 pb-3">
+        <CardTitle className="text-lg">Checked in, never checked out</CardTitle>
+        <p className="text-sm text-ink-muted">If they did not really work that day, change it here. The check-in is replaced and stays in the audit log. If they did work, fix the time on the Records tab instead.</p>
+      </CardHeader>
+      <CardContent className="p-6 pt-2">
+        <ul className="divide-y divide-border">
+          {list.data.items.map((r) => (
+            <li key={r.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+              <span className="min-w-0">
+                <span className="block font-medium">{r.employee_name}</span>
+                <span className="text-ink-muted">{fmtDate(r.local_date)}{r.location_name ? ` - ${r.location_name}` : ''}</span>
+              </span>
+              <span className="flex flex-wrap items-center gap-2">
+                {OUTCOMES.map(([type, text]) => <Button key={type} size="sm" variant="outline" onClick={() => { setPick({ row: r, type }); setReason('') }}>{text}</Button>)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+      <Modal
+        open={pick !== null}
+        size="md"
+        title={pick ? `Change to ${label(pick.type)}` : ''}
+        description={pick ? `${pick.row.employee_name}, ${fmtDate(pick.row.local_date)}` : undefined}
+        onClose={() => setPick(null)}
+        footer={<>
+          <Button type="button" variant="outline" onClick={() => setPick(null)}>Cancel</Button>
+          <Button type="submit" form="missed-punchout-form">Change</Button>
+        </>}
+      >
+        <form id="missed-punchout-form" onSubmit={convert} className="space-y-5">
+          <Field label="Reason"><Input required minLength={5} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+        </form>
+      </Modal>
+    </Card>
+  )
+}
+
 export function AbsencePanel({ canRecord = true }: { canRecord?: boolean }) {
   const run = useRun()
   const { me } = useAuth()
@@ -66,6 +135,8 @@ export function AbsencePanel({ canRecord = true }: { canRecord?: boolean }) {
   }
 
   return (
+    <>
+    {canRecord && <MissedPunchOuts onChanged={list.reload} />}
     <Card>
       <CardHeader className="flex-row items-center justify-between gap-3 p-6 pb-3">
         <CardTitle className="text-lg">Days off, absences and leave</CardTitle>
@@ -136,6 +207,7 @@ export function AbsencePanel({ canRecord = true }: { canRecord?: boolean }) {
         </form>
       </Modal>
     </Card>
+    </>
   )
 }
 

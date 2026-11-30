@@ -119,6 +119,27 @@ def test_working_at_another_outlet_is_not_absent_where_the_person_was_rostered(c
     assert [r["status"] for r in rows] == ["Worked elsewhere"] and rows[0]["note"] == "Worked at Rooftop Bar"
 
 
+def test_an_unclosed_check_in_is_listed_for_review_when_switched_on_and_can_become_sick_leave(client, login, db, clock, monkeypatch):
+    from app.services import settings
+
+    mgr = login(MGR)
+    clock.set(2026, 3, 2, 12, 0)
+    made = client.post("/api/attendance/check-in", json={"location_id": loc_id(db, "MK")}, headers=login(STEWARD))
+    assert made.status_code == 201
+    clock.set(2026, 3, 4, 12, 0)  # two days on, still not checked out
+    assert client.get("/api/attendance/missed-checkout", headers=mgr).json() == {"enabled": False, "items": []}  # off unless switched on
+    monkeypatch.setitem(settings.DEFAULTS, "attendance.punchout_review", 1)
+    assert client.get("/api/attendance/missed-checkout", headers=login(STEWARD)).status_code == 403
+    got = client.get("/api/attendance/missed-checkout", headers=mgr).json()
+    assert got["enabled"] and [(i["id"], i["employee_name"]) for i in got["items"]] == [(made.json()["id"], "Sid Steward")]
+    url = f"/api/attendance/{made.json()['id']}/day-off"
+    assert client.post(url, json={"reason": "Went home sick", "absence_type": "bogus"}, headers=mgr).status_code == 422
+    assert client.post(url, json={"reason": "Went home sick", "absence_type": "sick_leave"}, headers=mgr).status_code == 200
+    assert client.get("/api/attendance/missed-checkout", headers=mgr).json()["items"] == []
+    days = client.get(f"/api/absences?employee_id={made.json()['employee_id']}", headers=mgr).json()["items"]
+    assert [(d["local_date"], d["absence_type"], d["note"]) for d in days] == [("2026-03-02", "sick_leave", "Went home sick")]
+
+
 def test_a_punch_older_than_the_leave_window_cannot_be_changed_to_a_day_off(client, login, db, clock):
     from datetime import date, datetime
 

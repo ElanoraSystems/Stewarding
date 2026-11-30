@@ -22,7 +22,8 @@ from ..deps import check_location, employee_place, permissions_of, require, role
 from ..models import (AbsenceRecord, AttendanceCorrection, AttendanceRecord, ChecklistInstance, ChecklistTask, Employee,
                       EmployeeLocation, FaceChallenge, Location, Shift, ShiftAssignment, User)
 from ..pagination import iso, paginate, row
-from .absences import PAST_DAYS
+from .absences import PAST_DAYS, AbsenceType
+from ..services import summary
 from ..services.checklists import DONE
 from ..services.deletion import blockers
 from ..services.settings import get_setting
@@ -542,6 +543,22 @@ def list_attendance(location_id: int | None = None, employee_id: int | None = No
     return {"total": total, "items": [_serialize(r[0], now, names) for r in rows]}
 
 
+@router.get("/missed-checkout")
+def missed_checkouts(user: User = Depends(require("attendance.absence")), db: Session = Depends(get_db)):
+    """Check-ins nobody closed, past the missed check-out limit, for a manager to turn into an absence, leave or day off. Off unless switched on in Settings."""
+    if not get_setting(db, "attendance.punchout_review"):
+        return {"enabled": False, "items": []}
+    stmt = select(AttendanceRecord).where(AttendanceRecord.open_flag == 1).order_by(AttendanceRecord.check_in_at)
+    allowed = scoped_locations(user, db)
+    if allowed is not None:
+        stmt = stmt.where(AttendanceRecord.location_id.in_(allowed))
+    now = timeutil.utc_now()
+    late = [r for r in db.scalars(stmt) if summary.checkout_overdue(db, r, now)]
+    names = dict(db.execute(select(Employee.id, Employee.full_name).where(Employee.id.in_({r.employee_id for r in late}))).all()) if late else {}
+    places = dict(db.execute(select(Location.id, Location.name)).all())
+    return {"enabled": True, "items": [{**_serialize(r, now, names), "location_name": places.get(r.location_id)} for r in late]}
+
+
 @router.post("/manual", status_code=201)
 def add_manual(body: ManualIn, user: User = Depends(require("attendance.correct")), db: Session = Depends(get_db)):
     """A manager records the punch in and out an employee missed; it counts as a present day like any other."""
@@ -651,6 +668,10 @@ class RemoveIn(BaseModel):
     reason: str = Field(min_length=5, max_length=500)
 
 
+class ToAbsenceIn(RemoveIn):
+    absence_type: AbsenceType = "day_off"
+
+
 @router.post("/{attendance_id}/remove")
 def remove(attendance_id: int, body: RemoveIn, user: User = Depends(require("attendance.correct")), db: Session = Depends(get_db)):
     """Deletes a record entered in error; its values and the reason stay in the audit log."""
@@ -671,8 +692,8 @@ def remove(attendance_id: int, body: RemoveIn, user: User = Depends(require("att
 
 
 @router.post("/{attendance_id}/day-off")
-def change_to_day_off(attendance_id: int, body: RemoveIn, user: User = Depends(require("attendance.correct")), db: Session = Depends(get_db)):
-    """Replaces a punch record entered for a day the person was off with a day off, in one step; the punch stays in the audit log."""
+def change_to_day_off(attendance_id: int, body: ToAbsenceIn, user: User = Depends(require("attendance.correct")), db: Session = Depends(get_db)):
+    """Replaces a punch record with a day off (or, when asked, an absence or leave day), in one step; the punch stays in the audit log."""
     if "attendance.absence" not in permissions_of(user):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "You may not record a day off")
     record = db.get(AttendanceRecord, attendance_id)
@@ -689,7 +710,7 @@ def change_to_day_off(attendance_id: int, body: RemoveIn, user: User = Depends(r
     before = {"employee_id": record.employee_id, "location_id": record.location_id, "date": record.local_date.isoformat(),
               "check_in": iso(record.check_in_at), "check_out": iso(record.check_out_at), "note": record.exception_reason}
     day = AbsenceRecord(employee_id=record.employee_id, location_id=record.location_id, local_date=record.local_date,
-                        absence_type="day_off", note=reason, recorded_by=user.id)
+                        absence_type=body.absence_type, note=reason, recorded_by=user.id)
     db.execute(delete(AttendanceCorrection).where(AttendanceCorrection.attendance_id == record.id))
     db.delete(record)
     db.flush()  # the punch goes first so the day is free for the day off
