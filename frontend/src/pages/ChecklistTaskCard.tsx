@@ -53,9 +53,10 @@ interface TaskCardProps {
   staff: EmployeeRow[]
   onChanged: () => void
   selection?: { checked: boolean; onToggle: () => void }
+  headsUp?: string  // shown in the Complete dialog, e.g. that an earlier day's tasks are still open
 }
 
-export function ChecklistTaskCard({ item, timezone, staff, onChanged, selection }: TaskCardProps) {
+export function ChecklistTaskCard({ item, timezone, staff, onChanged, selection, headsUp }: TaskCardProps) {
   const { me } = useAuth()
   const run = useRun()
   const can = (permission: string) => me?.permissions.includes(permission) ?? false
@@ -137,6 +138,7 @@ export function ChecklistTaskCard({ item, timezone, staff, onChanged, selection 
 
       <Modal open={dialog === 'complete'} title={item.description} onClose={() => setDialog(null)}>
         <div className="space-y-3">
+          {headsUp && <p role="note" className="rounded-md border border-warning bg-warning/10 px-3 py-2 text-sm">{headsUp}</p>}
           {item.requires_reading && <Field label="Reading"><SignedNumberInput value={reading} onChange={setReading} /></Field>}
           {item.requires_photo && (
             <Field label="Photo evidence">
