@@ -147,6 +147,11 @@ def attendance_stats(db: Session, win: Win, now: datetime, employee_id: int | No
     absences = {(a.employee_id, a.local_date): a for a in db.scalars(select(AbsenceRecord).where(
         AbsenceRecord.location_id == win.loc.id, AbsenceRecord.local_date >= win.d_from, AbsenceRecord.local_date <= last,
         AbsenceRecord.voided_at.is_(None), *((AbsenceRecord.employee_id == employee_id,) if employee_id is not None else ())))}
+    # an absence, leave or week off recorded at any outlet is the person's for the whole day: the other outlets add no row for it
+    off_elsewhere = set(db.execute(
+        select(AbsenceRecord.employee_id, AbsenceRecord.local_date).where(
+            AbsenceRecord.location_id != win.loc.id, AbsenceRecord.local_date >= win.d_from, AbsenceRecord.local_date <= last,
+            AbsenceRecord.voided_at.is_(None), *((AbsenceRecord.employee_id == employee_id,) if employee_id is not None else ()))).all())
     names, shifts = employee_names(db), shifts_by_id(db)
     missed_hours = get_setting(db, "attendance.missed_checkout_hours")
     expected: dict[tuple[int, date], tuple[ShiftAssignment, Shift]] = {}
@@ -200,6 +205,8 @@ def attendance_stats(db: Session, win: Win, now: datetime, employee_id: int | No
             rows.append(row(emp_id, day, shift, None, "absent", True, absence.note))
         elif (emp_id, day) in elsewhere:
             rows.append(row(emp_id, day, shift, None, "worked_elsewhere", True, f"Worked at {elsewhere[(emp_id, day)]}"))
+        elif (emp_id, day) in off_elsewhere:
+            continue  # recorded absent, on leave or off at another outlet: that outlet reports it
         else:
             count(day, "scheduled")
             start = timeutil.local_to_utc(day, shift.start_time, tz)
