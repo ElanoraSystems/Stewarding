@@ -5,6 +5,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { DecisionDialog, type Decision } from '@/components/DecisionDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Select } from '@/components/ui/select'
 import { Pagination } from '@/components/ui/pagination'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { EmptyState, Skeleton, Table, Td, Th } from '@/components/ui/table'
@@ -48,8 +49,9 @@ function Notifications() {
   const toast = useToast()
   const [view, setView] = useState<'all' | 'action' | 'unread'>('all')
   const [page, setPage] = useState(1)
+  const [outlet, setOutlet] = useState('')
   const { data, loading, reload } = useApi<{ total: number; unread: number; action_needed: number; items: Note[] }>(
-    `/notifications${qs({ unread: view === 'unread', needs_action: view === 'action', page, size: SIZE })}`,
+    `/notifications${qs({ unread: view === 'unread', needs_action: view === 'action', location_id: outlet ? Number(outlet) : undefined, page, size: SIZE })}`,
   )
   const places = new Map(me?.locations.map((l) => [l.id, l.name]))
   const [selected, setSelected] = useState<number[]>([])
@@ -111,6 +113,12 @@ function Notifications() {
           ))}
         </div>
         <div className="flex flex-wrap gap-2">
+          {(me?.locations.length ?? 0) > 1 && (
+            <Select aria-label="Outlet" className="w-auto" value={outlet} onChange={(e) => { setOutlet(e.target.value); setPage(1) }}>
+              <option value="">All outlets</option>
+              {me?.locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </Select>
+          )}
           <Button variant="outline" size="sm" onClick={() => act('read-all', 'All marked as read')}>Mark all as read ({data?.unread ?? 0})</Button>
           <Button variant="outline" size="sm" disabled={(data?.total ?? 0) === 0} onClick={() => setClearing(true)}><Trash2 className="h-4 w-4" /> Clear notifications</Button>
         </div>

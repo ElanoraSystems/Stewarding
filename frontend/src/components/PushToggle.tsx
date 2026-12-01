@@ -24,6 +24,10 @@ export function PushToggle() {
     if (ok) setOn(!on)
   }
 
+  if (!on) {  // not yet on: a quiet link rather than a banner above the list
+    return <Button size="sm" variant="ghost" className="-ml-2 text-ink-muted" onClick={toggle}><BellRing aria-hidden className="h-4 w-4" /> Get alerts as pop-ups on this device</Button>
+  }
+
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-sm">
       <BellRing aria-hidden className="h-4 w-4" />

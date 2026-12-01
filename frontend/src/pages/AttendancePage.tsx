@@ -13,7 +13,7 @@ import { Select } from '@/components/ui/select'
 import { EmptyState, Skeleton, SkeletonRows, Table, Td, Th } from '@/components/ui/table'
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
-import { fmtDate, fmtDateTime, fmtTime, hoursMinutes } from '@/lib/format'
+import { fmtDate, fmtDateTime, fmtTime, hoursMinutes, todayIso } from '@/lib/format'
 import { useRun } from '@/lib/toast'
 import { qs, useApi } from '@/lib/useApi'
 import { AbsencePanel, MyLeave } from '@/pages/AbsencePanel'
@@ -47,6 +47,13 @@ interface Listing {
 }
 
 const SIZE = 15
+const QUICK_DAYS = [['Today', 0], ['Yesterday', 1]] as const
+
+function dayIso(back: number): string {
+  const day = new Date(`${todayIso()}T00:00:00Z`)
+  day.setUTCDate(day.getUTCDate() - back)
+  return day.toISOString().slice(0, 10)
+}
 
 export function AttendancePage() {
   const { me } = useAuth()
@@ -124,7 +131,7 @@ export function AttendancePage() {
   const actions = (r: Record) => (
     <>
       <Button size="sm" variant="outline" onClick={() => startCorrection(r)}><Pencil className="h-3.5 w-3.5" /> Correct</Button>
-      <Button size="sm" variant="outline" className="border-danger/40 text-danger hover:bg-danger-soft" onClick={() => { setRemoving(r); setReason('') }}><Trash2 className="h-3.5 w-3.5" /> Delete</Button>
+      <Button size="sm" variant="ghost" className="ml-auto text-danger hover:bg-danger-soft" onClick={() => { setRemoving(r); setReason('') }}><Trash2 className="h-3.5 w-3.5" /> Delete</Button>
     </>
   )
 
@@ -150,6 +157,12 @@ export function AttendancePage() {
             {byLocation && <LocationSelect allowAll value={locationId} onChange={(id) => { setLocationId(id); setPage(1) }} />}
             <Input aria-label="From date" type="date" className="w-auto" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1) }} />
             <Input aria-label="To date" type="date" className="w-auto" value={to} onChange={(e) => { setTo(e.target.value); setPage(1) }} />
+            <div role="group" aria-label="Quick dates" className="flex gap-2">
+              {QUICK_DAYS.map(([text, back]) => {
+                const day = dayIso(back)
+                return <Button key={text} size="sm" variant={from === day && to === day ? 'default' : 'outline'} onClick={() => { setFrom(day); setTo(day); setPage(1) }}>{text}</Button>
+              })}
+            </div>
           </div>
         )}
 
@@ -163,10 +176,10 @@ export function AttendancePage() {
                 </div>
                 <span className="flex shrink-0 items-center gap-1.5 text-sm font-medium"><Clock aria-hidden className="h-4 w-4 text-ink-muted" />{fmtTime(r.check_in_at)} - {r.open ? 'On duty' : fmtTime(r.check_out_at)}</span>
               </div>
-              <dl className="grid grid-cols-2 gap-3 text-sm">
+              {!r.open && <dl className="grid grid-cols-2 gap-3 text-sm">
                 <div><dt className="text-xs text-ink-muted">Worked</dt><dd>{hoursMinutes(r.payable_minutes)}</dd></div>
-                <div><dt className="text-xs text-ink-muted">Overtime</dt><dd>{hoursMinutes(r.overtime_minutes)}</dd></div>
-              </dl>
+                {(r.overtime_minutes ?? 0) > 0 && <div><dt className="text-xs text-ink-muted">Overtime</dt><dd>{hoursMinutes(r.overtime_minutes)}</dd></div>}
+              </dl>}
               <div className="flex flex-wrap gap-1.5">{flags(r)}</div>
               {canCorrect && <div className="flex flex-wrap gap-2 border-t border-border pt-3">{actions(r)}</div>}
             </li>
