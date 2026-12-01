@@ -10,13 +10,13 @@ interface Task { id: number; description: string; effective_status: string; due_
 interface Check { equipment_id: number; equipment: string; schedule_id: number; slot_at: string; status: string }
 interface Alert { id: number; title: string; priority: string; link: string | null; action_needed: boolean }
 
-/** What is waiting at the place that was scanned: checklist tasks, monitoring checks and this person's unread alerts. */
+/** What is waiting at the place that was scanned: checklist tasks, monitoring checks and this person's unread alerts for that place only. */
 export function ScanSummary({ locationId }: { locationId: number }) {
   const { me } = useAuth()
   const can = (permission: string) => me?.permissions.includes(permission) ?? false
   const tasks = useApi<{ items: Task[] }>(can('checklist.view') ? `/checklists/instances${qs({ location_id: locationId, size: 100 })}` : null).data
   const checks = useApi<Check[]>(can('temp.view') ? `/monitoring/due${qs({ location_id: locationId })}` : null).data
-  const alerts = useApi<{ unread: number; items: Alert[] }>(can('notification.view') ? `/notifications${qs({ unread: true, size: 5 })}` : null).data
+  const alerts = useApi<{ unread: number; items: Alert[] }>(can('notification.view') ? `/notifications${qs({ unread: true, location_id: locationId, size: 5 })}` : null).data
 
   const open = (tasks?.items ?? []).filter((t) => ['not_started', 'in_progress', 'overdue'].includes(t.effective_status))
     .sort((a, b) => (a.due_at ?? '').localeCompare(b.due_at ?? ''))
