@@ -31,6 +31,7 @@ export function ChecklistsPage() {
   const arrived = useLocation().state as { locationId?: number } | null
   const [locationId, setLocationId] = useState<number | null>(arrived?.locationId ?? null)
   const [day, setDay] = useState(todayIso())
+  const [moreFilters, setMoreFilters] = useState(false)  // on a phone the frequency and status filters fold away
   const [params] = useSearchParams()
   const [view, setView] = useState<'day' | 'week' | 'overdue'>(params.get('view') === 'overdue' ? 'overdue' : 'day')  // the dashboard's overdue count opens the backlog
   const [approvingAll, setApprovingAll] = useState(false)
@@ -120,6 +121,10 @@ export function ChecklistsPage() {
               ))}
             </div>
             {view !== 'overdue' && <Input aria-label="Date" type="date" className="w-auto" value={day} onChange={(e) => setDay(e.target.value)} />}
+            <Button type="button" variant="outline" size="sm" className="md:hidden" aria-expanded={moreFilters} onClick={() => setMoreFilters((m) => !m)}>
+              {moreFilters ? 'Fewer filters' : `More filters${[frequency, status].filter(Boolean).length ? ` (${[frequency, status].filter(Boolean).length})` : ''}`}
+            </Button>
+            <div className={cn('gap-3', moreFilters ? 'flex flex-wrap' : 'hidden md:contents')}>
             <Select aria-label="Frequency filter" className="w-auto" value={frequency} onChange={(e) => setFrequency(e.target.value)}>
               <option value="">Every frequency</option>
               <option value="daily">Daily</option>
@@ -138,6 +143,7 @@ export function ChecklistsPage() {
               <option value="overdue">Overdue</option>
               <option value="waived">Waived</option>
             </Select>}
+            </div>
           </div>
 
           {view !== 'overdue' && <div aria-label="Completion progress">
