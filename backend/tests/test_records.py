@@ -360,3 +360,19 @@ def test_the_checklist_chart_filters_by_checklist(client, login, db, clock):
     everything, only = titles(), titles(template_id=daily["id"])
     assert len(everything) > len(only) >= 1 and all(daily["name"] in t for t in only)
     assert titles(template_id=999999) == []
+
+
+def test_a_full_month_attendance_sheet_fits_one_landscape_page_per_employee_with_no_cover():
+    import re
+
+    from app.services import exporters
+
+    cols = [("date", "Date"), ("weekday", "Day"), ("status", "Status"), ("check_in", "In"), ("check_out", "Out"), ("late", "Late (min)"),
+            ("worked", "Worked"), ("overtime", "Overtime"), ("note", "Note")]
+    rows = [{"date": f"{d:02d} Oct 2026", "weekday": "Mon", "status": "Present", "check_in": "06:00", "check_out": "14:00", "late": "",
+             "worked": "8:00", "overtime": "", "note": "Manual entry by manager: forgot to punch out" if d % 5 == 0 else ""} for d in range(1, 32)]
+    sheet = lambda n: {"title": f"Person {n}", "layout": "sheet", "page_break": True, "summary_first": True, "meta": [("Location", "Main Kitchen")],  # noqa: E731
+                       "columns": cols, "rows": rows, "totals": [("Days present", 31), ("Hours worked", "248:00")]}
+    pdf = exporters._render(title="Employee Attendance Sheet", subtitle="October 2026", org={"name": "Org"}, meta=[("Locations", "Main Kitchen")],
+                            sections=[sheet(1), sheet(2)], prepared_by="Manager", generated="now", note="note")
+    assert len(re.findall(rb"/Type\s*/Page[^s]", pdf)) == 2
