@@ -38,10 +38,13 @@ def _mine(db: Session, user: User, notification_id: int) -> Notification:
 
 
 @router.get("")
-def list_notifications(unread: bool = False, needs_action: bool = False, priority: str | None = None, page: int = 1, size: int = 25,
+def list_notifications(unread: bool = False, needs_action: bool = False, priority: str | None = None, location_id: int | None = None,
+                       page: int = 1, size: int = 25,
                        user: User = Depends(require("notification.view")), db: Session = Depends(get_db)):
     # an alert whose cause has gone and that has been seen (closed alerts are marked read) leaves the list instead of piling up
     stmt = select(Notification).where(Notification.user_id == user.id, or_(Notification.resolved_at.is_(None), Notification.read_at.is_(None)))
+    place = (Notification.location_id == location_id,) if location_id is not None else ()  # only that place's alerts, e.g. after scanning its QR code
+    stmt = stmt.where(*place)
     if unread:
         stmt = stmt.where(Notification.read_at.is_(None))
     if priority:
@@ -53,8 +56,8 @@ def list_notifications(unread: bool = False, needs_action: bool = False, priorit
                    & Notification.resolved_at.is_(None), 0), else_=1)
     total, rows = paginate(db, stmt.order_by(pinned, Notification.created_at.desc(), Notification.id.desc()), page, size)
     unread_count = db.scalar(select(func.count()).select_from(Notification).where(
-        Notification.user_id == user.id, Notification.read_at.is_(None)))
-    action_needed = db.scalar(select(func.count()).select_from(Notification).where(Notification.user_id == user.id, waiting))
+        Notification.user_id == user.id, Notification.read_at.is_(None), *place))
+    action_needed = db.scalar(select(func.count()).select_from(Notification).where(Notification.user_id == user.id, waiting, *place))
     return {"total": total, "unread": unread_count, "action_needed": action_needed, "items": [_serialize(r[0]) for r in rows]}
 
 

@@ -44,6 +44,17 @@ def test_notifications_carry_priority_location_link_and_due_time(client, login, 
     assert client.get("/api/notifications?priority=critical", headers=login(STEWARD)).json()["total"] == 0
 
 
+def test_alerts_can_be_limited_to_one_location_with_counts_to_match(client, login, db):
+    mk, rb = loc_id(db, "MK"), loc_id(db, "RB")
+    here = give(db, SUP, key="a", location_id=mk)
+    give(db, SUP, key="b", location_id=rb)
+    give(db, SUP, key="c")  # no location, such as an account notice
+    h = login(SUP)
+    got = client.get(f"/api/notifications?unread=true&location_id={mk}", headers=h).json()
+    assert [i["id"] for i in got["items"]] == [here.id] and got["total"] == 1 and got["unread"] == 1
+    assert client.get("/api/notifications?unread=true", headers=h).json()["unread"] == 3  # without the filter nothing changes
+
+
 def test_critical_alert_stays_open_after_reading_until_acknowledged(client, login, db):
     alert = give(db, SUP, key="crit", priority="critical", requires_ack=True)
     h = login(SUP)
