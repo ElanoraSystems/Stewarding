@@ -479,13 +479,13 @@ def _section(st: dict, title: str, meta: list, width: float) -> list:
     return [bar]
 
 
-def _totals(st: dict, totals: list, width: float) -> Table:
+def _totals(st: dict, totals: list, width: float, pad: float = 6) -> Table:
     per_row = min(len(totals), 8)
     cells = [[Paragraph(_esc(label), st["label"]), Paragraph(_esc(value), st["big"])] for label, value in totals]
     rows = [cells[i:i + per_row] + [""] * (per_row - len(cells[i:i + per_row])) for i in range(0, len(cells), per_row)]
     table = Table(rows, colWidths=[width / per_row] * per_row)
     table.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), BRAND_SOFT), ("LINEABOVE", (0, 0), (-1, 0), 1.4, BRAND), ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                               ("LEFTPADDING", (0, 0), (-1, -1), 8), ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+                               ("LEFTPADDING", (0, 0), (-1, -1), 8), ("TOPPADDING", (0, 0), (-1, -1), pad), ("BOTTOMPADDING", (0, 0), (-1, -1), pad)]))
     return table
 
 
@@ -494,7 +494,7 @@ def _numeric(key: str, rows: list[dict]) -> bool:
     return bool(values) and all(not isinstance(v, dict) and NUMBER.fullmatch(str(v).strip()) for v in values)
 
 
-def _data_table(st: dict, columns: list, rows: list[dict], widths: list[float], chart: bool, empty: str = "No records in this period") -> Table:
+def _data_table(st: dict, columns: list, rows: list[dict], widths: list[float], chart: bool, empty: str = "No records in this period", pad: float = 3.5) -> Table:
     numeric = [not chart and _numeric(key, rows) for key, _ in columns]
     body = [ParagraphStyle(f"n{i}", parent=st["cell"], alignment=2) if n else st["cell"] for i, n in enumerate(numeric)]
     heads = [Paragraph(_esc(label).replace("\n", "<br/>"), ParagraphStyle(f"h{i}", parent=st["head"], alignment=2 if numeric[i] else (1 if chart and key != "task" else 0)))
@@ -504,7 +504,7 @@ def _data_table(st: dict, columns: list, rows: list[dict], widths: list[float], 
         data.append([Paragraph(f"<i>{_esc(empty)}</i>", st["small"])] + [""] * (len(columns) - 1))
     table = Table(data, colWidths=widths, repeatRows=1)
     style = [("BACKGROUND", (0, 0), (-1, 0), BRAND), ("VALIGN", (0, 0), (-1, -1), "MIDDLE" if chart else "TOP"),
-             ("TOPPADDING", (0, 0), (-1, -1), 3.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5), ("LEFTPADDING", (0, 0), (-1, -1), 5),
+             ("TOPPADDING", (0, 0), (-1, -1), pad), ("BOTTOMPADDING", (0, 0), (-1, -1), pad), ("LEFTPADDING", (0, 0), (-1, -1), 5),
              ("RIGHTPADDING", (0, 0), (-1, -1), 5), ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, ZEBRA]),
              ("LINEBELOW", (0, 1), (-1, -1), 0.3, RULE), ("LINEBELOW", (0, -1), (-1, -1), 0.8, BRAND)]
     for i, row in enumerate(rows, 1):  # a reading's cell is tinted by how it stands against its limit
@@ -520,11 +520,11 @@ def _data_table(st: dict, columns: list, rows: list[dict], widths: list[float], 
     return table
 
 
-def _signature(st: dict, width: float, prepared_by: str | None) -> Table:
+def _signature(st: dict, width: float, prepared_by: str | None, room: float = 30) -> Table:
     gap = width * 0.04
     cols = [width * 0.3, gap, width * 0.3, gap, width * 0.2]
     labels = [Paragraph(f"Prepared by{(': ' + _esc(prepared_by)) if prepared_by else ''}", st["small"]), "", Paragraph("Reviewed and approved by", st["small"]), "", Paragraph("Date", st["small"])]
-    table = Table([["", "", "", "", ""], labels], colWidths=cols, rowHeights=[30, None])
+    table = Table([["", "", "", "", ""], labels], colWidths=cols, rowHeights=[room, None])
     table.setStyle(TableStyle([("LINEBELOW", (0, 0), (0, 0), 0.6, INK), ("LINEBELOW", (2, 0), (2, 0), 0.6, INK), ("LINEBELOW", (4, 0), (4, 0), 0.6, INK),
                                ("LEFTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 1), (-1, 1), 3)]))
     return table
@@ -552,7 +552,7 @@ class _Numbered(canvas.Canvas):
         super().save()
 
 
-def _furniture(org_name: str | None, title: str, note: str):
+def _furniture(org_name: str | None, title: str, note: str, every_page: bool = False):
     """A colour strip on every page, a running header after the first, and a ruled footer."""
 
     def draw(canv, document):
@@ -560,7 +560,7 @@ def _furniture(org_name: str | None, title: str, note: str):
         canv.saveState()
         canv.setFillColor(BRAND)
         canv.rect(0, height - 6, width, 6, stroke=0, fill=1)
-        if document.page > 1:
+        if every_page or document.page > 1:
             canv.setFont("Helvetica-Bold", 7.5)
             canv.setFillColor(INK)
             canv.drawString(MARGIN, height - 22, org_name or "")
@@ -585,7 +585,9 @@ def _render(*, title: str, subtitle: str, org: dict | None, meta: list, sections
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=PAGE, leftMargin=MARGIN, rightMargin=MARGIN, topMargin=40, bottomMargin=36, title=title,
                             author=prepared_by or "")
-    story = _masthead(org, st, width) + [Paragraph(_esc(title), st["title"]), Paragraph(_esc(subtitle), st["subtitle"]), Spacer(1, 10), _panel(st, meta, width)]
+    # a sheet per person has no cover: the organisation and title run along the top of every page, so each sheet fits on one
+    sheets = bool(sections) and all(s.get("layout") == "sheet" for s in sections)
+    story = [] if sheets else _masthead(org, st, width) + [Paragraph(_esc(title), st["title"]), Paragraph(_esc(subtitle), st["subtitle"]), Spacer(1, 10), _panel(st, meta, width)]
     if contents:  # an inspector pack lists its chapters on the cover
         story += [Spacer(1, 16), Paragraph("Contents", st["section"]), Spacer(1, 4), *[Paragraph(_esc(line), st["cell"]) for line in contents]]
     if not sections:
@@ -607,21 +609,24 @@ def _render(*, title: str, subtitle: str, org: dict | None, meta: list, sections
             continue
         chart = sec.get("layout") == "chart"
         weights = [(8 if key == "task" else 1) if chart else w for (key, _), w in zip(sec["columns"], _weights(sec))]
+        if sec.get("layout") == "sheet":  # the note is the one long column, so it gets the room and rows stay a single line
+            weights = [w * 4 if key == "note" else w for (key, _), w in zip(sec["columns"], weights)]
         widths = [width * w / sum(weights) for w in weights]
-        piece = [Spacer(1, 18), *_section(st, sec["title"], sec["meta"], width), Spacer(1, 7)]
+        tight = sec.get("layout") == "sheet"
+        piece = [Spacer(1, 4 if tight else 18), *_section(st, sec["title"], [("Period", subtitle), *sec["meta"]] if tight else sec["meta"], width), Spacer(1, 5 if tight else 7)]
         if sec.get("summary_first") and sec["totals"]:
-            piece += [_totals(st, sec["totals"], width), Spacer(1, 9)]
+            piece += [_totals(st, sec["totals"], width, 2 if tight else 6), Spacer(1, 4 if tight else 9)]
         if sec.get("legend"):
             piece += [Paragraph(_esc(sec["legend"]), st["small"]), Spacer(1, 4)]
-        piece.append(_data_table(st, sec["columns"], sec["rows"], widths, chart, sec.get("empty", "No records in this period")))
+        piece.append(_data_table(st, sec["columns"], sec["rows"], widths, chart, sec.get("empty", "No records in this period"), 1.0 if tight else 3.5))
         if sec["totals"] and not sec.get("summary_first"):
             piece += [Spacer(1, 7), _totals(st, sec["totals"], width)]
         story += [KeepTogether(piece)] if len(sec["rows"]) <= 8 else [CondPageBreak(120), *piece]
         if sec.get("layout") == "sheet":
-            story += [Spacer(1, 18), KeepTogether(_signature(st, width, prepared_by))]
-    if not (sections and all(s.get("layout") == "sheet" for s in sections)):
+            story += [Spacer(1, 3), KeepTogether(_signature(st, width, prepared_by, 14))]
+    if not sheets:
         story += [Spacer(1, 26), KeepTogether(_signature(st, width, prepared_by))]
-    decorate = _furniture(org.get("name"), title, note)
+    decorate = _furniture(org.get("name"), title, note, sheets)
     doc.build(story, onFirstPage=decorate, onLaterPages=decorate, canvasmaker=partial(_Numbered, generated=generated))
     return buf.getvalue()
 
