@@ -1,11 +1,14 @@
 """Everything waiting for an approver in one list: checklist tasks done and monitoring readings recorded."""
-from fastapi import APIRouter, Depends, HTTPException, status
+from datetime import timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..deps import current_user, permissions_of, scoped_locations
+from ..deps import current_user, permissions_of, require, scoped_locations
 from ..models import ChecklistInstance, ChecklistTask, ChecklistTemplate, Equipment, TemperatureReading, User
+from .. import timeutil
 from ..services import approvers, rush
 from ..services.monitoring import describe
 from ..services.reference import user_names
@@ -63,3 +66,22 @@ def waiting_for_approval(user: User = Depends(current_user), db: Session = Depen
                              "location_id": reading.location_id, "done_by": names.get(reading.recorded_by, ""), "done_at": reading.recorded_at.isoformat() + "Z",
                              "comment": reading.comment, "control": eq.control_level, "late_minutes": reading.late_minutes})
     return {"tasks": tasks, "readings": readings, "count": len(tasks) + len(readings)}
+
+
+@router.get("/approved")
+def recently_approved(days: int = Query(7, ge=1, le=60), user: User = Depends(require("checklist.verify")), db: Session = Depends(get_db)):
+    """Checklist tasks approved in the last few days, newest first, so a mistaken approval can be found and revoked."""
+    allowed, names = scoped_locations(user, db), user_names(db)
+    since = timeutil.utc_now() - timedelta(days=days)
+    stmt = (select(ChecklistInstance, ChecklistTask, ChecklistTemplate)
+            .join(ChecklistTask, ChecklistTask.id == ChecklistInstance.task_id)
+            .join(ChecklistTemplate, ChecklistTemplate.id == ChecklistTask.template_id)
+            .where(ChecklistInstance.status == "verified", ChecklistInstance.verified_at >= since))
+    if allowed is not None:
+        stmt = stmt.where(ChecklistInstance.location_id.in_(allowed))
+    if hidden := hidden_templates(db, user):
+        stmt = stmt.where(ChecklistTemplate.id.not_in(hidden))
+    rows = db.execute(stmt.order_by(ChecklistInstance.verified_at.desc(), ChecklistInstance.id.desc()).limit(LIMIT)).all()
+    return {"tasks": [{"id": i.id, "description": i.task_text or t.description, "checklist": tpl.name, "location_id": i.location_id,
+                       "local_date": i.local_date.isoformat(), "done_by": names.get(i.completed_by, ""), "approved_by": names.get(i.verified_by, ""),
+                       "approved_at": i.verified_at.isoformat() + "Z"} for i, t, tpl in rows], "days": days}
