@@ -315,3 +315,14 @@ def test_revoking_an_approval_needs_special_authority_and_a_reason(client, login
     assert client.post(url, json={"reason": "Filter was still dirty"}, headers=mgr).status_code == 409
     again = client.post(f"/api/checklists/instances/{task['id']}/complete", json={"comment": "redone"}, headers=steward)
     assert again.status_code == 200 and again.json()["status"] == "pending_verification"
+
+
+def test_recently_approved_lists_approved_tasks_for_revoking(client, login, db, clock):
+    generate(client, login, db)
+    steward, sup = login(STEWARD), login(SUP)
+    task = find(client, steward, "Clean dishwasher filters")
+    client.post(f"/api/checklists/instances/{task['id']}/complete", json={}, headers=steward)
+    assert client.get("/api/approvals/approved", headers=sup).json()["tasks"] == []
+    client.post(f"/api/checklists/instances/{task['id']}/verify", json={"approve": True}, headers=sup)
+    assert [t["id"] for t in client.get("/api/approvals/approved", headers=sup).json()["tasks"]] == [task["id"]]
+    assert client.get("/api/approvals/approved", headers=steward).status_code == 403

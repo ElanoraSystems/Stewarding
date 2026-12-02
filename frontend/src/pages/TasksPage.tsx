@@ -13,6 +13,7 @@ import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { fmtDateTime, label } from '@/lib/format'
 import { ApprovalsTab, type Waiting } from '@/pages/ApprovalsTab'
+import { ApprovedTasks } from '@/pages/ApprovedTasks'
 import { PushToggle } from '@/components/PushToggle'
 import { useRun, useToast } from '@/lib/toast'
 import { qs, useApi } from '@/lib/useApi'
@@ -210,6 +211,7 @@ export function TasksPage() {
       </div>
       {tab === 'notifications' && <Notifications />}
       {tab === 'approvals' && canApprove && <ApprovalsTab data={waiting.data ?? null} loading={waiting.loading} reload={() => { waiting.reload(); notificationsChanged() }} />}
+      {tab === 'approvals' && me?.permissions.includes('checklist.verify') && <ApprovedTasks onChanged={() => { waiting.reload(); notificationsChanged() }} />}
       {tab === 'tasks' && <MyTasks />}
       {tab === 'pending' && canSummary && <Pending />}
     </div>

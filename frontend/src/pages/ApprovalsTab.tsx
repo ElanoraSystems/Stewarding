@@ -112,7 +112,7 @@ export function ApprovalsTab({ data, loading, reload }: { data: Waiting | null; 
           {taskGroups.map((g) => {
             const ids = g.map((t) => t.id)
             return (
-              <Fold key={`${g[0].location_id}${g[0].checklist}${g[0].local_date}`} initiallyOpen={g.length <= 3 || g.some((t) => t.burst)} checked={allPicked('tasks', ids)} onCheck={() => toggleMany('tasks', ids)}
+              <Fold key={`${g[0].location_id}${g[0].checklist}${g[0].local_date}`} initiallyOpen={false} checked={allPicked('tasks', ids)} onCheck={() => toggleMany('tasks', ids)}
                 label={g[0].checklist} title={g[0].checklist} meta={`${places.get(g[0].location_id) ?? ''} · ${fmtDate(g[0].local_date)} · ${g.length} done${g.some((t) => t.burst) ? ` · ${g.filter((t) => t.burst).length} ticked in a burst` : ''}`} actions={decideButtons('tasks', ids, true)}>
                 <ul className="divide-y divide-border border-t border-border">
                   {g.map((t) => (

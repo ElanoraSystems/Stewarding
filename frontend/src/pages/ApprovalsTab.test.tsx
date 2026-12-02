@@ -22,6 +22,8 @@ describe('ApprovalsTab', () => {
     const user = userEvent.setup()
     render(<ApprovalsTab data={waiting} loading={false} reload={() => {}} />)
     expect(screen.getByRole('region', { name: 'Checklist tasks' })).toBeTruthy()
+    expect(screen.queryByText('Clean drains')).toBeNull()  // groups start folded
+    await user.click(screen.getByRole('button', { name: /Daily/ }))
     const logs = screen.getByRole('region', { name: 'Monitoring logs' })
     expect(within(logs).getByText('1 failed')).toBeTruthy()
     await user.click(within(screen.getByRole('region', { name: 'Checklist tasks' })).getByRole('button', { name: 'Approve' }))
@@ -30,9 +32,10 @@ describe('ApprovalsTab', () => {
     expect(mocks.api).toHaveBeenCalledWith('/checklists/instances/verify-many', { body: { instance_ids: [5], comment: 'Well done' } })
   })
 
-  it('flags tasks ticked in a burst and readings recorded late', () => {
+  it('flags tasks ticked in a burst and readings recorded late', async () => {
     const burst: Waiting = { ...waiting, tasks: [{ ...waiting.tasks[0], burst: { count: 12, minutes: 3 } }], readings: [{ ...waiting.readings[0], late_minutes: 185 }] }
     render(<ApprovalsTab data={burst} loading={false} reload={() => {}} />)
+    await userEvent.click(screen.getByRole('button', { name: /Daily/ }))
     expect(screen.getByText('Ticked in a burst: 12 tasks in 3 min')).toBeTruthy()
     expect(screen.getByText(/1 ticked in a burst/)).toBeTruthy()
     expect(screen.getByText(/Late by 3 h/)).toBeTruthy()
@@ -74,9 +77,10 @@ describe('ApprovalsTab', () => {
     expect(logs.getByRole('button', { name: /Approve or reject selected \(2\)/ })).toBeTruthy()
   })
 
-  it('keeps the late tag and the reason on a grouped task', () => {
+  it('keeps the late tag and the reason on a grouped task', async () => {
     const late = { ...waiting.tasks[0], late_minutes: 45, late_reason: 'Short staffed' }
     render(<ApprovalsTab data={{ tasks: [late], readings: [], count: 1 }} loading={false} reload={() => {}} />)
+    await userEvent.click(screen.getByRole('button', { name: /Daily/ }))
     expect(screen.getByText(/Late by/)).toBeTruthy()
     expect(screen.getByText(/Short staffed/)).toBeTruthy()
   })
