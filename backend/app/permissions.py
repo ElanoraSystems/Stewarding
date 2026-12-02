@@ -53,7 +53,7 @@ PERMISSION_CATALOG = [
                 ("attendance.correct", "Correct attendance"), ("attendance.absence", "Record absences"),
                 ("roster.view", "View the roster"), ("roster.manage", "Edit the roster")]),
     ("Checklists", [("checklist.view", "View checklists"), ("checklist.complete", "Complete tasks"),
-                    ("checklist.verify", "Verify tasks"), ("checklist.revoke", "Revoke approved tasks (special authority)"), ("checklist.configure", "Configure checklists"),
+                    ("checklist.verify", "Verify tasks"), ("checklist.revoke", "Revoke approved tasks so they can be redone (special authority)"), ("checklist.configure", "Configure checklists"),
                     ("task.assign", "Assign tasks")]),
     ("Monitoring", [("temp.view", "View monitoring"), ("temp.record", "Record readings"), ("temp.review", "Review readings"),
                     ("equipment.view", "View monitoring setup"), ("equipment.manage", "Edit monitoring setup"),

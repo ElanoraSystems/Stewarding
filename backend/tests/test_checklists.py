@@ -310,6 +310,8 @@ def test_revoking_an_approval_needs_special_authority_and_a_reason(client, login
     assert client.post(url, json={"reason": "Checked again"}, headers=sup).status_code == 403  # may approve, not revoke
     assert client.post(url, json={"reason": "no"}, headers=mgr).status_code == 422
     ok = client.post(url, json={"reason": "Filter was still dirty"}, headers=mgr)
-    assert ok.status_code == 200 and ok.json()["status"] == "pending_verification" and not ok.json()["verified_by"]
+    assert ok.status_code == 200 and ok.json()["status"] == "not_started" and not ok.json()["verified_by"] and not ok.json()["completed_by"]
     assert db.scalar(select(AuditLog.id).where(AuditLog.action == "checklist.revoke"))
     assert client.post(url, json={"reason": "Filter was still dirty"}, headers=mgr).status_code == 409
+    again = client.post(f"/api/checklists/instances/{task['id']}/complete", json={"comment": "redone"}, headers=steward)
+    assert again.status_code == 200 and again.json()["status"] == "pending_verification"

@@ -486,20 +486,23 @@ class RevokeIn(BaseModel):
 @router.post("/instances/{instance_id}/revoke")
 def revoke(instance_id: int, body: RevokeIn, user: User = Depends(require("checklist.revoke")),
            db: Session = Depends(get_db)):
-    """Withdraws an approval: the task goes back to awaiting verification. Needs the special revoke authority and a reason."""
+    """Undoes an approved task filled in by mistake: it reopens as not done so staff can redo it. Needs the special revoke authority and a reason."""
     inst, task, template = _load(db, user, instance_id)
     if inst.status != "verified":
         raise HTTPException(status.HTTP_409_CONFLICT, "Only an approved task can be revoked")
     now = timeutil.utc_now()
-    before = {"status": "verified", "verified_by": inst.verified_by}
-    inst.status, inst.verified_by, inst.verified_at = "pending_verification", None, None
-    inst.comment = f"{inst.comment}\nApproval revoked: {body.reason}" if inst.comment else f"Approval revoked: {body.reason}"
+    before = {"status": "verified", "completed_by": inst.completed_by, "completed_at": inst.completed_at.isoformat() if inst.completed_at else None,
+              "verified_by": inst.verified_by, "reading": str(inst.reading) if inst.reading is not None else None, "comment": inst.comment,
+              "evidence_path": inst.evidence_path}
+    redo_by = inst.completed_by
+    inst.status = "not_started"
+    inst.completed_at = inst.completed_by = inst.verified_by = inst.verified_at = None
+    inst.reading = inst.comment = inst.evidence_path = inst.late_minutes = inst.late_reason = None
     db.add(ApprovalRecord(subject_type="checklist_task", subject_id=inst.id, decision="revoked", decided_by=user.id, reason=body.reason))
-    audit(db, user, "checklist.revoke", "checklist_instance", inst.id, before, {"status": inst.status, "reason": body.reason})
-    who = approvers.active_ids(db, template.approvers) if template.approvers else None
-    notify(db, who or recipients(db, inst.location_id, SUPERVISOR, MANAGER, category="checklists"), "verification_needed",
-           f"Verify again (approval revoked): {task.description}", key=f"revoke:{inst.id}:{now.isoformat()}",
-           location_id=inst.location_id, link="/checklists", priority="high")
+    audit(db, user, "checklist.revoke", "checklist_instance", inst.id, before, {"status": "not_started", "reason": body.reason})
+    if redo_by:
+        notify(db, [redo_by], "task_rejected", f"Redo: {task.description}", body=f"Approval revoked: {body.reason}",
+               key=f"revoke:{inst.id}:{now.isoformat()}", location_id=inst.location_id, link="/checklists", priority="high")
     db.commit()
     return _serialize(inst, task, template, overdue_after(db, now), _lead(db))
 

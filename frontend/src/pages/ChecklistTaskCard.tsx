@@ -188,7 +188,7 @@ export function ChecklistTaskCard({ item, timezone, staff, onChanged, selection,
 
       <Modal open={dialog === 'revoke'} title="Revoke approval" onClose={() => setDialog(null)}>
         <div className="space-y-3">
-          <p className="text-sm text-ink-muted">The task goes back to awaiting verification and the revoke is recorded against your name.</p>
+          <p className="text-sm text-ink-muted">The task reopens as not done so staff can fill it in again. The original entry stays in the audit log and the revoke is recorded against your name.</p>
           <Field label="Reason for revoking">
             <Input value={comment} onChange={(e) => setComment(e.target.value)} />
           </Field>
