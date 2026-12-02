@@ -1,7 +1,7 @@
 """revoking an approved checklist task needs its own authority, given to the Back of House Manager
 
 Revision ID: a0c4e8b2d6f1
-Revises: z0b4d8f2a6c1
+Revises: s5d8b0f2a4c7
 """
 from typing import Sequence, Union
 
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "a0c4e8b2d6f1"
-down_revision: Union[str, Sequence[str], None] = "z0b4d8f2a6c1"
+down_revision: Union[str, Sequence[str], None] = "s5d8b0f2a4c7"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
