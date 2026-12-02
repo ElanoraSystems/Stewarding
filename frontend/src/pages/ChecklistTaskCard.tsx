@@ -44,7 +44,7 @@ export interface Instance {
   late_reason?: string | null
 }
 
-type Dialog = 'complete' | 'waive' | 'assign' | null
+type Dialog = 'complete' | 'waive' | 'assign' | 'revoke' | null
 const FINISHED = ['completed', 'verified', 'waived']
 
 interface TaskCardProps {
@@ -126,6 +126,9 @@ export function ChecklistTaskCard({ item, timezone, staff, onChanged, selection,
           {!FINISHED.includes(status) && can('checklist.verify') && (
             <Button size="sm" variant="ghost" onClick={() => setDialog('waive')}>Waive</Button>
           )}
+          {status === 'verified' && can('checklist.revoke') && (
+            <Button size="sm" variant="ghost" className="text-danger" onClick={() => { setComment(''); setDialog('revoke') }}>Revoke approval</Button>
+          )}
           {open && can('task.assign') && (
             <Button size="sm" variant="ghost" onClick={() => setDialog('assign')}><UserPlus className="h-4 w-4" /> Assign</Button>
           )}
@@ -178,6 +181,22 @@ export function ChecklistTaskCard({ item, timezone, staff, onChanged, selection,
             <Button variant="danger" disabled={comment.trim().length < 5}
               onClick={() => act('waive', { reason: comment }, 'Task waived')}>
               Confirm
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={dialog === 'revoke'} title="Revoke approval" onClose={() => setDialog(null)}>
+        <div className="space-y-3">
+          <p className="text-sm text-ink-muted">The task reopens as not done so staff can fill it in again. The original entry stays in the audit log and the revoke is recorded against your name.</p>
+          <Field label="Reason for revoking">
+            <Input value={comment} onChange={(e) => setComment(e.target.value)} />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setDialog(null)}>Cancel</Button>
+            <Button variant="danger" disabled={comment.trim().length < 5}
+              onClick={() => act('revoke', { reason: comment }, 'Approval revoked')}>
+              Revoke
             </Button>
           </div>
         </div>
