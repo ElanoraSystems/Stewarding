@@ -297,3 +297,19 @@ def test_a_checklist_can_be_limited_to_certain_job_titles(client, login, db, clo
     dash = client.get("/api/dashboard", headers=steward).json()["tasks"]["total"]
     assert client.put(url, json={"visible_to": []}, headers=m).json()["visible_to"] is None   # nothing chosen: everyone again
     assert client.get("/api/dashboard", headers=steward).json()["tasks"]["total"] > dash
+
+
+def test_revoking_an_approval_needs_special_authority_and_a_reason(client, login, db, clock):
+    generate(client, login, db)
+    steward, sup, mgr = login(STEWARD), login(SUP), login(MGR)
+    task = find(client, steward, "Clean dishwasher filters")
+    url = f"/api/checklists/instances/{task['id']}/revoke"
+    client.post(f"/api/checklists/instances/{task['id']}/complete", json={}, headers=steward)
+    assert client.post(url, json={"reason": "Checked again"}, headers=mgr).status_code == 409  # not approved yet
+    client.post(f"/api/checklists/instances/{task['id']}/verify", json={"approve": True}, headers=sup)
+    assert client.post(url, json={"reason": "Checked again"}, headers=sup).status_code == 403  # may approve, not revoke
+    assert client.post(url, json={"reason": "no"}, headers=mgr).status_code == 422
+    ok = client.post(url, json={"reason": "Filter was still dirty"}, headers=mgr)
+    assert ok.status_code == 200 and ok.json()["status"] == "pending_verification" and not ok.json()["verified_by"]
+    assert db.scalar(select(AuditLog.id).where(AuditLog.action == "checklist.revoke"))
+    assert client.post(url, json={"reason": "Filter was still dirty"}, headers=mgr).status_code == 409

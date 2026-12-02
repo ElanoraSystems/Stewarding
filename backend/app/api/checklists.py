@@ -10,7 +10,7 @@ from .. import timeutil
 from ..audit import audit
 from ..db import get_db
 from ..deps import check_location, permissions_of, require, role_names, scoped_locations
-from ..models import (ChecklistInstance, ChecklistTask, ChecklistTemplate, Employee, EmployeeLocation, Location,
+from ..models import (ApprovalRecord, ChecklistInstance, ChecklistTask, ChecklistTemplate, Employee, EmployeeLocation, Location,
                       Shift, TaskAssignment, TaskCompletion, User)
 from ..pagination import paginate, row
 from ..permissions import MANAGER, STEWARD, SUPERVISOR
@@ -477,6 +477,31 @@ def verify_many(body: ApproveManyIn, user: User = Depends(require("checklist.ver
     audit(db, user, "checklist.verify_many", "checklist_instance", None, None, {"instance_ids": sorted(approved)})
     db.commit()
     return {"approved": len(approved), "skipped": len(set(body.instance_ids)) - len(approved)}
+
+
+class RevokeIn(BaseModel):
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@router.post("/instances/{instance_id}/revoke")
+def revoke(instance_id: int, body: RevokeIn, user: User = Depends(require("checklist.revoke")),
+           db: Session = Depends(get_db)):
+    """Withdraws an approval: the task goes back to awaiting verification. Needs the special revoke authority and a reason."""
+    inst, task, template = _load(db, user, instance_id)
+    if inst.status != "verified":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only an approved task can be revoked")
+    now = timeutil.utc_now()
+    before = {"status": "verified", "verified_by": inst.verified_by}
+    inst.status, inst.verified_by, inst.verified_at = "pending_verification", None, None
+    inst.comment = f"{inst.comment}\nApproval revoked: {body.reason}" if inst.comment else f"Approval revoked: {body.reason}"
+    db.add(ApprovalRecord(subject_type="checklist_task", subject_id=inst.id, decision="revoked", decided_by=user.id, reason=body.reason))
+    audit(db, user, "checklist.revoke", "checklist_instance", inst.id, before, {"status": inst.status, "reason": body.reason})
+    who = approvers.active_ids(db, template.approvers) if template.approvers else None
+    notify(db, who or recipients(db, inst.location_id, SUPERVISOR, MANAGER, category="checklists"), "verification_needed",
+           f"Verify again (approval revoked): {task.description}", key=f"revoke:{inst.id}:{now.isoformat()}",
+           location_id=inst.location_id, link="/checklists", priority="high")
+    db.commit()
+    return _serialize(inst, task, template, overdue_after(db, now), _lead(db))
 
 
 class AssignManyIn(VerifyManyIn):
