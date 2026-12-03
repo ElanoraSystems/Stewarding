@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { Select } from '@/components/ui/select'
 import { Modal } from '@/components/ui/modal'
 import { CardGrid, RecordCard, SectionHeader } from '@/components/ui/record-card'
 import { EmptyState, Skeleton } from '@/components/ui/table'
@@ -18,11 +19,12 @@ interface Supplier {
   contact: string | null
   phone: string | null
   email: string | null
+  category: 'food' | 'non_food'
   active: boolean
   documents?: { status: 'expired' | 'due_soon' | 'ok' | 'no_expiry'; status_label: string; expires_on: string | null } | null
 }
 
-const BLANK = { id: null as number | null, name: '', contact: '', phone: '', email: '' }
+const BLANK = { id: null as number | null, name: '', contact: '', phone: '', email: '', category: 'food' as 'food' | 'non_food' }
 
 function Detail({ icon: Icon, children }: { icon: typeof Mail; children: string | null }) {
   return (
@@ -42,7 +44,7 @@ export function SettingsSuppliers() {
   async function save(event: FormEvent) {
     event.preventDefault()
     if (!form) return
-    const body = { name: form.name, contact: form.contact || null, phone: form.phone || null, email: form.email || null }
+    const body = { name: form.name, contact: form.contact || null, phone: form.phone || null, email: form.email || null, category: form.category }
     const ok = await run(() => form.id ? api(`/suppliers/${form.id}`, { method: 'PUT', body }) : api('/suppliers', { body }), 'Supplier saved')
     if (ok) {
       setForm(null)
@@ -73,10 +75,10 @@ export function SettingsSuppliers() {
               key={s.id}
               title={s.name}
               inactive={!s.active}
-              badges={<><Badge tone={s.active ? 'ok' : 'neutral'}>{s.active ? 'Active' : 'Inactive'}</Badge>{s.documents && s.documents.status !== 'no_expiry' && <Badge tone={s.documents.status === 'expired' ? 'critical' : s.documents.status === 'due_soon' ? 'warn' : 'ok'}>{s.documents.status === 'ok' ? 'Certificates in date' : s.documents.status === 'expired' ? 'Certificate expired' : 'Certificate expires soon'}</Badge>}</>}
+              badges={<><Badge tone="neutral">{s.category === 'non_food' ? 'Non-Food' : 'Food'}</Badge><Badge tone={s.active ? 'ok' : 'neutral'}>{s.active ? 'Active' : 'Inactive'}</Badge>{s.documents && s.documents.status !== 'no_expiry' && <Badge tone={s.documents.status === 'expired' ? 'critical' : s.documents.status === 'due_soon' ? 'warn' : 'ok'}>{s.documents.status === 'ok' ? 'Certificates in date' : s.documents.status === 'expired' ? 'Certificate expired' : 'Certificate expires soon'}</Badge>}</>}
               facts={[]}
               actions={[
-                { label: 'Edit', icon: Pencil, onClick: () => setForm({ id: s.id, name: s.name, contact: s.contact ?? '', phone: s.phone ?? '', email: s.email ?? '' }) },
+                { label: 'Edit', icon: Pencil, onClick: () => setForm({ id: s.id, name: s.name, contact: s.contact ?? '', phone: s.phone ?? '', email: s.email ?? '', category: s.category }) },
                 { label: s.active ? 'Make inactive' : 'Make active', icon: Power, onClick: () => setActive(s) },
                 { label: 'Delete', icon: Trash2, tone: 'danger', onClick: () => setRemoving(s) },
               ]}
@@ -105,6 +107,12 @@ export function SettingsSuppliers() {
         {form && (
           <form id="supplier-form" onSubmit={save} className="space-y-5">
             <Field label="Name"><Input required minLength={2} maxLength={120} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+            <Field label="Category">
+              <Select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value as 'food' | 'non_food' })}>
+                <option value="food">Food</option>
+                <option value="non_food">Non-Food</option>
+              </Select>
+            </Field>
             <Field label="Contact person"><Input maxLength={120} value={form.contact} onChange={(e) => setForm({ ...form, contact: e.target.value })} /></Field>
             <div className="grid gap-5 sm:grid-cols-2">
               <Field label="Phone"><Input maxLength={40} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Field>
