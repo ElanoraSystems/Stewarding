@@ -126,3 +126,9 @@ def test_the_sample_label_as_zpl_is_for_managers_testing_a_usb_zebra(client, log
     zpl = client.get(f"{PRINTERS}/test-zpl", headers=login(MGR))
     assert zpl.status_code == 200 and zpl.text.startswith("^XA") and "TEST-0001" in zpl.text
     assert client.get(f"{PRINTERS}/test-zpl", headers=login(SUP)).status_code == 403
+
+
+def test_the_sample_label_as_a_75_by_50_pdf_for_the_browsers_print_dialog(client, login):
+    pdf = client.get(f"{PRINTERS}/test-pdf", headers=login(MGR))
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF") and pdf.headers["content-type"] == "application/pdf"
+    assert client.get(f"{PRINTERS}/test-pdf", headers=login(SUP)).status_code == 403

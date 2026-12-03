@@ -3,11 +3,11 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { PrintersTab } from '@/pages/trace/PrintersTab'
 
-const mocks = vi.hoisted(() => ({ scan: vi.fn(), print: vi.fn(async () => {}), fetchText: vi.fn(async () => '^XA^XZ') }))
+const mocks = vi.hoisted(() => ({ scan: vi.fn(), print: vi.fn(async () => {}), fetchText: vi.fn(async () => '^XA^XZ'), openPdf: vi.fn(async () => true) }))
 vi.mock('@/lib/zebraLocal', () => ({ scanLocalZebra: mocks.scan, printOnLocalZebra: mocks.print }))
-vi.mock('@/lib/download', () => ({ fetchText: mocks.fetchText }))
+vi.mock('@/lib/download', () => ({ fetchText: mocks.fetchText, openPdf: mocks.openPdf }))
 vi.mock('@/lib/api', () => ({ api: vi.fn() }))
-vi.mock('@/lib/toast', () => ({ useRun: () => async (action: () => Promise<unknown>) => (await action(), true) }))
+vi.mock('@/lib/toast', () => ({ useToast: () => vi.fn(), useRun: () => async (action: () => Promise<unknown>) => (await action(), true) }))
 vi.mock('@/lib/useApi', () => ({ useApi: () => ({ data: [], reload: vi.fn() }) }))
 
 const ZD = { uid: 'u', name: 'ZDesigner ZD220-203dpi ZPL' }
@@ -34,6 +34,14 @@ describe('PrintersTab USB Zebra', () => {
     expect(screen.getByText(/ssl_support/)).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Check again' }))
     expect(mocks.scan).toHaveBeenCalledTimes(2)
+  })
+
+  it('opens the test label like a print preview without needing Browser Print', async () => {
+    mocks.scan.mockResolvedValue({ helper: null, printers: [], chosen: null, errors: [] })
+    const user = userEvent.setup()
+    render(<PrintersTab />)
+    await user.click(screen.getByRole('button', { name: /Open test label to print/ }))
+    expect(mocks.openPdf).toHaveBeenCalledWith('/api/label-printers/test-pdf')
   })
 
   it('says when Browser Print answers but lists no printer', async () => {
