@@ -167,6 +167,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
   const picksBatch = needsLots && !!selected && (selected.kind === 'Reheating' || selected.kind === 'Defrosting')  // food cooked in the kitchen is chosen from the cooling log, not typed again
   const cooked = useApi<Batch[]>(picksBatch && selected ? `/monitoring/batches${qs({ location_id: selected.location_id, days: selected.kind === 'Defrosting' ? 90 : 5 })}` : null).data
   const batches = Array.isArray(cooked) ? cooked : []
+  const unmatched = picksBatch && Array.isArray(cooked) && lots.length === 0 && reference.trim() !== '' && !batches.some((b) => b.label.toLowerCase() === reference.trim().toLowerCase())  // a typed name that is no cooled batch: its history cannot follow it
   const inDate = (p: { status: string }) => p.status === 'ok' || p.status === 'due_soon'
   const chosenProbe = probes.find((p) => String(p.id) === probeId && inDate(p))  // only one that is in calibration is ever sent
   const alreadyDone = !prefill?.retestOf && cycle.length > 0 && cycle.every((s) => doneSchedules?.has(s.id))
@@ -364,6 +365,11 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
                   ))}
                 </ul>
               </div>
+            )}
+            {unmatched && (
+              <p role="alert" className="mt-2 rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-sm text-warn">
+                &quot;{reference.trim()}&quot; does not match any dish cooled in the kitchen in the last {selected?.kind === 'Defrosting' ? '90' : '5'} days{batches.length > 0 ? ', so it will not be linked to its cooling record. Tap one of the dishes above, or check the spelling' : ', so it will not be linked to a cooling record. Check it was cooled and recorded, or carry on if it came from elsewhere'}.
+              </p>
             )}
             {selected?.kind === 'Cooling' && <p className="mt-1 text-xs text-ink-muted">A name you type gets today&apos;s date and a number added, for example &quot;Chicken curry · 3 Dec 2026 · #1&quot;, so two batches of the same dish are never mixed up.</p>}
           </Field>

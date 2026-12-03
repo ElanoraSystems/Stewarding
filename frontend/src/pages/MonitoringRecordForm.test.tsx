@@ -107,6 +107,13 @@ describe('MonitoringRecordForm check choice', () => {
     await user.click(await screen.findByRole('button', { name: /Chicken curry · 3 Dec 2026 · #1/ }))
     expect(screen.getByText(/Still cooling/)).toBeTruthy()
     expect(screen.getByText(/Reheated already/)).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()  // a cooled batch is linked, so no warning
+    await user.type(screen.getByLabelText('Lot code or food name'), 'Chiken curry')
+    await user.click(screen.getByRole('button', { name: 'Use "Chiken curry" as the item' }))
+    expect(screen.getByRole('alert').textContent).toMatch(/Chiken curry.*does not match any dish cooled.*not be linked/)
+    expect((screen.getByRole('button', { name: 'Record check' }) as HTMLButtonElement).disabled).toBe(false)  // a warning, not a block
+    await user.click(screen.getByRole('button', { name: /Chicken curry · 3 Dec 2026 · #1/ }))
+    expect(screen.queryByRole('alert')).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Record check' }))
     const call = mocks.api.mock.calls.find((c) => String(c[0]).includes('/readings/batch')) as unknown as [string, { body: { readings: { reference: string; lot_ids: number[] }[] } }]
     expect(call[1].body.readings[0]).toMatchObject({ reference: 'Chicken curry · 3 Dec 2026 · #1', lot_ids: [] })
