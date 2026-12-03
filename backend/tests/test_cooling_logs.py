@@ -1,4 +1,4 @@
-"""The cooling log (60 °C or above, 21 °C within 2 hours, 5 °C within 6 hours in all) and the hot-holding check."""
+"""The cooling log (60 °C or above, 10 °C within 2 hours, stored at 4 °C within 4 hours in all) and the hot-holding check."""
 from datetime import timedelta
 
 from sqlalchemy import select
@@ -33,10 +33,10 @@ def titles(db, kind="time_out_missing"):
 def test_the_cooling_template_is_a_critical_control_point_with_two_timed_stages(client, login, db, clock):
     point = make(client, login(MGR), db, "cooling")
     assert point["control_level"] == "ccp"
-    start, first, second = (stage(point, n) for n in ("Time in", "Within 2 hours", "Within 6 hours"))
+    start, first, second = (stage(point, n) for n in ("Time in", "Within 2 hours", "In storage within 4 hours"))
     assert (float(start["min_value"]), start["phase"]) == (60.0, "start")
-    assert (float(first["max_value"]), first["max_open_minutes"], first["phase"]) == (21.0, 120, "finish")
-    assert (float(second["max_value"]), second["max_open_minutes"]) == (5.0, 360)
+    assert (float(first["max_value"]), first["max_open_minutes"], first["phase"]) == (10.0, 120, "finish")
+    assert (float(second["max_value"]), second["max_open_minutes"]) == (4.0, 240)
     assert start["trace_lots"] is True  # the item or batch is named by choosing its lot or typing what it is
     assert make(client, login(MGR), db, "hot_holding")["control_level"] == "ccp"
 
@@ -53,10 +53,10 @@ def test_both_stages_met_in_order_closes_the_entry(client, login, db, clock):
     start = go_in(client, m, point)
     assert [p["stage"] for p in client.get("/api/monitoring/pending", headers=m).json()] == ["Within 2 hours"]
     clock.advance(minutes=110)
-    assert check(client, m, point, "Within 2 hours", 20, start).json()[0]["passed"] is True
-    assert [p["stage"] for p in client.get("/api/monitoring/pending", headers=m).json()] == ["Within 6 hours"]  # still open for the second stage
-    clock.advance(hours=3)
-    assert check(client, m, point, "Within 6 hours", 4, start).json()[0]["passed"] is True
+    assert check(client, m, point, "Within 2 hours", 8, start).json()[0]["passed"] is True
+    assert [p["stage"] for p in client.get("/api/monitoring/pending", headers=m).json()] == ["In storage within 4 hours"]  # still open for the second stage
+    clock.advance(minutes=100)
+    assert check(client, m, point, "In storage within 4 hours", 4, start).json()[0]["passed"] is True
     assert client.get("/api/monitoring/pending", headers=m).json() == []
     assert alerts.pending_time_outs(db, clock.now + timedelta(days=2)) == 0
 
@@ -65,7 +65,7 @@ def test_the_second_stage_cannot_be_recorded_before_the_first(client, login, db,
     m = login(MGR)
     point = make(client, m, db, "cooling")
     start = go_in(client, m, point)
-    skipped = check(client, m, point, "Within 6 hours", 4, start)
+    skipped = check(client, m, point, "In storage within 4 hours", 4, start)
     assert skipped.status_code == 409 and "Within 2 hours" in skipped.json()["detail"]
 
 
@@ -91,15 +91,15 @@ def test_a_first_stage_not_recorded_in_2_hours_alerts_supervisor_and_manager_cri
     assert {"manager@example.test", "sup.mk@example.test"} <= emails(db, sent)
 
 
-def test_a_missed_second_stage_alerts_after_6_hours_and_a_met_first_stage_does_not_repeat(client, login, db, clock):
+def test_a_missed_second_stage_alerts_after_4_hours_and_a_met_first_stage_does_not_repeat(client, login, db, clock):
     m = login(MGR)
     point = make(client, m, db, "cooling")
     start = go_in(client, m, point)
     clock.advance(minutes=100)
-    check(client, m, point, "Within 2 hours", 18, start)
-    assert alerts.pending_time_outs(db, clock.now + timedelta(hours=4)) == 0  # 5 h 40 m in: the 6 hour limit is not reached
-    assert alerts.pending_time_outs(db, clock.now + timedelta(hours=4, minutes=30)) > 0
-    assert any("Within 6 hours missed" in n.title for n in titles(db))
+    check(client, m, point, "Within 2 hours", 8, start)
+    assert alerts.pending_time_outs(db, clock.now + timedelta(hours=2)) == 0  # 3 h 40 m in: the 4 hour limit is not reached
+    assert alerts.pending_time_outs(db, clock.now + timedelta(hours=2, minutes=30)) > 0
+    assert any("In storage within 4 hours missed" in n.title for n in titles(db))
 
 
 def test_the_alert_is_high_not_critical_when_the_point_is_not_a_ccp(client, login, db, clock):

@@ -22,7 +22,7 @@ manager decision: approve -> resolved ; reject -> action_required
 any open state --its reading is rejected--> voided
 ```
 
-## 3. The two-step log (defrosting, cooling)
+## 3. The two-step log (defrosting, cooling, reheating)
 
 ```
 (none) --time in--> open --time out recorded--> closed
