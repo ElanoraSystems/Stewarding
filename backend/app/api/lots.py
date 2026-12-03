@@ -2,13 +2,16 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from urllib.parse import quote, urlsplit
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from .. import timeutil
 from ..audit import audit
+from ..config import settings
 from ..services.deletion import delete_if_unused
 from ..db import get_db
 from ..deps import check_location, current_user, permissions_of, require, scoped_locations
@@ -422,27 +425,40 @@ MAX_LABELS = 200
 ORIGIN_REQUIRED = {"poultry", "red_meat"}  # the label must say where meat came from
 
 
-def label_pages(db: Session, user: User, lot_ids: list[int], copies: int, style: str = "container") -> list[dict]:
+def link_base(request: Request) -> str:
+    """The site's web address for QR codes: the configured one, else the page the person is using (its Referer); empty leaves the QR as the plain code."""
+    if settings.public_url.strip():
+        return settings.public_url.strip().rstrip("/")
+    parts = urlsplit(request.headers.get("referer") or "")
+    return f"{parts.scheme}://{parts.netloc}" if parts.scheme in ("http", "https") and parts.netloc else ""
+
+
+def lot_link(base: str, code: str) -> str:
+    return f"{base}/l/{quote(code, safe='')}" if base else ""
+
+
+def label_pages(db: Session, user: User, lot_ids: list[int], copies: int, style: str = "container", base: str = "") -> list[dict]:
     """The label content for each lot, repeated per copy, for lots the user may see; a pack style prints one label per pack of a portion lot."""
     maps = _maps(db)
     pages = []
     for lot_id in lot_ids:
         lot = _get(db, user, lot_id)
+        link = lot_link(base, lot.code)
         packs = lot.pack_count or 1 if style == "pack" and lot.kind == "portion" else 0
         if len(pages) + max(packs, 1) * copies > MAX_LABELS:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, f"At most {MAX_LABELS} labels at a time")
         if packs:
             # one label per pack, each numbered "Pack 3 of 10"; copies repeat each numbered label
-            pages += [{**_label(lot, maps, style), "pack": f"Pack {n} of {packs}"} for n in range(1, packs + 1) for _ in range(copies)]
+            pages += [{**_label(lot, maps, style), "pack": f"Pack {n} of {packs}", "link": link} for n in range(1, packs + 1) for _ in range(copies)]
         else:
-            pages += [_label(lot, maps, style)] * copies
+            pages += [{**_label(lot, maps, style), "link": link}] * copies
     return pages
 
 
 @router.get("/labels")
 def print_labels(ids: str = Query(max_length=600), copies: int = Query(1, ge=1, le=50), fmt: Literal["pdf", "zpl", "html"] = "pdf",
                  style: Literal["container", "pack"] = "container",
-                 dpi: int = Query(203, ge=150, le=600), flip: bool = False, layout: Literal["landscape", "portrait"] = "landscape", user: User = Depends(any_of("lot.view", "lot.receive", "lot.split")), db: Session = Depends(get_db)):
+                 dpi: int = Query(203, ge=150, le=600), flip: bool = False, request: Request = None, layout: Literal["landscape", "portrait"] = "landscape", user: User = Depends(any_of("lot.view", "lot.receive", "lot.split")), db: Session = Depends(get_db)):
     """75 x 50 mm labels, one per copy, as a PDF to print or as ZPL for a Zebra printer."""
     try:
         wanted = [int(part) for part in ids.split(",") if part.strip()]
@@ -450,7 +466,7 @@ def print_labels(ids: str = Query(max_length=600), copies: int = Query(1, ge=1, 
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "ids must be lot numbers separated by commas") from None
     if not wanted or len(wanted) > 100:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose between 1 and 100 lots")
-    pages = label_pages(db, user, wanted, copies, style)
+    pages = label_pages(db, user, wanted, copies, style, link_base(request))
     if fmt == "zpl":
         return Response(labels.labels_zpl(pages, dpi, flip), media_type="text/plain", headers={"Content-Disposition": 'attachment; filename="lot-labels.zpl"'})
     if fmt == "html":

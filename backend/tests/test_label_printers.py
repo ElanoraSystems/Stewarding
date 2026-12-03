@@ -163,3 +163,20 @@ def test_the_browser_label_can_be_made_for_portrait_50_by_75_stock(client, login
     assert "size: 75mm 50mm" not in tall
     assert "size: 75mm 50mm; margin: 0" in client.get(f"{PRINTERS}/test-html", headers=m).text
     assert 'class="label flip"' in client.get(f"{PRINTERS}/test-html?layout=portrait&flip=true", headers=m).text
+
+
+def test_the_qr_opens_the_lot_in_the_app_through_the_site_address(client, login, db, clock, monkeypatch):
+    from app.config import settings
+    m = login(MGR)
+    lot = receive(client, login(SUP), db, food(client, m)).json()
+    plain = client.get(f"/api/lots/labels?ids={lot['id']}&fmt=zpl", headers=m).text
+    assert f"^FDMA,{lot['code']}^FS" in plain                                    # no site address known: the plain code, as before
+    page = {**m, "Referer": "https://plato.example.com/traceability?tab=lots"}
+    linked = client.get(f"/api/lots/labels?ids={lot['id']}&fmt=zpl", headers=page).text
+    assert f"^FDMA,https://plato.example.com/l/{lot['code']}^FS" in linked
+    monkeypatch.setattr(settings, "public_url", "https://labels.example.org/")
+    configured = client.get(f"/api/lots/labels?ids={lot['id']}&fmt=zpl", headers=page).text
+    assert f"^FDMA,https://labels.example.org/l/{lot['code']}^FS" in configured   # the configured address wins over the page
+    assert client.get(f"{PRINTERS}/test-zpl", headers=m).text.count("https://labels.example.org/l/TEST-0001") == 1
+    monkeypatch.setattr(settings, "public_url", "")
+    assert "javascript" not in client.get(f"/api/lots/labels?ids={lot['id']}&fmt=zpl", headers={**m, "Referer": "javascript:alert(1)"}).text

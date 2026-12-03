@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LotScanner } from '@/components/LotScanner'
 
 const decodeQr = vi.hoisted(() => vi.fn())
-vi.mock('@/lib/qr', () => ({ decodeQr }))
+vi.mock('@/lib/qr', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/lib/qr')>()), decodeQr }))
 vi.mock('@/components/ui/modal', () => ({
   Modal: ({ open, children }: { open: boolean; children: React.ReactNode }) => (open ? <div>{children}</div> : null),
 }))
@@ -84,5 +84,12 @@ describe('LotScanner', () => {
     Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined })
     render(<LotScanner open onClose={() => {}} onScan={() => {}} />)
     expect(await screen.findByText(/secure \(https\) page/)).toBeTruthy()
+  })
+
+  it('hands over the lot code when the label holds the address of the lot', async () => {
+    const onScan = vi.fn()
+    decodeQr.mockReturnValue('https://plato.example.com/l/POU-261021-01-1')
+    render(<LotScanner open onClose={() => {}} onScan={onScan} />)
+    await waitFor(() => expect(onScan).toHaveBeenCalledWith('POU-261021-01-1'))
   })
 })

@@ -1,7 +1,7 @@
 import re
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -12,7 +12,7 @@ from ..deps import check_location, permissions_of, require
 from ..models import LabelPrinter, User
 from ..services import labels
 from ..services.printers import PrinterError, private_addresses, send_zpl
-from .lots import any_of, label_pages
+from .lots import any_of, label_pages, link_base, lot_link
 
 router = APIRouter(prefix="/api/label-printers", tags=["label printers"])
 
@@ -123,22 +123,26 @@ SAMPLE_LABEL = {"code": "TEST-0001", "item": "Test label - chicken breast, skinl
                 "stamped": "02 Jan 2026 09:00", "by": "AB", "use_by": "06 Jan 2026 09:00", "pack": "Pack 3 of 24", "origin": "Australia"}
 
 
+def _sample(request: Request) -> dict:
+    return {**SAMPLE_LABEL, "link": lot_link(link_base(request), SAMPLE_LABEL["code"])}
+
+
 @router.get("/test-zpl")
-def test_zpl(dpi: Literal[203, 300, 600] = 203, flip: bool = False, user: User = Depends(require("lot.manage"))):
+def test_zpl(request: Request, dpi: Literal[203, 300, 600] = 203, flip: bool = False, user: User = Depends(require("lot.manage"))):
     """The sample label as ZPL, for testing a Zebra plugged into the manager's own computer by USB."""
-    return Response(labels.labels_zpl([SAMPLE_LABEL], dpi, flip), media_type="text/plain")
+    return Response(labels.labels_zpl([_sample(request)], dpi, flip), media_type="text/plain")
 
 
 @router.get("/test-html")
-def test_html(flip: bool = False, layout: Literal["landscape", "portrait"] = "landscape", user: User = Depends(require("lot.manage"))):
+def test_html(request: Request, flip: bool = False, layout: Literal["landscape", "portrait"] = "landscape", user: User = Depends(require("lot.manage"))):
     """The sample label as a page that asks the browser for 75 x 50 mm paper with no margins, then opens the print dialog."""
-    return Response(labels.labels_html([SAMPLE_LABEL], flip, layout), media_type="text/html")
+    return Response(labels.labels_html([_sample(request)], flip, layout), media_type="text/html")
 
 
 @router.get("/test-pdf")
-def test_pdf(flip: bool = False, user: User = Depends(require("lot.manage"))):
+def test_pdf(request: Request, flip: bool = False, user: User = Depends(require("lot.manage"))):
     """The sample label as a 75 x 50 mm PDF, to print through the browser's own print dialog on any printer installed on this computer, USB included."""
-    return Response(labels.labels_pdf([SAMPLE_LABEL], flip), media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="test-label.pdf"'})
+    return Response(labels.labels_pdf([_sample(request)], flip), media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="test-label.pdf"'})
 
 
 @router.post("/{printer_id}/test")
@@ -154,12 +158,12 @@ def test_print(printer_id: int, user: User = Depends(require("lot.manage")), db:
 
 
 @router.post("/print")
-def print_labels(body: PrintIn, user: User = Depends(any_of(*USERS)), db: Session = Depends(get_db)):
+def print_labels(body: PrintIn, request: Request, user: User = Depends(any_of(*USERS)), db: Session = Depends(get_db)):
     """Sends the labels for some lots straight to a network printer."""
     printer = db.get(LabelPrinter, body.printer_id)
     if not printer or not printer.active:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Printer not found")
-    pages = label_pages(db, user, body.lot_ids, body.copies, body.style)
+    pages = label_pages(db, user, body.lot_ids, body.copies, body.style, link_base(request))
     _send(printer, pages, body.flip)
     audit(db, user, "label.print", "label_printer", printer.id, None, {"lots": body.lot_ids, "copies": body.copies, "style": body.style})
     db.commit()

@@ -1,5 +1,6 @@
 import { Search } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Input } from '@/components/ui/input'
 import { Pagination } from '@/components/ui/pagination'
 import { Select } from '@/components/ui/select'
@@ -20,6 +21,16 @@ export function LotsTab() {
   const [soon, setSoon] = useState(false)
   const [page, setPage] = useState(1)
   const [open, setOpen] = useState<number | null>(null)
+  // a label's QR code opens its lot: /l/CODE leads here with ?lot=CODE
+  const [params, setParams] = useSearchParams()
+  const wanted = params.get('lot')
+  const linked = useApi<{ id: number }>(wanted ? `/lots/by-code/${encodeURIComponent(wanted)}` : null)
+  useEffect(() => {
+    if (linked.data) {
+      setOpen(linked.data.id)
+      setParams({ tab: 'lots' }, { replace: true })
+    }
+  }, [linked.data, setParams])
   const suppliers = useApi<{ id: number; name: string }[]>('/lots/suppliers')
   const { data, loading, reload } = useApi<{ total: number; items: Lot[] }>(`/lots${qs({ grouped: true, q: search, status, food_group: group, supplier_id: supplier, expiring_hours: soon ? 48 : '', page, size: SIZE })}`)
 
