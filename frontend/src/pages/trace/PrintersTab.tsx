@@ -10,9 +10,9 @@ import { CardGrid, RecordCard, SectionHeader } from '@/components/ui/record-card
 import { Select } from '@/components/ui/select'
 import { EmptyState, Skeleton } from '@/components/ui/table'
 import { api } from '@/lib/api'
-import { fetchText } from '@/lib/download'
+import { fetchText, openPdf } from '@/lib/download'
 import { printOnLocalZebra, scanLocalZebra, type ZebraScan } from '@/lib/zebraLocal'
-import { useRun } from '@/lib/toast'
+import { useRun, useToast } from '@/lib/toast'
 import { useApi } from '@/lib/useApi'
 
 interface Printer {
@@ -52,6 +52,12 @@ function UsbZebra() {
   }
   useEffect(look, [])
 
+  const toast = useToast()
+  // no helper needed: the browser's own print dialog lists every printer installed on this computer, a USB Zebra included
+  const preview = async () => {
+    if (!(await openPdf('/api/label-printers/test-pdf'))) toast('error', 'Could not make the test label')
+  }
+
   const printer = scan?.printers.find((p) => p.uid === uid) ?? scan?.chosen ?? null
 
   async function test() {
@@ -65,12 +71,19 @@ function UsbZebra() {
     <section aria-label="Zebra connected by USB" className="space-y-3 rounded-xl border border-border bg-surface p-4 text-sm">
       <h3 className="font-semibold">Zebra connected by USB</h3>
       <p className="text-ink-muted">A USB printer is not added to the list below, which is only for printers on the network. It is reached through the free Zebra Browser Print app, running on the computer the printer is plugged into. Then &quot;Print on this computer&apos;s Zebra&quot; appears wherever labels are printed.</p>
+      <div className="space-y-1 rounded-lg bg-surface-muted p-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="button" size="sm" onClick={preview}><PrinterIcon className="h-4 w-4" aria-hidden /> Open test label to print</Button>
+          <span className="text-ink-muted">Works without any extra app.</span>
+        </div>
+        <p className="text-xs text-ink-muted">The label opens like a print preview. Press Ctrl+P (Cmd+P on a Mac), choose your Zebra from the printer list, set the paper size to 75 x 50 mm, margins to None and scale to 100%, then print. Use the same steps for &quot;Labels as PDF&quot; when printing lot labels.</p>
+      </div>
       {scan === undefined && <p role="status" className="text-ink-muted">Looking for a Zebra on this computer. If your browser asks to allow access to devices on your network, choose Allow…</p>}
       {scan && scan.helper === null && (
         <div role="status" className="space-y-2">
-          <p className="font-semibold text-warn">This page cannot reach Zebra Browser Print. The printer itself may be fine: the check is made by your browser.</p>
+          <p className="font-semibold text-warn">This page cannot reach Zebra Browser Print. If your browser says 127.0.0.1 refused to connect, Zebra Browser Print is not installed or not running on this computer. The printer itself may be fine: your other apps print through the Windows driver, not through Browser Print.</p>
           <ol className="list-decimal space-y-1 pl-5 text-ink-muted">
-            <li>Make sure Zebra Browser Print is running (its icon is in the taskbar tray). Its own settings page showing your printer does not mean the browser can reach it.</li>
+            <li>Install Zebra Browser Print from Zebra&apos;s website if you have not, and make sure it is running (its icon is in the taskbar tray). Its own settings page showing your printer does not mean the browser can reach it.</li>
             <li>If the browser asked to allow this site to access devices on your network, choose Allow. To change it later, click the icon at the left of the address bar, then Site settings, then set Local network access to Allow.</li>
             <li>Open <span className="font-mono">https://127.0.0.1:9101/ssl_support</span> in a new tab once and accept the certificate, then come back.</li>
             <li>Use Chrome or Edge. Safari blocks this kind of connection.</li>

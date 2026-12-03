@@ -128,6 +128,12 @@ def test_zpl(dpi: Literal[203, 300, 600] = 203, user: User = Depends(require("lo
     return Response(labels.labels_zpl([SAMPLE_LABEL], dpi), media_type="text/plain")
 
 
+@router.get("/test-pdf")
+def test_pdf(user: User = Depends(require("lot.manage"))):
+    """The sample label as a 75 x 50 mm PDF, to print through the browser's own print dialog on any printer installed on this computer, USB included."""
+    return Response(labels.labels_pdf([SAMPLE_LABEL]), media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="test-label.pdf"'})
+
+
 @router.post("/{printer_id}/test")
 def test_print(printer_id: int, user: User = Depends(require("lot.manage")), db: Session = Depends(get_db)):
     """One sample label, to check the printer, its address and the label size."""
