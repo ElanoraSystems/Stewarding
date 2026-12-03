@@ -1,0 +1,28 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import { SplitLotForm } from '@/pages/trace/SplitLotForm'
+
+const mocks = vi.hoisted(() => ({ api: vi.fn(async () => ({ lots: [] })) }))
+vi.mock('@/lib/api', () => ({ api: mocks.api }))
+vi.mock('@/lib/toast', () => ({ useRun: () => async (action: () => Promise<unknown>) => (await action(), true) }))
+vi.mock('@/pages/trace/LabelActions', () => ({ LabelActions: () => null }))
+vi.mock('@/components/LotPicker', () => ({ LotPicker: ({ onChange }: { onChange: (c: unknown[]) => void }) => <button type="button" onClick={() => onChange([{ id: 7 }])}>pick lot</button> }))
+vi.mock('@/lib/useApi', () => ({
+  useApi: (path: string | null) => ({ reload: vi.fn(), data: path === '/lots/7' ? { lot: { id: 7, item: 'Chicken', condition: 'chilled_raw', food_item_id: 1 }, balance: null } : path ? [] : undefined }),
+}))
+
+describe('SplitLotForm temperature and time', () => {
+  it('warns when too warm or too slow and sends both with the split', async () => {
+    const user = userEvent.setup()
+    render(<SplitLotForm onSaved={() => {}} />)
+    await user.click(screen.getByText('pick lot'))
+    await user.type(screen.getByLabelText(/Portion name/), 'Breast')
+    await user.type(screen.getByLabelText('Size of one portion'), '200')
+    await user.type(screen.getByLabelText(/Temperature while portioning/), '9')
+    await user.type(screen.getByLabelText(/Time out of refrigeration/), '150')
+    expect(screen.getByRole('alert').textContent).toMatch(/warmer than chilled food.*2 hours/)
+    await user.click(screen.getByRole('button', { name: /Create portion lots/ }))
+    expect(mocks.api).toHaveBeenCalledWith('/lots/7/split', { body: expect.objectContaining({ temp_c: 9, minutes_out: 150 }) })
+  })
+})

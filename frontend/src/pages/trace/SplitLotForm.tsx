@@ -4,6 +4,7 @@ import { LotPicker, type LotChoice } from '@/components/LotPicker'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { SignedNumberInput } from '@/components/ui/signed-number-input'
 import { Select } from '@/components/ui/select'
 import { api } from '@/lib/api'
 import { fmtDate, fmtDateTime } from '@/lib/format'
@@ -32,6 +33,8 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
   const [chosen, setChosen] = useState<LotChoice[]>([])
   const [parts, setParts] = useState([blank()])
   const [finish, setFinish] = useState(false)
+  const [temp, setTemp] = useState('')
+  const [minutesOut, setMinutesOut] = useState('')
   const [made, setMade] = useState<Lot[] | null>(null)
   const trace = useApi<Trace>(chosen[0] ? `/lots/${chosen[0].id}` : null).data
   const parent = trace?.lot
@@ -41,6 +44,9 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
   const thawed = parent?.condition === 'thawed'
   const using = balance ? cutsUse(balance, parts) : null
   const over = balance && using ? using.portions + using.waste > balance.left : false
+  const chilledPart = parts.some((p) => (thawed ? 'thawed' : p.condition) !== 'frozen')
+  const tooWarm = temp !== '' && Number(temp) > 5 && chilledPart  // the usual chilled limit; the server applies the configured one
+  const tooLong = minutesOut !== '' && Number(minutesOut) > 120 && chilledPart
   const patch = (index: number, change: Partial<ReturnType<typeof blank>>) => setParts((all) => all.map((p, n) => (n === index ? { ...p, ...change } : p)))
 
   async function save(event: FormEvent) {
@@ -49,6 +55,7 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
     const ok = await run(async () => {
       const result = await api<{ lots: Lot[] }>(`/lots/${chosen[0].id}/split`, { body: {
         finish_parent: finish,
+        temp_c: temp !== '' ? Number(temp) : null, minutes_out: minutesOut !== '' ? Number(minutesOut) : null,
         parts: parts.map((p) => ({
           description: p.name, count: Number(p.count), condition: thawed ? 'thawed' : p.condition,
           size: Number(p.size), unit: p.unit, waste: p.waste !== '' ? Number(p.waste) : null,
@@ -65,6 +72,11 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
   if (made) {
     return (
       <div className="space-y-4 rounded-xl border border-border bg-surface p-5">
+        {made.some((l) => l.status === 'on_hold') && (
+          <p role="alert" className="rounded-lg bg-danger-soft p-3 text-sm font-semibold text-danger">
+            Some portions were cut too warm or after too long out of refrigeration and are on hold. Keep them apart and do not use them until a manager releases them.
+          </p>
+        )}
         <ul className="divide-y divide-border rounded-lg border border-border text-sm">
           {made.map((l) => (
             <li key={l.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
@@ -74,7 +86,7 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
           ))}
         </ul>
         <LabelActions ids={made.map((l) => l.id)} packs={made.reduce((n, l) => n + (l.pack_count ?? 0), 0)} />
-        <Button type="button" variant="outline" onClick={() => { setMade(null); setChosen([]); setParts([blank()]); setFinish(false) }}>Split another lot</Button>
+        <Button type="button" variant="outline" onClick={() => { setMade(null); setChosen([]); setParts([blank()]); setFinish(false); setTemp(''); setMinutesOut('') }}>Split another lot</Button>
       </div>
     )
   }
@@ -143,6 +155,15 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
         <p className="text-sm text-ink-muted">This split uses {using.portions} {balance.unit} in portions and {using.waste} {balance.unit} in waste.</p>
       )}
       {over && balance && <p role="status" className="text-sm font-semibold text-warn">That is more than the {balance.left} {balance.unit} left. Check the sizes and numbers before you save.</p>}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Temperature while portioning (C, optional)"><SignedNumberInput value={temp} onChange={setTemp} /></Field>
+        <Field label="Time out of refrigeration (minutes, optional)"><Input type="number" min={0} max={1440} step={1} value={minutesOut} onChange={(e) => setMinutesOut(e.target.value)} /></Field>
+      </div>
+      {(tooWarm || tooLong) && (
+        <p role="alert" className="text-sm font-semibold text-danger">
+          {tooWarm && 'That is warmer than chilled food should be while portioning. '}{tooLong && 'More than 2 hours out of refrigeration. '}These portions may be put on hold when you save.
+        </p>
+      )}
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={finish} onChange={(e) => setFinish(e.target.checked)} /> Nothing is left of the original pack (mark it used up)</label>
       <Button type="submit" disabled={chosen.length === 0}>Create portion lots and labels</Button>
     </form>
