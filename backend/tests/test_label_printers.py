@@ -120,3 +120,9 @@ def test_printing_respects_who_may_see_the_lot_how_many_and_whether_the_printer_
     assert down.status_code == 502 and "Could not reach the label printer" in down.json()["detail"] and "192.168" not in down.json()["detail"]
     client.put(f"{PRINTERS}/{zebra['id']}", headers=m, json={"name": "Zebra A", "host": "192.168.1.50", "port": printer.port, "active": False})
     assert send(sup).status_code == 404                                  # switched off
+
+
+def test_the_sample_label_as_zpl_is_for_managers_testing_a_usb_zebra(client, login):
+    zpl = client.get(f"{PRINTERS}/test-zpl", headers=login(MGR))
+    assert zpl.status_code == 200 and zpl.text.startswith("^XA") and "TEST-0001" in zpl.text
+    assert client.get(f"{PRINTERS}/test-zpl", headers=login(SUP)).status_code == 403

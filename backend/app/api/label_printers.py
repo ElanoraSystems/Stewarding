@@ -1,7 +1,7 @@
 import re
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -117,15 +117,24 @@ def _send(printer: LabelPrinter, pages: list[dict]) -> None:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"{printer.name}: {exc}") from None
 
 
+SAMPLE_LABEL = {"code": "TEST-0001", "item": "Test label - chicken breast, skinless", "detail": "24 x 200 g portions, vacuum", "condition": "Vacuum packed, chilled",
+                "supplier": "Sample supplier", "supplier_lot": "L-12345", "produced": "01 Jan 2026", "expiry": "15 Jan 2026", "stamp_label": "Portioned",
+                "stamped": "02 Jan 2026 09:00", "by": "AB", "use_by": "06 Jan 2026 09:00"}
+
+
+@router.get("/test-zpl")
+def test_zpl(dpi: Literal[203, 300, 600] = 203, user: User = Depends(require("lot.manage"))):
+    """The sample label as ZPL, for testing a Zebra plugged into the manager's own computer by USB."""
+    return Response(labels.labels_zpl([SAMPLE_LABEL], dpi), media_type="text/plain")
+
+
 @router.post("/{printer_id}/test")
 def test_print(printer_id: int, user: User = Depends(require("lot.manage")), db: Session = Depends(get_db)):
     """One sample label, to check the printer, its address and the label size."""
     printer = db.get(LabelPrinter, printer_id)
     if not printer:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Printer not found")
-    _send(printer, [{"code": "TEST-0001", "item": "Test label - chicken breast, skinless", "detail": "24 x 200 g portions, vacuum", "condition": "Vacuum packed, chilled",
-                     "supplier": "Sample supplier", "supplier_lot": "L-12345", "produced": "01 Jan 2026", "expiry": "15 Jan 2026", "stamp_label": "Portioned",
-                     "stamped": "02 Jan 2026 09:00", "by": "AB", "use_by": "06 Jan 2026 09:00"}])
+    _send(printer, [SAMPLE_LABEL])
     audit(db, user, "label_printer.test", "label_printer", printer.id, None, None)
     db.commit()
     return {"printed": 1}
