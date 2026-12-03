@@ -7,6 +7,7 @@ import { api } from '@/lib/api'
 import { downloadFile, fetchText, openPdf } from '@/lib/download'
 import { useRun, useToast } from '@/lib/toast'
 import { useApi } from '@/lib/useApi'
+import { getFlip, setFlip } from '@/lib/labelFlip'
 import { findLocalZebra, printOnLocalZebra, type LocalHelper } from '@/lib/zebraLocal'
 
 interface NetworkPrinter {
@@ -28,6 +29,7 @@ export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: numbe
   const [local, setLocal] = useState<LocalHelper | null>(null)
   const [copies, setCopies] = useState(String(start))
   const [dpi, setDpi] = useState('203')
+  const [flip, setFlipState] = useState(getFlip)
   const [style, setStyle] = useState<'container' | 'pack'>('container')
   const [chosen, setChosen] = useState<string>(() => {
     try {
@@ -37,7 +39,7 @@ export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: numbe
     }
   })
   const count = Math.min(50, Math.max(1, Number(copies) || 1))
-  const query = `ids=${ids.join(',')}&copies=${count}&style=${style}`
+  const query = `ids=${ids.join(',')}&copies=${count}&style=${style}${flip ? '&flip=true' : ''}`
   const printer = printers.find((p) => String(p.id) === chosen) ?? printers[0]
 
   useEffect(() => {
@@ -61,7 +63,7 @@ export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: numbe
     }
   }
 
-  const toNetwork = () => run(() => api('/label-printers/print', { body: { printer_id: printer.id, lot_ids: ids, copies: count, style } }), `Sent to ${printer?.name}`)
+  const toNetwork = () => run(() => api('/label-printers/print', { body: { printer_id: printer.id, lot_ids: ids, copies: count, style, flip } }), `Sent to ${printer?.name}`)
 
   async function onThisComputer() {
     if (!local) return
@@ -71,6 +73,11 @@ export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: numbe
     } catch (err) {
       toast('error', err instanceof Error ? err.message : 'Could not print')
     }
+  }
+
+  // a page that asks the browser for 75 x 50 mm paper with no margins, then opens the print dialog: works with any printer installed on this computer
+  async function browserPrint() {
+    if (!(await openPdf(`/api/lots/labels?${query}&fmt=html`))) toast('error', 'Could not make the labels')
   }
 
   async function pdf() {
@@ -92,7 +99,7 @@ export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: numbe
                 className={`min-h-9 rounded-md px-3 text-sm font-medium ${style === key ? 'bg-brand text-brand-ink' : 'text-ink-muted hover:text-ink'}`}>{text}</button>
             ))}
           </div>
-          {style === 'pack' && <p className="text-xs text-ink-muted">{packs * count} label{packs * count === 1 ? '' : 's'} will print, each with the weight of one pack and the lot code.</p>}
+          {style === 'pack' && <p className="text-xs text-ink-muted">{packs * count} label{packs * count === 1 ? '' : 's'} will print, numbered Pack 1 of {packs}, Pack 2 of {packs} and so on, each with the weight of one pack, the origin and the lot code. Copies repeat each numbered label.</p>}
         </div>
       )}
       <div className="flex flex-wrap items-end gap-2">
@@ -107,8 +114,12 @@ export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: numbe
         )}
         {printer && <Button type="button" className="w-full sm:w-auto" onClick={toNetwork}><Printer className="h-4 w-4" aria-hidden /> Print to {printer.name}</Button>}
         {local && <Button type="button" className="w-full sm:w-auto" variant={first === 'local' ? 'default' : 'outline'} onClick={onThisComputer}><Printer className="h-4 w-4" aria-hidden /> Print on this computer&apos;s Zebra</Button>}
-        <Button type="button" className="w-full sm:w-auto" variant={first === 'pdf' ? 'default' : 'outline'} onClick={pdf}><FileText className="h-4 w-4" aria-hidden /> Labels as PDF</Button>
+        <Button type="button" className="w-full sm:w-auto" variant={first === 'pdf' ? 'default' : 'outline'} onClick={browserPrint}><Printer className="h-4 w-4" aria-hidden /> Print from browser (any printer)</Button>
+        <Button type="button" className="w-full sm:w-auto" variant="outline" onClick={pdf}><FileText className="h-4 w-4" aria-hidden /> Labels as PDF</Button>
         <Button type="button" className="w-full sm:w-auto" variant="outline" onClick={zplFile}><Download className="h-4 w-4" aria-hidden /> Zebra file (ZPL)</Button>
+        <label className="flex h-9 items-center gap-2 text-xs text-ink-muted">
+          <input type="checkbox" checked={flip} onChange={(e) => { setFlipState(e.target.checked); setFlip(e.target.checked) }} /> Labels come out upside down: turn them
+        </label>
         {!printer && (
           <Select aria-label="Printer resolution" className="h-9 w-auto" value={dpi} onChange={(e) => setDpi(e.target.value)}>
             <option value="203">203 dpi</option>

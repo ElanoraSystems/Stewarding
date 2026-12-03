@@ -62,6 +62,7 @@ class Lot(Base):
     pack_count: Mapped[int | None] = mapped_column(Integer)
     pack_description: Mapped[str | None] = mapped_column(String(120))
     tag_number: Mapped[str | None] = mapped_column(String(60))  # shellfish or other tag
+    origin: Mapped[str | None] = mapped_column(String(60))  # country or place the meat came from; portions keep their parent's
     location_id: Mapped[int] = mapped_column(ForeignKey("location.id"), index=True)
     status: Mapped[str] = mapped_column(String(12), default="active", index=True)  # active | used_up | discarded | on_hold
     note: Mapped[str | None] = mapped_column(Text)

@@ -27,7 +27,7 @@ describe('LabelActions', () => {
     await user.click(screen.getByRole('button', { name: 'Labels as PDF' }))
     expect(mocks.openPdf).toHaveBeenLastCalledWith('/api/lots/labels?ids=7&copies=1&style=pack')
     await user.click(screen.getByRole('button', { name: /Print to Pass printer/ }))
-    expect(mocks.api).toHaveBeenCalledWith('/label-printers/print', { body: { printer_id: 4, lot_ids: [7], copies: 1, style: 'pack' } })
+    expect(mocks.api).toHaveBeenCalledWith('/label-printers/print', { body: { printer_id: 4, lot_ids: [7], copies: 1, style: 'pack', flip: false } })
   })
 
   it('shows no choice for a lot that has no packs', () => {

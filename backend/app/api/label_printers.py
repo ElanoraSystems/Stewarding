@@ -47,6 +47,7 @@ class PrintIn(BaseModel):
     lot_ids: list[int] = Field(min_length=1, max_length=100)
     copies: int = Field(default=1, ge=1, le=50)
     style: Literal["container", "pack"] = "container"
+    flip: bool = False
 
 
 def _out(printer: LabelPrinter, manager: bool) -> dict:
@@ -110,28 +111,34 @@ def delete_printer(printer_id: int, user: User = Depends(require("lot.manage")),
     return {"deleted": printer_id}
 
 
-def _send(printer: LabelPrinter, pages: list[dict]) -> None:
+def _send(printer: LabelPrinter, pages: list[dict], flip: bool = False) -> None:
     try:
-        send_zpl(printer.host, printer.port, labels.labels_zpl(pages, printer.dpi))
+        send_zpl(printer.host, printer.port, labels.labels_zpl(pages, printer.dpi, flip))
     except PrinterError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"{printer.name}: {exc}") from None
 
 
 SAMPLE_LABEL = {"code": "TEST-0001", "item": "Test label - chicken breast, skinless", "detail": "24 x 200 g portions, vacuum", "condition": "Vacuum packed, chilled",
                 "supplier": "Sample supplier", "supplier_lot": "L-12345", "produced": "01 Jan 2026", "expiry": "15 Jan 2026", "stamp_label": "Portioned",
-                "stamped": "02 Jan 2026 09:00", "by": "AB", "use_by": "06 Jan 2026 09:00"}
+                "stamped": "02 Jan 2026 09:00", "by": "AB", "use_by": "06 Jan 2026 09:00", "pack": "Pack 3 of 24", "origin": "Australia"}
 
 
 @router.get("/test-zpl")
-def test_zpl(dpi: Literal[203, 300, 600] = 203, user: User = Depends(require("lot.manage"))):
+def test_zpl(dpi: Literal[203, 300, 600] = 203, flip: bool = False, user: User = Depends(require("lot.manage"))):
     """The sample label as ZPL, for testing a Zebra plugged into the manager's own computer by USB."""
-    return Response(labels.labels_zpl([SAMPLE_LABEL], dpi), media_type="text/plain")
+    return Response(labels.labels_zpl([SAMPLE_LABEL], dpi, flip), media_type="text/plain")
+
+
+@router.get("/test-html")
+def test_html(flip: bool = False, user: User = Depends(require("lot.manage"))):
+    """The sample label as a page that asks the browser for 75 x 50 mm paper with no margins, then opens the print dialog."""
+    return Response(labels.labels_html([SAMPLE_LABEL], flip), media_type="text/html")
 
 
 @router.get("/test-pdf")
-def test_pdf(user: User = Depends(require("lot.manage"))):
+def test_pdf(flip: bool = False, user: User = Depends(require("lot.manage"))):
     """The sample label as a 75 x 50 mm PDF, to print through the browser's own print dialog on any printer installed on this computer, USB included."""
-    return Response(labels.labels_pdf([SAMPLE_LABEL]), media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="test-label.pdf"'})
+    return Response(labels.labels_pdf([SAMPLE_LABEL], flip), media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="test-label.pdf"'})
 
 
 @router.post("/{printer_id}/test")
@@ -153,7 +160,7 @@ def print_labels(body: PrintIn, user: User = Depends(any_of(*USERS)), db: Sessio
     if not printer or not printer.active:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Printer not found")
     pages = label_pages(db, user, body.lot_ids, body.copies, body.style)
-    _send(printer, pages)
+    _send(printer, pages, body.flip)
     audit(db, user, "label.print", "label_printer", printer.id, None, {"lots": body.lot_ids, "copies": body.copies, "style": body.style})
     db.commit()
     return {"printed": len(pages), "printer": printer.name}

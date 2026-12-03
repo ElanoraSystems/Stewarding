@@ -23,6 +23,7 @@ export interface Lot {
   pack_count: number | null
   pack_description: string | null
   tag_number: string | null
+  origin: string | null
   location_id: number
   location: string | null
   status: Status

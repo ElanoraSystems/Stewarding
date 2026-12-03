@@ -118,6 +118,7 @@ export function LotDetailModal({ initialId, onClose, onChanged }: Props) {
             <Fact label="Quantity">{lot.qty != null ? `${lot.qty} ${lot.unit ?? ''}` : ''}</Fact>
             <Fact label="Waste">{lot.waste_qty ? `${lot.waste_qty} ${lot.unit ?? ''}` : ''}</Fact>
             <Fact label="Pack">{lot.pack_description ? `${lot.pack_count ?? ''} x ${lot.pack_description}` : ''}</Fact>
+            <Fact label="Origin">{lot.origin}</Fact>
             <Fact label="Tag number">{lot.tag_number}</Fact>
             <Fact label="Location">{lot.location}</Fact>
             <Fact label="Note">{lot.note}</Fact>

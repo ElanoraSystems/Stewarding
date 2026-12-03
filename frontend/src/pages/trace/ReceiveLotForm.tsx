@@ -24,7 +24,7 @@ interface FoodItem {
 
 const QTY_UNITS = ['kg', 'g', 'l', 'ml', 'pcs', 'cases', 'packs']
 
-const BLANK = { item: '', condition: 'chilled_raw', supplier: '', supplier_lot: '', produced_on: '', expiry_on: '', temp_c: '', qty: '', unit: '', tag_number: '', note: '' }
+const BLANK = { item: '', condition: 'chilled_raw', supplier: '', supplier_lot: '', produced_on: '', expiry_on: '', temp_c: '', qty: '', unit: '', tag_number: '', origin: '', note: '' }
 
 export function ReceiveLotForm({ onSaved }: { onSaved: () => void }) {
   const run = useRun()
@@ -37,6 +37,7 @@ export function ReceiveLotForm({ onSaved }: { onSaved: () => void }) {
   // the shared picker searches by code and name; for food the "code" is its group, so typing a group narrows the list too
   const pickable = (foods.data ?? []).map((f) => ({ id: f.id, code: f.group_label, name: f.name, unit: '' }) as Item)
   const group = foods.data?.find((f) => String(f.id) === form.item)?.food_group
+  const needsOrigin = group === 'poultry' || group === 'red_meat'  // the label must say where meat came from
 
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -46,7 +47,7 @@ export function ReceiveLotForm({ onSaved }: { onSaved: () => void }) {
         food_item_id: Number(form.item), location_id: locationId, condition: form.condition, supplier_id: Number(form.supplier),
         supplier_lot: form.supplier_lot, produced_on: form.produced_on || null, expiry_on: form.expiry_on || null,
         temp_c: form.temp_c !== '' ? Number(form.temp_c) : null, qty: form.qty !== '' ? Number(form.qty) : null, unit: form.unit || null,
-        tag_number: form.tag_number || null, note: form.note || null,
+        tag_number: form.tag_number || null, origin: form.origin || null, note: form.note || null,
       } })
     }, 'Lot created')
     if (ok && lot) {
@@ -103,10 +104,11 @@ export function ReceiveLotForm({ onSaved }: { onSaved: () => void }) {
             {QTY_UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
           </Select>
         </Field>
+        <Field label={needsOrigin ? 'Origin (country the meat comes from)' : 'Origin (optional)'}><Input required={needsOrigin} maxLength={60} placeholder="e.g. Australia" value={form.origin} onChange={(e) => set('origin', e.target.value)} /></Field>
         {group === 'seafood' && <Field label="Shellfish or harvest tag number"><Input maxLength={60} value={form.tag_number} onChange={(e) => set('tag_number', e.target.value)} /></Field>}
         <Field label="Note (optional)"><Input maxLength={500} value={form.note} onChange={(e) => set('note', e.target.value)} /></Field>
       </div>
-      <Button type="submit" disabled={!form.item || !form.supplier || !form.supplier_lot.trim() || locationId === null}>Create lot and label</Button>
+      <Button type="submit" disabled={!form.item || !form.supplier || (needsOrigin && !form.origin.trim()) || !form.supplier_lot.trim() || locationId === null}>Create lot and label</Button>
     </form>
   )
 }
