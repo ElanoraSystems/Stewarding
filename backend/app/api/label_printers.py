@@ -130,9 +130,9 @@ def test_zpl(dpi: Literal[203, 300, 600] = 203, flip: bool = False, user: User =
 
 
 @router.get("/test-html")
-def test_html(flip: bool = False, user: User = Depends(require("lot.manage"))):
+def test_html(flip: bool = False, layout: Literal["landscape", "portrait"] = "landscape", user: User = Depends(require("lot.manage"))):
     """The sample label as a page that asks the browser for 75 x 50 mm paper with no margins, then opens the print dialog."""
-    return Response(labels.labels_html([SAMPLE_LABEL], flip), media_type="text/html")
+    return Response(labels.labels_html([SAMPLE_LABEL], flip, layout), media_type="text/html")
 
 
 @router.get("/test-pdf")

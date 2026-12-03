@@ -154,3 +154,12 @@ def test_the_label_as_a_page_asks_the_browser_for_75_by_50_mm_with_no_margins(cl
     lot = receive(client, login(SUP), db, food(client, m)).json()
     mine = client.get(f"/api/lots/labels?ids={lot['id']}&fmt=html", headers=login(SUP))
     assert mine.status_code == 200 and lot["code"] in mine.text
+
+
+def test_the_browser_label_can_be_made_for_portrait_50_by_75_stock(client, login):
+    m = login(MGR)
+    tall = client.get(f"{PRINTERS}/test-html?layout=portrait", headers=m).text
+    assert "size: 50mm 75mm; margin: 0" in tall and "TEST-0001" in tall and "PACK 3 OF 24" in tall and "Origin: Australia" in tall
+    assert "size: 75mm 50mm" not in tall
+    assert "size: 75mm 50mm; margin: 0" in client.get(f"{PRINTERS}/test-html", headers=m).text
+    assert 'class="label flip"' in client.get(f"{PRINTERS}/test-html?layout=portrait&flip=true", headers=m).text

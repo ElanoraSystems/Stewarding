@@ -442,7 +442,7 @@ def label_pages(db: Session, user: User, lot_ids: list[int], copies: int, style:
 @router.get("/labels")
 def print_labels(ids: str = Query(max_length=600), copies: int = Query(1, ge=1, le=50), fmt: Literal["pdf", "zpl", "html"] = "pdf",
                  style: Literal["container", "pack"] = "container",
-                 dpi: int = Query(203, ge=150, le=600), flip: bool = False, user: User = Depends(any_of("lot.view", "lot.receive", "lot.split")), db: Session = Depends(get_db)):
+                 dpi: int = Query(203, ge=150, le=600), flip: bool = False, layout: Literal["landscape", "portrait"] = "landscape", user: User = Depends(any_of("lot.view", "lot.receive", "lot.split")), db: Session = Depends(get_db)):
     """75 x 50 mm labels, one per copy, as a PDF to print or as ZPL for a Zebra printer."""
     try:
         wanted = [int(part) for part in ids.split(",") if part.strip()]
@@ -454,7 +454,7 @@ def print_labels(ids: str = Query(max_length=600), copies: int = Query(1, ge=1, 
     if fmt == "zpl":
         return Response(labels.labels_zpl(pages, dpi, flip), media_type="text/plain", headers={"Content-Disposition": 'attachment; filename="lot-labels.zpl"'})
     if fmt == "html":
-        return Response(labels.labels_html(pages, flip), media_type="text/html", headers={"Content-Disposition": 'inline; filename="lot-labels.html"'})
+        return Response(labels.labels_html(pages, flip, layout), media_type="text/html", headers={"Content-Disposition": 'inline; filename="lot-labels.html"'})
     return Response(labels.labels_pdf(pages, flip), media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="lot-labels.pdf"'})
 
 

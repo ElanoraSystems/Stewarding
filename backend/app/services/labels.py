@@ -123,9 +123,11 @@ html, body { margin: 0; padding: 0; background: #fff; font-family: Helvetica, Ar
 '''
 
 
-def labels_html(labels: list[dict], flip: bool = False) -> str:
+def labels_html(labels: list[dict], flip: bool = False, layout: str = "landscape") -> str:
     """The same label as a web page that asks the browser for 75 x 50 mm paper and no margins, so the print dialog starts at the right size."""
     e = html.escape
+    if layout == "portrait":
+        return _portrait_html(labels, flip)
     pages = []
     for info in labels:
         facts = "".join(f'<div class="fact" style="top:{29.8 + n * 2.7:.1f}mm">{e(line)}</div>' for n, line in enumerate(_facts(info)))
@@ -137,6 +139,47 @@ def labels_html(labels: list[dict], flip: bool = False) -> str:
             f'<div class="band">{e(use_by)}</div><div class="code">{e(info["code"])}</div></div>')
     return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Labels</title>'
             f'<style>{_HTML_CSS}</style></head><body>{"".join(pages)}<script>window.addEventListener("load", function () {{ setTimeout(function () {{ window.print() }}, 300) }})</script></body></html>')
+
+
+_PORTRAIT_CSS = '''
+@page { size: 50mm 75mm; margin: 0 }
+* { box-sizing: border-box }
+html, body { margin: 0; padding: 0; background: #fff; font-family: Helvetica, Arial, sans-serif; color: #000 }
+.label { position: relative; width: 50mm; height: 75mm; overflow: hidden; page-break-after: always; break-after: page; background: #fff }
+.label.flip { transform: rotate(180deg) }
+.label > * { position: absolute; margin: 0; left: 3mm; width: 44mm }
+.item { top: 3mm; font-size: 11pt; font-weight: bold; line-height: 1.12; max-height: 9.6mm; overflow: hidden }
+.detail { top: 13mm; font-size: 7.5pt; line-height: 1.1; max-height: 6mm; overflow: hidden }
+.pack { top: 19.6mm; font-size: 9.5pt; font-weight: bold; line-height: 1 }
+.origin { top: 23.6mm; font-size: 7.8pt; line-height: 1; white-space: nowrap; overflow: hidden }
+.qr { top: 27mm; width: 20mm; height: 20mm }
+.cond { top: 27.6mm; left: 27.5mm; width: 19.5mm; font-size: 7pt; line-height: 1.1; max-height: 14mm; overflow: hidden }
+.facts { top: 48.4mm; font-size: 6.6pt; line-height: 1.08; max-height: 13.4mm; overflow: hidden }
+.facts div { margin-bottom: 0.4mm }
+.band { top: 62.6mm; height: 8mm; background: #000; color: #fff; text-align: center; padding-top: 0.8mm; line-height: 1.05 }
+.band small { display: block; font-size: 6.5pt; letter-spacing: .08em }
+.band b { display: block; font-size: 10.5pt }
+.code { top: 71.4mm; font-size: 10.5pt; font-weight: bold; text-align: center; line-height: 1 }
+@media screen { body { background: #e5e7eb; padding: 12px } .label { margin: 0 0 12px; box-shadow: 0 1px 4px rgba(0,0,0,.3) } }
+'''
+
+
+def _portrait_html(labels: list[dict], flip: bool) -> str:
+    """The label for 50 x 75 mm stock fed the tall way: the same facts stacked, so the print dialog starts in portrait with no margins."""
+    e = html.escape
+    pages = []
+    for info in labels:
+        side = _side(info)
+        pack = "".join(f'<div class="pack">{e(line)}</div>' for line, bold in side if bold)
+        origin = "".join(f'<div class="origin">{e(line)}</div>' for line, bold in side if not bold)
+        facts = "".join(f"<div>{e(line)}</div>" for line in _facts(info))
+        use_by = e(info["use_by"]) if info.get("use_by") else "NOT SET"
+        pages.append(
+            f'<div class="label{" flip" if flip else ""}"><div class="item">{e(info["item"])}</div><div class="detail">{e(info.get("detail") or "")}</div>{pack}{origin}'
+            f'<div class="qr">{_qr_svg(info["code"])}</div><div class="cond">{e(info.get("condition") or "")}</div><div class="facts">{facts}</div>'
+            f'<div class="band"><small>USE BY</small><b>{use_by}</b></div><div class="code">{e(info["code"])}</div></div>')
+    return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Labels</title>'
+            f'<style>{_PORTRAIT_CSS}</style></head><body>{"".join(pages)}<script>window.addEventListener("load", function () {{ setTimeout(function () {{ window.print() }}, 300) }})</script></body></html>')
 
 
 def _zpl_text(text: str) -> str:

@@ -41,7 +41,7 @@ describe('PrintersTab USB Zebra', () => {
     const user = userEvent.setup()
     render(<PrintersTab />)
     await user.click(screen.getByRole('button', { name: /Open test label to print/ }))
-    expect(mocks.openPdf).toHaveBeenCalledWith('/api/label-printers/test-html')
+    expect(mocks.openPdf).toHaveBeenCalledWith('/api/label-printers/test-html?layout=portrait')
   })
 
   it('turns the test label upside down when asked and remembers the choice', async () => {
@@ -50,7 +50,7 @@ describe('PrintersTab USB Zebra', () => {
     render(<PrintersTab />)
     await user.click(screen.getByLabelText(/comes out upside down/))
     await user.click(screen.getByRole('button', { name: /Open test label to print/ }))
-    expect(mocks.openPdf).toHaveBeenLastCalledWith('/api/label-printers/test-html?flip=true')
+    expect(mocks.openPdf).toHaveBeenLastCalledWith('/api/label-printers/test-html?layout=portrait&flip=true')
     expect(localStorage.getItem('label_upside_down')).toBe('1')
     localStorage.clear()
   })

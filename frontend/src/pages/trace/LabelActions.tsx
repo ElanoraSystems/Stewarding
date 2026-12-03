@@ -7,7 +7,7 @@ import { api } from '@/lib/api'
 import { downloadFile, fetchText, openPdf } from '@/lib/download'
 import { useRun, useToast } from '@/lib/toast'
 import { useApi } from '@/lib/useApi'
-import { getFlip, setFlip } from '@/lib/labelFlip'
+import { getFlip, getShape, setFlip, setShape, type LabelShape } from '@/lib/labelFlip'
 import { findLocalZebra, printOnLocalZebra, type LocalHelper } from '@/lib/zebraLocal'
 
 interface NetworkPrinter {
@@ -30,6 +30,7 @@ export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: numbe
   const [copies, setCopies] = useState(String(start))
   const [dpi, setDpi] = useState('203')
   const [flip, setFlipState] = useState(getFlip)
+  const [shape, setShapeState] = useState<LabelShape>(getShape)
   const [style, setStyle] = useState<'container' | 'pack'>('container')
   const [chosen, setChosen] = useState<string>(() => {
     try {
@@ -77,7 +78,7 @@ export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: numbe
 
   // a page that asks the browser for 75 x 50 mm paper with no margins, then opens the print dialog: works with any printer installed on this computer
   async function browserPrint() {
-    if (!(await openPdf(`/api/lots/labels?${query}&fmt=html`))) toast('error', 'Could not make the labels')
+    if (!(await openPdf(`/api/lots/labels?${query}&fmt=html&layout=${shape}`))) toast('error', 'Could not make the labels')
   }
 
   async function pdf() {
@@ -117,6 +118,10 @@ export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: numbe
         <Button type="button" className="w-full sm:w-auto" variant={first === 'pdf' ? 'default' : 'outline'} onClick={browserPrint}><Printer className="h-4 w-4" aria-hidden /> Print from browser (any printer)</Button>
         <Button type="button" className="w-full sm:w-auto" variant="outline" onClick={pdf}><FileText className="h-4 w-4" aria-hidden /> Labels as PDF</Button>
         <Button type="button" className="w-full sm:w-auto" variant="outline" onClick={zplFile}><Download className="h-4 w-4" aria-hidden /> Zebra file (ZPL)</Button>
+        <Select aria-label="Label shape" className="h-9 w-auto" value={shape} onChange={(e) => { setShapeState(e.target.value as LabelShape); setShape(e.target.value as LabelShape) }}>
+          <option value="portrait">Browser label: portrait 50 x 75 mm</option>
+          <option value="landscape">Browser label: landscape 75 x 50 mm</option>
+        </Select>
         <label className="flex h-9 items-center gap-2 text-xs text-ink-muted">
           <input type="checkbox" checked={flip} onChange={(e) => { setFlipState(e.target.checked); setFlip(e.target.checked) }} /> Labels come out upside down: turn them
         </label>

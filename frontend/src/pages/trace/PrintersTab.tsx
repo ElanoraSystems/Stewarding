@@ -11,7 +11,7 @@ import { Select } from '@/components/ui/select'
 import { EmptyState, Skeleton } from '@/components/ui/table'
 import { api } from '@/lib/api'
 import { fetchText, openPdf } from '@/lib/download'
-import { getFlip, setFlip } from '@/lib/labelFlip'
+import { getFlip, getShape, setFlip, setShape, type LabelShape } from '@/lib/labelFlip'
 import { printOnLocalZebra, scanLocalZebra, type ZebraScan } from '@/lib/zebraLocal'
 import { useRun, useToast } from '@/lib/toast'
 import { useApi } from '@/lib/useApi'
@@ -55,9 +55,10 @@ function UsbZebra() {
 
   const toast = useToast()
   const [flip, setFlipState] = useState(getFlip)
+  const [shape, setShapeState] = useState<LabelShape>(getShape)
   // no helper needed: the browser's own print dialog lists every printer installed on this computer, a USB Zebra included
   const preview = async () => {
-    if (!(await openPdf(`/api/label-printers/test-html${flip ? '?flip=true' : ''}`))) toast('error', 'Could not make the test label')
+    if (!(await openPdf(`/api/label-printers/test-html?layout=${shape}${flip ? '&flip=true' : ''}`))) toast('error', 'Could not make the test label')
   }
 
   const printer = scan?.printers.find((p) => p.uid === uid) ?? scan?.chosen ?? null
@@ -79,9 +80,16 @@ function UsbZebra() {
           <span className="text-ink-muted">Works without any extra app.</span>
         </div>
         <label className="flex items-center gap-2 text-xs">
+          Label shape
+          <Select aria-label="Label shape" className="h-9 w-auto" value={shape} onChange={(e) => { setShapeState(e.target.value as LabelShape); setShape(e.target.value as LabelShape) }}>
+            <option value="portrait">Portrait 50 x 75 mm</option>
+            <option value="landscape">Landscape 75 x 50 mm</option>
+          </Select>
+        </label>
+        <label className="flex items-center gap-2 text-xs">
           <input type="checkbox" checked={flip} onChange={(e) => { setFlipState(e.target.checked); setFlip(e.target.checked) }} /> The label comes out upside down: turn it 180 degrees (remembered on this computer, for every label printed here)
         </label>
-        <p className="text-xs text-ink-muted">The label opens and the print dialog starts at 75 x 50 mm with no margins. Choose your Zebra from the printer list and print. If the dialog is not open, press Ctrl+P (Cmd+P on a Mac). The same &quot;Print from browser&quot; button is beside every lot label.</p>
+        <p className="text-xs text-ink-muted">The label opens and the print dialog starts at the label size (portrait 50 x 75 mm unless you change the shape) with no margins. Choose your Zebra from the printer list and print. If the dialog is not open, press Ctrl+P (Cmd+P on a Mac). The same &quot;Print from browser&quot; button is beside every lot label.</p>
       </div>
       {scan === undefined && <p role="status" className="text-ink-muted">Looking for a Zebra on this computer. If your browser asks to allow access to devices on your network, choose Allow…</p>}
       {scan && scan.helper === null && (
