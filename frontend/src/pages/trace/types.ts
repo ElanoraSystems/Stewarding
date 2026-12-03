@@ -11,6 +11,7 @@ export interface Lot {
   condition: string
   condition_label: string
   supplier: string | null
+  supplier_id?: number | null
   supplier_lot: string | null
   produced_on: string | null
   expiry_on: string | null
@@ -62,6 +63,8 @@ export interface TimelineItem {
 
 export interface Trace {
   lot: Lot
+  can_edit: boolean
+  edit_blocked: string | null
   balance: Balance | null
   timeline: TimelineItem[]
   back: Lot[]

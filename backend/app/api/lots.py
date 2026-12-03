@@ -73,6 +73,12 @@ class ReceiveIn(BaseModel):
         return self
 
 
+class EditIn(ReceiveIn):
+    """A received lot corrected after it was made: the same facts as receiving, with the reason, minus where it was received."""
+    location_id: int | None = None
+    reason: str = Field(min_length=3, max_length=200)
+
+
 class PartIn(BaseModel):
     description: str = Field(min_length=2, max_length=120)
     count: int = Field(ge=1, le=1000)
@@ -548,6 +554,58 @@ def receive_lot(body: ReceiveIn, user: User = Depends(require("lot.receive")), d
     return _lot(lot, _maps(db), now)
 
 
+EDITABLE = ("food_item_id", "condition", "supplier_id", "supplier_lot", "produced_on", "expiry_on", "temp_c", "qty", "unit", "pack_count", "tag_number", "origin", "note")
+
+
+@router.put("/{lot_id}")
+def edit_lot(lot_id: int, body: EditIn, user: User = Depends(any_of("lot.receive", "lot.manage")), db: Session = Depends(get_db)):
+    """Corrects a delivery that was entered wrongly, until it is portioned or used in a check. A changed supplier lot number renumbers the lot, so its label is reprinted."""
+    lot = _get(db, user, lot_id)
+    blocked = edit_block(db, lot)
+    if blocked:
+        raise HTTPException(status.HTTP_409_CONFLICT, blocked)
+    item = db.get(FoodItem, body.food_item_id)
+    if not item or (not item.active and item.id != lot.food_item_id):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose a food item from the list")
+    if not db.get(Supplier, body.supplier_id):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown supplier")
+    if item.food_group in ORIGIN_REQUIRED and not _clean(body.origin):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Enter where the {GROUPS[item.food_group][0].lower()} comes from (its country of origin)")
+    tz = db.get(Location, lot.location_id).timezone
+    now = timeutil.utc_now()
+    use_by = use_by_for(db, item.food_group, body.condition, lot.created_at, body.expiry_on, tz, rule_required=False)
+    if use_by is not None and use_by <= now:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This food is already past its expiry date, so the lot cannot be kept")
+    new = {"food_item_id": body.food_item_id, "condition": body.condition, "supplier_id": body.supplier_id, "supplier_lot": _clean(body.supplier_lot),
+           "produced_on": body.produced_on, "expiry_on": body.expiry_on, "temp_c": body.temp_c, "qty": body.qty, "unit": _clean(body.unit),
+           "pack_count": body.pack_count, "tag_number": _clean(body.tag_number), "origin": _clean(body.origin), "note": _clean(body.note)}
+    before = {k: getattr(lot, k) for k in EDITABLE}
+    changed = [k for k in EDITABLE if before[k] != new[k]]
+    old_code = lot.code
+    for key in changed:
+        setattr(lot, key, new[key])
+    lot.food_group, lot.use_by = item.food_group, use_by
+    if "supplier_lot" in changed and lot_code(new["supplier_lot"]) != lot_code(before["supplier_lot"] or ""):
+        lot.code = received_code(db, new["supplier_lot"])
+    limit = cold_chain_limits(db)[body.condition]
+    too_warm = body.temp_c is not None and body.temp_c > Decimal(str(limit))
+    held = too_warm and lot.status == "active"
+    if held:
+        lot.status = "on_hold"
+    names = {"food_item_id": "food item", "supplier_id": "supplier", "supplier_lot": "supplier lot", "produced_on": "production date", "expiry_on": "expiry date",
+             "temp_c": "temperature", "qty": "quantity", "pack_count": "pack count", "tag_number": "tag number"}
+    said = ", ".join(names.get(k, k) for k in changed) or "nothing changed"
+    detail = f"Corrected ({said}): {_clean(body.reason)}" + (f". Code changed from {old_code} to {lot.code}" if lot.code != old_code else "")
+    db.add(LotEvent(lot_id=lot.id, kind="edit", detail=detail[:300], user_id=user.id, at=now))
+    if held:
+        db.add(LotEvent(lot_id=lot.id, kind="status", detail=f"Held after correction: {body.temp_c:g} C is above the {limit:g} C limit for {CONDITIONS[body.condition].lower()} food"[:300],
+                        user_id=user.id, at=now))
+    audit(db, user, "lot.edit", "lot", lot.id, {k: str(before[k]) if before[k] is not None else None for k in changed},
+          {**{k: str(new[k]) if new[k] is not None else None for k in changed}, "reason": body.reason})
+    db.commit()
+    return _lot(lot, _maps(db), now)
+
+
 def _naive_utc(moment: datetime) -> datetime:
     return moment.astimezone(timezone.utc).replace(tzinfo=None) if moment.tzinfo else moment
 
@@ -708,13 +766,27 @@ def _timeline(db: Session, family: list[Lot], uses: list[dict], maps: dict) -> l
     return sorted(items, key=lambda i: (_moment(i["at"]), i["kind"] != "split"))
 
 
+def edit_block(db: Session, lot: Lot) -> str | None:
+    """Why a received lot can no longer be corrected, or None while it still may: it stops at the portioning stage or once a check has used it."""
+    if lot.kind != "received":
+        return "Only a delivery can be corrected. Portion lots follow their delivery"
+    if lot.status not in ("active", "on_hold"):
+        return f"This lot is {lot.status.replace('_', ' ')}, so it can no longer be corrected"
+    if db.scalar(select(func.count()).select_from(LotLink).where(LotLink.parent_id == lot.id)):
+        return "This lot has already been portioned, so it can no longer be corrected"
+    if db.scalar(select(func.count()).select_from(ReadingLot).where(ReadingLot.lot_id == lot.id)):
+        return "A monitoring check has already used this lot, so it can no longer be corrected"
+    return None
+
+
 def _trace(db: Session, lot: Lot) -> dict:
     now = timeutil.utc_now()
     maps = _maps(db)
     back, forward = ancestors(db, lot.id), descendants(db, lot.id)
     codes = {x.id: x.code for x in [lot, *back, *forward]}
     uses_back, uses_forward = _uses(db, [x.id for x in back], maps, codes), _uses(db, [lot.id, *[x.id for x in forward]], maps, codes)
-    return {"lot": _lot(lot, maps, now), "balance": balance(db, lot), "back": [_lot(x, maps, now) for x in back], "forward": [_lot(x, maps, now) for x in forward],
+    blocked = edit_block(db, lot)
+    return {"lot": _lot(lot, maps, now), "can_edit": blocked is None, "edit_blocked": blocked, "balance": balance(db, lot), "back": [_lot(x, maps, now) for x in back], "forward": [_lot(x, maps, now) for x in forward],
             "uses_back": uses_back, "uses_forward": uses_forward, "timeline": _timeline(db, [*back, lot, *forward], [*uses_back, *uses_forward], maps),
             "events": [{"kind": e.kind, "detail": e.detail, "by": maps["user"].get(e.user_id), "at": iso(e.at)}
                        for e in db.scalars(select(LotEvent).where(LotEvent.lot_id == lot.id).order_by(LotEvent.id))]}

@@ -689,3 +689,33 @@ def test_a_label_for_each_pack_is_numbered_and_copies_repeat_each_number(client,
     assert "PACK 4 OF 3" not in html
     one = client.get(f"{LOTS}/labels?ids={child['id']}&style=container&copies=2&fmt=html", headers=m).text
     assert "OF 3" not in one and one.count(child["code"]) >= 2
+
+
+def test_a_delivery_can_be_corrected_until_it_is_portioned(client, login, db, clock):
+    m, sup = login(MGR), login(SUP)
+    item = food(client, m)
+    rule(client, m, condition="chilled_raw", hours=48)
+    lot = receive(client, sup, db, item, supplier_lot="B2610-884").json()
+    supplier = a_supplier(db)
+    fix = {"food_item_id": item, "condition": "chilled_raw", "supplier_id": supplier, "supplier_lot": "B2610-884", "produced_on": "2026-02-27", "expiry_on": "2026-03-10",
+           "temp_c": 2.5, "qty": 12, "unit": "kg", "origin": "Brazil", "reason": "Wrong weight and origin"}
+    assert client.put(f"{LOTS}/{lot['id']}", headers=login(STEWARD), json=fix).status_code == 403
+    assert client.put(f"{LOTS}/{lot['id']}", headers=sup, json={**fix, "reason": "x"}).status_code == 422
+    assert client.put(f"{LOTS}/{lot['id']}", headers=sup, json={**fix, "origin": ""}).status_code == 400    # meat keeps needing its origin
+    done = client.put(f"{LOTS}/{lot['id']}", headers=sup, json=fix)
+    assert done.status_code == 200 and done.json()["origin"] == "Brazil" and done.json()["qty"] == 12 and done.json()["code"] == lot["code"]
+    trace = client.get(f"{LOTS}/{lot['id']}", headers=sup).json()
+    assert trace["can_edit"] is True
+    assert any(e["kind"] == "edit" and "quantity" in e["detail"] and "origin" in e["detail"] and "Wrong weight" in e["detail"] for e in trace["events"])
+    # a new supplier lot number renumbers the lot; a warm temperature puts it on hold
+    again = client.put(f"{LOTS}/{lot['id']}", headers=sup, json={**fix, "supplier_lot": "C77-1", "temp_c": 9, "reason": "Typo in the lot number"}).json()
+    assert again["code"] == "C77-1" and again["status"] == "on_hold"
+    assert db.scalar(select(AuditLog.id).where(AuditLog.action == "lot.edit")) is not None
+    # once it is portioned it is fixed
+    client.post(f"{LOTS}/{lot['id']}/status", headers=m, json={"status": "active"})
+    cook = butcher(client, db, m)
+    rule(client, m, hours=96)
+    assert client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part()]}).status_code == 201
+    blocked = client.put(f"{LOTS}/{lot['id']}", headers=sup, json={**fix, "supplier_lot": "C77-1", "reason": "Too late"})
+    assert blocked.status_code == 409 and "portioned" in blocked.json()["detail"]
+    assert client.get(f"{LOTS}/{lot['id']}", headers=sup).json()["can_edit"] is False
