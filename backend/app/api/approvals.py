@@ -27,10 +27,12 @@ def who_can_approve(kind: str, user: User = Depends(current_user), db: Session =
 
 
 @router.get("")
-def waiting_for_approval(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """What this person may approve and has not yet: tasks (checklist approval) and readings (monitoring review), oldest first, never their own work."""
+def waiting_for_approval(tasks_limit: int = Query(LIMIT, ge=1, le=5000), readings_limit: int = Query(LIMIT, ge=1, le=5000),
+                         user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """What this person may approve and has not yet: tasks (checklist approval) and readings (monitoring review), oldest first, never their own work.
+    Each list returns its first `*_limit` entries; the totals say how many wait in all, so the page can offer to load more."""
     perms, allowed, names = permissions_of(user), scoped_locations(user, db), user_names(db)
-    tasks, readings = [], []
+    tasks, readings, tasks_total, readings_total = [], [], 0, 0
     if "checklist.verify" in perms:
         stmt = (select(ChecklistInstance, ChecklistTask, ChecklistTemplate)
                 .join(ChecklistTask, ChecklistTask.id == ChecklistInstance.task_id)
@@ -40,13 +42,12 @@ def waiting_for_approval(user: User = Depends(current_user), db: Session = Depen
             stmt = stmt.where(ChecklistInstance.location_id.in_(allowed))
         if hidden := hidden_templates(db, user):
             stmt = stmt.where(ChecklistTemplate.id.not_in(hidden))
-        found = db.execute(stmt.order_by(ChecklistInstance.completed_at, ChecklistInstance.id).limit(LIMIT * 4)).all()
-        burst = rush.bursts(db, [row[0] for row in found])
-        for inst, task, template in found:
-            if len(tasks) >= LIMIT:
-                break
-            if not approvers.may_decide(user, template.approvers):
-                continue  # someone else is chosen to approve this checklist
+        found = [row for row in db.execute(stmt.order_by(ChecklistInstance.completed_at, ChecklistInstance.id)).all()
+                 if approvers.may_decide(user, row[2].approvers)]  # someone else may be chosen to approve a checklist
+        tasks_total = len(found)
+        shown = found[:tasks_limit]
+        burst = rush.bursts(db, [row[0] for row in shown])
+        for inst, task, template in shown:
             tasks.append({"id": inst.id, "description": inst.task_text or task.description, "checklist": template.name, "location_id": inst.location_id,
                           "local_date": inst.local_date.isoformat(), "done_by": names.get(inst.completed_by, ""), "done_at": inst.completed_at.isoformat() + "Z",
                           "comment": inst.comment, "has_photo": bool(inst.evidence_path), "late_minutes": inst.late_minutes, "late_reason": inst.late_reason, "burst": burst.get(inst.id)})
@@ -57,15 +58,14 @@ def waiting_for_approval(user: User = Depends(current_user), db: Session = Depen
             stmt = stmt.where(TemperatureReading.location_id.in_(allowed))
         if hidden := hidden_points(db, user):
             stmt = stmt.where(TemperatureReading.equipment_id.not_in(hidden))
-        for reading, eq in db.execute(stmt.order_by(TemperatureReading.recorded_at, TemperatureReading.id).limit(LIMIT * 4)):
-            if len(readings) >= LIMIT:
-                break
-            if not approvers.may_decide(user, eq.approvers):
-                continue  # someone else is chosen to review this log
+        found = [row for row in db.execute(stmt.order_by(TemperatureReading.recorded_at, TemperatureReading.id)).all()
+                 if approvers.may_decide(user, row[1].approvers)]  # someone else may be chosen to review a log
+        readings_total = len(found)
+        for reading, eq in found[:readings_limit]:
             readings.append({"id": reading.id, "equipment": eq.name, "stage": reading.stage, "value": describe(reading), "passed": reading.passed,
                              "location_id": reading.location_id, "done_by": names.get(reading.recorded_by, ""), "done_at": reading.recorded_at.isoformat() + "Z",
                              "comment": reading.comment, "control": eq.control_level, "late_minutes": reading.late_minutes})
-    return {"tasks": tasks, "readings": readings, "count": len(tasks) + len(readings)}
+    return {"tasks": tasks, "readings": readings, "tasks_total": tasks_total, "readings_total": readings_total, "count": tasks_total + readings_total}
 
 
 @router.get("/approved")

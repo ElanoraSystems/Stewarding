@@ -326,3 +326,16 @@ def test_recently_approved_lists_approved_tasks_for_revoking(client, login, db, 
     client.post(f"/api/checklists/instances/{task['id']}/verify", json={"approve": True}, headers=sup)
     assert [t["id"] for t in client.get("/api/approvals/approved", headers=sup).json()["tasks"]] == [task["id"]]
     assert client.get("/api/approvals/approved", headers=steward).status_code == 403
+
+
+def test_waiting_list_reports_totals_and_can_be_asked_for_more(client, login, db, clock):
+    generate(client, login, db)
+    steward, sup = login(STEWARD), login(SUP)
+    done = [t for t in instances(client, steward) if t["status"] in ("not_started", "in_progress") and t.get("requires_verification")][:3]
+    assert len(done) >= 2
+    for t in done:
+        client.post(f"/api/checklists/instances/{t['id']}/complete", json={}, headers=steward)
+    first = client.get("/api/approvals?tasks_limit=1", headers=sup).json()
+    assert len(first["tasks"]) == 1 and first["tasks_total"] == len(done) and first["count"] >= len(done)
+    more = client.get(f"/api/approvals?tasks_limit={len(done)}", headers=sup).json()
+    assert len(more["tasks"]) == len(done)

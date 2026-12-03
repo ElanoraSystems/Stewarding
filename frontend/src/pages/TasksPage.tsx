@@ -13,7 +13,6 @@ import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { fmtDateTime, label } from '@/lib/format'
 import { ApprovalsTab, type Waiting } from '@/pages/ApprovalsTab'
-import { ApprovedTasks } from '@/pages/ApprovedTasks'
 import { PushToggle } from '@/components/PushToggle'
 import { useRun, useToast } from '@/lib/toast'
 import { qs, useApi } from '@/lib/useApi'
@@ -198,7 +197,8 @@ export function TasksPage() {
   const { me } = useAuth()
   const canSummary = me?.permissions.includes('report.view') ?? false
   const canApprove = ['checklist.verify', 'temp.review'].some((p) => me?.permissions.includes(p))  // the tab lists tasks and monitoring logs
-  const waiting = useApi<Waiting>(canApprove ? '/approvals' : null)
+  const [limits, setLimits] = useState({ tasks: 200, readings: 200 })  // each list asks for 200 more when someone presses Load more
+  const waiting = useApi<Waiting>(canApprove ? `/approvals?tasks_limit=${limits.tasks}&readings_limit=${limits.readings}` : null)
   const tabs = TABS.filter(([key]) => (key !== 'pending' || canSummary) && (key !== 'approvals' || canApprove))
   const [tab, setTab] = useState<(typeof TABS)[number][0]>('notifications')
   return (
@@ -210,8 +210,7 @@ export function TasksPage() {
         ))}
       </div>
       {tab === 'notifications' && <Notifications />}
-      {tab === 'approvals' && canApprove && <ApprovalsTab data={waiting.data ?? null} loading={waiting.loading} reload={() => { waiting.reload(); notificationsChanged() }} />}
-      {tab === 'approvals' && me?.permissions.includes('checklist.verify') && <ApprovedTasks onChanged={() => { waiting.reload(); notificationsChanged() }} />}
+      {tab === 'approvals' && canApprove && <ApprovalsTab data={waiting.data ?? null} loading={waiting.loading} reload={() => { waiting.reload(); notificationsChanged() }} onLoadMore={(kind) => setLimits((l) => ({ ...l, [kind]: l[kind] + 200 }))} />}
       {tab === 'tasks' && <MyTasks />}
       {tab === 'pending' && canSummary && <Pending />}
     </div>
