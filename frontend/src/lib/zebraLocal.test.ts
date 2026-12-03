@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { findLocalZebra, printOnLocalZebra } from '@/lib/zebraLocal'
+import { findLocalZebra, printOnLocalZebra, scanLocalZebra } from '@/lib/zebraLocal'
 
 const respond = (body: unknown, ok = true) => ({ ok, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)), json: async () => body }) as Response
 const zebra = { uid: 'abc', name: 'ZDesigner ZD421-203dpi ZPL', connection: 'driver', deviceType: 'printer' }
@@ -27,6 +27,17 @@ describe('Zebra Browser Print client', () => {
     expect((await findLocalZebra())?.base).toBe('https://127.0.0.1:9101')
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('connection refused')))
     expect(await findLocalZebra()).toBeNull()
+  })
+
+  it('keeps going to the printer list when the default answer cannot be read, and reports why nothing was reached', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string) => (url.includes('/default') ? respond('not json') : respond({ printer: [zebra] }))))
+    const scan = await scanLocalZebra()
+    expect(scan.helper).toBe('http://127.0.0.1:9100')
+    expect(scan.chosen?.uid).toBe('abc')
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('blocked')))
+    const none = await scanLocalZebra()
+    expect(none.helper).toBeNull()
+    expect(none.errors.length).toBe(2)
   })
 
   it('sends the label text and the device as plain JSON, and reports a refusal', async () => {
