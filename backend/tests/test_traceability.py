@@ -735,3 +735,21 @@ def test_the_in_house_shelf_life_applies_when_a_lot_is_portioned_never_past_the_
     soon = receive(client, sup, db, item, expiry_on="2026-03-02", supplier_lot="C1").json()
     cut = client.post(f"{LOTS}/{soon['id']}/split", headers=cook, json={"parts": [part()]}).json()["lots"][0]
     assert cut["use_by"] == "2026-03-02T20:00:00Z"                              # but never later than the supplier's date
+
+
+def test_a_portion_can_keep_the_supplier_date_instead_of_the_in_house_shelf_life(client, login, db, clock):
+    m, sup = login(MGR), login(SUP)
+    item = food(client, m)
+    rule(client, m, condition="vacuum_chilled", hours=24)
+    rule(client, m, condition="frozen", hours=2000)
+    cook = butcher(client, db, m)
+    lot = receive(client, sup, db, item, expiry_on="2026-03-10").json()
+    kept = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(keep_supplier_date=True)]})
+    assert kept.status_code == 201 and kept.json()["lots"][0]["use_by"] == "2026-03-10T20:00:00Z"      # the supplier's date, not 24 h from the split
+    events = [e.detail for e in db.scalars(select(LotEvent).where(LotEvent.lot_id == kept.json()["lots"][0]["id"]))]
+    assert any("Kept the supplier's date" in e for e in events)
+    asked = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part()]}).json()["lots"][0]
+    assert asked["use_by"] == "2026-03-03T02:05:00Z"                                                   # not asked for: the in-house date
+    bare = receive(client, sup, db, item, expiry_on=None, supplier_lot="N1").json()
+    refused = client.post(f"{LOTS}/{bare['id']}/split", headers=cook, json={"parts": [part(keep_supplier_date=True)]})
+    assert refused.status_code == 409 and "no supplier expiry" in refused.json()["detail"]

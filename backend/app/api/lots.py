@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Literal
 
@@ -91,6 +91,7 @@ class PartIn(BaseModel):
     unit: str | None = Field(default=None, max_length=20)
     waste: Decimal | None = Field(default=None, ge=0, le=1000000)
     use_by: datetime | None = None
+    keep_supplier_date: bool = False  # the portion keeps the supplier's expiry instead of the in-house shelf life
 
     @model_validator(mode="after")
     def _measured(self):
@@ -648,6 +649,12 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
             use_by = use_by_for(db, parent.food_group, part.condition, now, parent.expiry_on, tz, rule_required=True)
         except LotError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+        if part.keep_supplier_date:
+            if not parent.expiry_on:
+                raise HTTPException(status.HTTP_409_CONFLICT, "This lot has no supplier expiry date to keep, so the in-house shelf life applies")
+            if part.condition == "thawed":
+                raise HTTPException(status.HTTP_409_CONFLICT, "Thawed food keeps only on its thawed shelf life, not the supplier's date")
+            use_by = timeutil.local_to_utc(parent.expiry_on + timedelta(days=1), time(0), tz)
         if parent.use_by and (use_by is None or parent.use_by < use_by):
             use_by = parent.use_by
         if part.use_by:
@@ -676,6 +683,8 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
         db.flush()
         db.add(LotLink(parent_id=parent.id, child_id=child.id))
         made.append(child)
+        if part.keep_supplier_date:
+            db.add(LotEvent(lot_id=child.id, kind="portioning", detail=f"Kept the supplier's date: use by {timeutil.local_text(use_by, tz)}"[:300], user_id=user.id, at=now))
         measured = ", ".join(x for x in (f"{body.temp_c:g} C" if body.temp_c is not None else "", f"{body.minutes_out} min out of refrigeration" if body.minutes_out is not None else "") if x)
         if measured:
             db.add(LotEvent(lot_id=child.id, kind="portioning", detail=f"Portioned at {measured}"[:300], user_id=user.id, at=now))

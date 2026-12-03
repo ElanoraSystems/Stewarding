@@ -17,7 +17,7 @@ import { RECEIVED_CONDITIONS, type Lot, type Trace } from '@/pages/trace/types'
 
 const SIZE_UNITS = ['g', 'kg', 'ml', 'l', 'pcs']
 
-const blank = () => ({ name: '', size: '', unit: 'g', count: '1', condition: 'vacuum_chilled', waste: '' })
+const blank = () => ({ name: '', size: '', unit: 'g', count: '1', condition: 'vacuum_chilled', waste: '', keep: false })
 
 function Stat({ label, value, tone }: { label: string; value: string; tone?: string }) {
   return (
@@ -59,6 +59,7 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
         parts: parts.map((p) => ({
           description: p.name, count: Number(p.count), condition: thawed ? 'thawed' : p.condition,
           size: Number(p.size), unit: p.unit, waste: p.waste !== '' ? Number(p.waste) : null,
+          keep_supplier_date: !thawed && !!parent?.expiry_on && p.keep,
         })),
       } })
       lots = result.lots
@@ -130,6 +131,14 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
                   </Select>
                 </Field>
               </div>
+              {!thawed && parent?.expiry_on && (
+                <Field label="Use-by date for these portions">
+                  <Select value={p.keep ? 'supplier' : 'inhouse'} onChange={(e) => patch(i, { keep: e.target.value === 'supplier' })}>
+                    <option value="inhouse">In-house shelf life (counted from today, never past the supplier&apos;s date)</option>
+                    <option value="supplier">Keep the supplier&apos;s date ({fmtDate(parent.expiry_on)})</option>
+                  </Select>
+                </Field>
+              )}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                 <Field label="Size of one portion"><Input required type="number" min={0.01} step="any" value={p.size} onChange={(e) => patch(i, { size: e.target.value })} /></Field>
                 <Field label="Unit">
