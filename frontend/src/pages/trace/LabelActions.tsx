@@ -1,10 +1,10 @@
-import { Download, FileText, Printer } from 'lucide-react'
+import { FileText, Printer } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { api } from '@/lib/api'
-import { downloadFile, fetchText, openPdf } from '@/lib/download'
+import { fetchText, openPdf } from '@/lib/download'
 import { useRun, useToast } from '@/lib/toast'
 import { useApi } from '@/lib/useApi'
 import { getFlip, getShape, setFlip, setShape, type LabelShape } from '@/lib/labelFlip'
@@ -21,7 +21,7 @@ const CHOICE = 'lot_label_printer'
 // a Zebra helper that was found is remembered for the page load, not looked for each time a label panel opens
 let helperSearch: Promise<LocalHelper | null> | undefined
 
-/** Prints the 75 x 50 mm labels for some lots: straight to a network Zebra, to a Zebra on this computer, or as a PDF or ZPL file. */
+/** Prints the 75 x 50 mm labels for some lots: straight to a network Zebra, to a Zebra on this computer, or as a PDF. */
 export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: number[]; copies?: number; packs?: number }) {
   const toast = useToast()
   const run = useRun()
@@ -85,10 +85,6 @@ export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: numbe
     if (!(await openPdf(`/api/lots/labels?${query}`))) toast('error', 'Could not make the labels')
   }
 
-  async function zplFile() {
-    if (!(await downloadFile(`/api/lots/labels?${query}&fmt=zpl&dpi=${dpi}`, 'lot-labels.zpl'))) toast('error', 'Could not make the Zebra file')
-  }
-
   const first = printer ? 'network' : local ? 'local' : 'pdf'
   return (
     <div className="space-y-2">
@@ -117,7 +113,6 @@ export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: numbe
         {local && <Button type="button" className="w-full sm:w-auto" variant={first === 'local' ? 'default' : 'outline'} onClick={onThisComputer}><Printer className="h-4 w-4" aria-hidden /> Print on this computer&apos;s Zebra</Button>}
         <Button type="button" className="w-full sm:w-auto" variant={first === 'pdf' ? 'default' : 'outline'} onClick={browserPrint}><Printer className="h-4 w-4" aria-hidden /> Print from browser (any printer)</Button>
         <Button type="button" className="w-full sm:w-auto" variant="outline" onClick={pdf}><FileText className="h-4 w-4" aria-hidden /> Labels as PDF</Button>
-        <Button type="button" className="w-full sm:w-auto" variant="outline" onClick={zplFile}><Download className="h-4 w-4" aria-hidden /> Zebra file (ZPL)</Button>
         <Select aria-label="Label shape" className="h-9 w-auto" value={shape} onChange={(e) => { setShapeState(e.target.value as LabelShape); setShape(e.target.value as LabelShape) }}>
           <option value="portrait">Browser label: portrait 50 x 75 mm</option>
           <option value="landscape">Browser label: landscape 75 x 50 mm</option>
@@ -125,7 +120,7 @@ export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: numbe
         <label className="flex h-9 items-center gap-2 text-xs text-ink-muted">
           <input type="checkbox" checked={flip} onChange={(e) => { setFlipState(e.target.checked); setFlip(e.target.checked) }} /> Labels come out upside down: turn them
         </label>
-        {!printer && (
+        {!printer && local && (
           <Select aria-label="Printer resolution" className="h-9 w-auto" value={dpi} onChange={(e) => setDpi(e.target.value)}>
             <option value="203">203 dpi</option>
             <option value="300">300 dpi</option>

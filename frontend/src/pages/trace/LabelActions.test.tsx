@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { LabelActions } from '@/pages/trace/LabelActions'
 
 const mocks = vi.hoisted(() => ({ openPdf: vi.fn(async () => true), api: vi.fn(async () => ({})) }))
-vi.mock('@/lib/download', () => ({ openPdf: mocks.openPdf, downloadFile: vi.fn(), fetchText: vi.fn() }))
+vi.mock('@/lib/download', () => ({ openPdf: mocks.openPdf, fetchText: vi.fn() }))
 vi.mock('@/lib/api', () => ({ api: mocks.api }))
 vi.mock('@/lib/zebraLocal', () => ({ findLocalZebra: async () => null, printOnLocalZebra: vi.fn() }))
 vi.mock('@/lib/toast', () => ({ useRun: () => async (action: () => Promise<unknown>) => (await action(), true), useToast: () => () => undefined }))
