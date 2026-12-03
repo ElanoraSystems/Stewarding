@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Modal } from '@/components/ui/modal'
-import { decodeQr } from '@/lib/qr'
+import { codeFromScan, decodeQr } from '@/lib/qr'
 
 interface Detector {
   detect: (source: CanvasImageSource) => Promise<{ rawValue: string }[]>
@@ -61,7 +61,7 @@ function Camera({ onScan, what }: { onScan: (code: string) => void; what: string
             text = image ? decodeQr(image) : null
           }
           if (text) {
-            found.current(text.trim())
+            found.current(codeFromScan(text))
             return
           }
           timer = setTimeout(look, 250)

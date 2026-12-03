@@ -46,7 +46,7 @@ def labels_pdf(labels: list[dict], flip: bool = False) -> bytes:
     for info in labels:
         page.setPageRotation(180 if flip else 0)
         side, size = 3 * mm, 21 * mm
-        widget = qr.QrCodeWidget(info["code"], barLevel="M")
+        widget = qr.QrCodeWidget(info.get("link") or info["code"], barLevel="M")
         x0, y0, x1, y1 = widget.getBounds()
         drawing = Drawing(size, size, transform=[size / (x1 - x0), 0, 0, size / (y1 - y0), 0, 0])
         drawing.add(widget)
@@ -94,8 +94,8 @@ def labels_pdf(labels: list[dict], flip: bool = False) -> bytes:
     return buf.getvalue()
 
 
-def _qr_svg(code: str) -> str:
-    widget = qr.QrCodeWidget(code, barLevel="M")
+def _qr_svg(text: str) -> str:
+    widget = qr.QrCodeWidget(text, barLevel="M")
     x0, y0, x1, y1 = widget.getBounds()
     drawing = Drawing(100, 100, transform=[100 / (x1 - x0), 0, 0, 100 / (y1 - y0), 0, 0])
     drawing.add(widget)
@@ -134,7 +134,7 @@ def labels_html(labels: list[dict], flip: bool = False, layout: str = "landscape
         side = "".join(f'<div class="side{" b" if bold else ""}" style="top:{18.6 + n * 3.2:.1f}mm">{e(line)}</div>' for n, (line, bold) in enumerate(_side(info)))
         use_by = f"USE BY {info['use_by']}" if info.get("use_by") else "NO USE-BY SET"
         pages.append(
-            f'<div class="label{" flip" if flip else ""}"><div class="qr">{_qr_svg(info["code"])}</div><div class="cond">{e(info.get("condition") or "")}</div>'
+            f'<div class="label{" flip" if flip else ""}"><div class="qr">{_qr_svg(info.get("link") or info["code"])}</div><div class="cond">{e(info.get("condition") or "")}</div>'
             f'<div class="item">{e(info["item"])}</div><div class="detail">{e(info.get("detail") or "")}</div>{side}{facts}'
             f'<div class="band">{e(use_by)}</div><div class="code">{e(info["code"])}</div></div>')
     return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Labels</title>'
@@ -177,7 +177,7 @@ def _portrait_html(labels: list[dict], flip: bool) -> str:
         use_by = e(info["use_by"]) if info.get("use_by") else "NOT SET"
         pages.append(
             f'<div class="label{" flip" if flip else ""}"><div class="item">{e(info["item"])}</div><div class="detail">{e(info.get("detail") or "")}</div><div class="meta">{meta}</div>'
-            f'<div class="qr">{_qr_svg(info["code"])}</div><div class="cond">{e(info.get("condition") or "")}</div><div class="facts">{facts}</div>'
+            f'<div class="qr">{_qr_svg(info.get("link") or info["code"])}</div><div class="cond">{e(info.get("condition") or "")}</div><div class="facts">{facts}</div>'
             f'<div class="band"><small>USE BY</small><b>{use_by}</b></div><div class="code">{e(info["code"])}</div></div>')
     return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Labels</title>'
             f'<style>{_PORTRAIT_CSS}</style></head><body>{"".join(pages)}<script>window.addEventListener("load", function () {{ setTimeout(function () {{ window.print() }}, 300) }})</script></body></html>')
@@ -201,7 +201,7 @@ def labels_zpl(labels: list[dict], dpi: int = 203, flip: bool = False) -> str:
         small, big = round(2.6 * dot), round(3.6 * dot)
         facts = _facts(info)
         out += ["^XA", "^POI" if flip else "^PON", f"^PW{width}", f"^LL{height}", "^LH0,0", "^CI28",
-                f"^FO{side},{side}^BQN,2,{magnification}^FDMA,{_zpl_text(info['code'])}^FS",
+                f"^FO{side},{side}^BQN,2,{magnification}^FDMA,{_zpl_text(info.get('link') or info['code'])}^FS",
                 f"^FO{side},{round(25 * dot)}^A0N,{round(2.3 * dot)},{round(2.3 * dot)}^FB{round(23 * dot)},2,0,L^FD{_zpl_text(info.get('condition') or '')}^FS",
                 f"^FO{left},{side}^A0N,{big},{big}^FB{block},2,0,L^FD{_zpl_text(info['item'])}^FS",
                 f"^FO{left},{side + 2 * big + round(1.2 * dot)}^A0N,{small},{small}^FB{block},2,0,L^FD{_zpl_text(info.get('detail') or '')}^FS"]

@@ -109,3 +109,14 @@ describe('QR decoding of printed labels', () => {
     expect(decodeQr(make(300, 200, () => 200))).toBeNull()
   })
 })
+
+describe('codeFromScan', () => {
+  it('reads the lot code from a label address, a plain code, or leaves other text alone', async () => {
+    const { codeFromScan } = await import('@/lib/qr')
+    expect(codeFromScan(' L10844 ')).toBe('L10844')
+    expect(codeFromScan('https://plato.example.com/l/B2610-884-1')).toBe('B2610-884-1')
+    expect(codeFromScan('https://plato.example.com/l/B2610%2F1/')).toBe('B2610/1')
+    expect(codeFromScan('https://plato.example.com/traceability?tab=lots&lot=ABC-1')).toBe('ABC-1')
+    expect(codeFromScan('https://example.com/other')).toBe('https://example.com/other')
+  })
+})

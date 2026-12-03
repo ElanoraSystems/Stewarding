@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useParams } from 'react-router-dom'
 import { AppLayout } from '@/components/AppLayout'
 import { RequireModule } from '@/components/RequireModule'
 import { useAuth } from '@/lib/auth'
@@ -34,6 +34,12 @@ import { MonitoringPage } from '@/pages/MonitoringPage'
 import { TrainingCoursePage } from '@/pages/training/TrainingCoursePage'
 import { TrainingPage } from '@/pages/training/TrainingPage'
 
+/** The address in a label's QR code: opens that lot in Food Traceability. */
+function LotLink() {
+  const { code = '' } = useParams()
+  return <Navigate to={`/traceability?tab=lots&lot=${encodeURIComponent(code)}`} replace />
+}
+
 export default function App() {
   const { me, loading } = useAuth()
   if (loading) return <div className="p-8 text-sm text-ink-muted">Loading...</div>
@@ -68,6 +74,7 @@ export default function App() {
         <Route path="smallware" element={<Navigate to="/inventory" replace />} />
         <Route path="stock-movements" element={<RequireModule module="stock-movements"><StockMovementsPage /></RequireModule>} />
         <Route path="breakage" element={<RequireModule module="breakage"><BreakagePage /></RequireModule>} />
+        <Route path="l/:code" element={<RequireModule module="traceability"><LotLink /></RequireModule>} />
         <Route path="traceability" element={<RequireModule module="traceability"><TraceabilityPage /></RequireModule>} />
         <Route path="training" element={<RequireModule module="training"><TrainingPage /></RequireModule>} />
         <Route path="training/:assignmentId" element={<RequireModule module="training"><TrainingCoursePage /></RequireModule>} />
