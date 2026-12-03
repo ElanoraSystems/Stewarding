@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Plus, Trash2 } from 'lucide-react'
 import { Select } from '@/components/ui/select'
 import { api, uploadFile } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { useRun } from '@/lib/toast'
 import { useAllItems } from '@/lib/useItems'
 import { ItemPicker } from '@/components/ItemPicker'
@@ -17,6 +18,7 @@ const money = (n: number) => n.toLocaleString('en-GB', { minimumFractionDigits: 
 
 export function BreakageReportForm({ onSaved }: { onSaved: () => void }) {
   const run = useRun()
+  const { me } = useAuth()
   const { items } = useAllItems()
   const [locationId, setLocationId] = useState<number | null>(null)
   const [lines, setLines] = useState([{ item: '', qty: '1' }])
@@ -28,7 +30,7 @@ export function BreakageReportForm({ onSaved }: { onSaved: () => void }) {
   const [file, setFile] = useState<File | null>(null)
 
   // prices come from the average cost at the location; people who may not see costs get no prices
-  const stock = useApi<{ item_id: number; avg_cost: number | null }[]>(locationId ? `/stock/location-stock${qs({ location_id: locationId })}` : null)
+  const stock = useApi<{ item_id: number; avg_cost: number | null }[]>(locationId && me?.permissions.includes('stock.transfer') ? `/stock/location-stock${qs({ location_id: locationId })}` : null)
   const cost = new Map((stock.data ?? []).map((s) => [s.item_id, s.avg_cost]))
   const priced = stock.data !== undefined
   const worth = (l: { item: string; qty: string }) => (l.item && Number(l.qty) > 0 && cost.get(Number(l.item)) != null ? Number(l.qty) * cost.get(Number(l.item))! : null)

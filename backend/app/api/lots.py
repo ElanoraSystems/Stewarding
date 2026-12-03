@@ -264,8 +264,8 @@ def delete_rule(rule_id: int, user: User = Depends(require("lot.manage")), db: S
 
 @router.get("/suppliers")
 def list_suppliers(user: User = Depends(any_of("lot.view", "lot.receive", "lot.manage")), db: Session = Depends(get_db)):
-    """Active suppliers, so receiving does not depend on a stock permission."""
-    return [{"id": s.id, "name": s.name} for s in db.scalars(select(Supplier).where(Supplier.active.is_(True)).order_by(Supplier.name))]
+    """Active food suppliers (food lots come from food suppliers), so receiving does not depend on a stock permission."""
+    return [{"id": s.id, "name": s.name} for s in db.scalars(select(Supplier).where(Supplier.active.is_(True), Supplier.category == "food").order_by(Supplier.name))]
 
 
 def _item_dict(item: FoodItem) -> dict:

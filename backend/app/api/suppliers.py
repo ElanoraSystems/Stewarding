@@ -17,7 +17,8 @@ from ..services.inventory import norm
 router = APIRouter(prefix="/api/suppliers", tags=["suppliers"])
 
 EMAIL = r"^$|^[^@\s]+@[^@\s]+\.[^@\s]+$"
-FIELDS = ("id", "name", "contact", "phone", "email", "active")
+CATEGORY = r"^(food|non_food)$"
+FIELDS = ("id", "name", "contact", "phone", "email", "category", "active")
 
 
 class SupplierIn(BaseModel):
@@ -25,6 +26,7 @@ class SupplierIn(BaseModel):
     contact: str | None = Field(default=None, max_length=120)
     phone: str | None = Field(default=None, max_length=40)
     email: str | None = Field(default=None, max_length=200, pattern=EMAIL)
+    category: str = Field(default="food", pattern=CATEGORY)
 
 
 class SupplierUpdate(BaseModel):
@@ -32,6 +34,7 @@ class SupplierUpdate(BaseModel):
     contact: str | None = Field(default=None, max_length=120)
     phone: str | None = Field(default=None, max_length=40)
     email: str | None = Field(default=None, max_length=200, pattern=EMAIL)
+    category: str | None = Field(default=None, pattern=CATEGORY)
     active: bool | None = None
 
 
@@ -51,7 +54,7 @@ def create_supplier(body: SupplierIn, user: User = Depends(require("inventory.ma
     existing = db.scalar(select(Supplier).where(Supplier.name_key == norm(name)))
     if existing:
         raise HTTPException(status.HTTP_409_CONFLICT, f"Supplier {existing.name} already exists")
-    supplier = Supplier(name=name, name_key=norm(name), contact=body.contact, phone=body.phone, email=body.email)
+    supplier = Supplier(name=name, name_key=norm(name), contact=body.contact, phone=body.phone, email=body.email, category=body.category)
     db.add(supplier)
     db.flush()
     audit(db, user, "supplier.create", "supplier", supplier.id, None, body.model_dump())

@@ -168,3 +168,17 @@ def test_lookup_values_are_unique_editable_and_can_be_retired_or_deleted(client,
     assert client.delete(f"/api/lookups/{new.json()['id']}", headers=m).status_code == 200
     assert "Tray overloaded" not in [v["value"] for v in client.get("/api/lookups?kind=breakage_reason&include_inactive=true", headers=m).json()]
     assert db.scalar(select(AuditLog.id).where(AuditLog.action == "lookup.create"))
+
+
+def test_supplier_category_defaults_to_food_and_can_be_non_food(client, login):
+    m = login(MGR)
+    food = post(client, m, "/api/suppliers", {"name": "Fresh Farms"}).json()
+    soap = post(client, m, "/api/suppliers", {"name": "Clean Co", "category": "non_food"}).json()
+    assert food["category"] == "food" and soap["category"] == "non_food"
+    assert post(client, m, "/api/suppliers", {"name": "Odd One", "category": "other"}).status_code == 422
+    assert client.put(f"/api/suppliers/{food['id']}", json={"category": "non_food"}, headers=m).json()["category"] == "non_food"
+    listed = {s["name"]: s["category"] for s in client.get("/api/suppliers", headers=m).json()}
+    assert listed["Clean Co"] == "non_food"
+    # food lots are only received from food suppliers
+    names = [s["name"] for s in client.get("/api/lots/suppliers", headers=m).json()]
+    assert "Clean Co" not in names and "Fresh Farms" not in names

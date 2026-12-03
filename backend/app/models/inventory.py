@@ -31,6 +31,7 @@ class Supplier(Base):
     contact: Mapped[str | None] = mapped_column(String(120))
     phone: Mapped[str | None] = mapped_column(String(40))
     email: Mapped[str | None] = mapped_column(String(200))
+    category: Mapped[str] = mapped_column(String(20), default="food", server_default="food")  # food | non_food
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
