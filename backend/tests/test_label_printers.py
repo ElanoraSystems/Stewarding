@@ -132,3 +132,12 @@ def test_the_sample_label_as_a_75_by_50_pdf_for_the_browsers_print_dialog(client
     pdf = client.get(f"{PRINTERS}/test-pdf", headers=login(MGR))
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF") and pdf.headers["content-type"] == "application/pdf"
     assert client.get(f"{PRINTERS}/test-pdf", headers=login(SUP)).status_code == 403
+
+
+def test_labels_can_be_turned_180_degrees_for_a_printer_that_feeds_them_upside_down(client, login, db, clock, printer):
+    m = login(MGR)
+    normal = client.get(f"{PRINTERS}/test-zpl", headers=m).text
+    flipped = client.get(f"{PRINTERS}/test-zpl?flip=true", headers=m).text
+    assert "^POI" not in normal and "^POI" in flipped
+    assert b"/Rotate 180" in client.get(f"{PRINTERS}/test-pdf?flip=true", headers=m).content
+    assert b"/Rotate 180" not in client.get(f"{PRINTERS}/test-pdf", headers=m).content

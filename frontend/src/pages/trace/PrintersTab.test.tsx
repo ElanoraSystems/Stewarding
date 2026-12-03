@@ -44,6 +44,17 @@ describe('PrintersTab USB Zebra', () => {
     expect(mocks.openPdf).toHaveBeenCalledWith('/api/label-printers/test-pdf')
   })
 
+  it('turns the test label upside down when asked and remembers the choice', async () => {
+    mocks.scan.mockResolvedValue({ helper: null, printers: [], chosen: null, errors: [] })
+    const user = userEvent.setup()
+    render(<PrintersTab />)
+    await user.click(screen.getByLabelText(/comes out upside down/))
+    await user.click(screen.getByRole('button', { name: /Open test label to print/ }))
+    expect(mocks.openPdf).toHaveBeenLastCalledWith('/api/label-printers/test-pdf?flip=true')
+    expect(localStorage.getItem('label_upside_down')).toBe('1')
+    localStorage.clear()
+  })
+
   it('says when Browser Print answers but lists no printer', async () => {
     mocks.scan.mockResolvedValue({ helper: 'http://127.0.0.1:9100', printers: [], chosen: null, errors: [] })
     render(<PrintersTab />)

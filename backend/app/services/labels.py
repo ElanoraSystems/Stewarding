@@ -32,11 +32,12 @@ def _facts(info: dict) -> list[str]:
     return [line for line in (f"Supplier: {supplier}" if supplier else "", dates, stamped) if line]
 
 
-def labels_pdf(labels: list[dict]) -> bytes:
-    """One 75 x 50 mm page per label: QR, the readable facts, a bold use-by band and the lot code."""
+def labels_pdf(labels: list[dict], flip: bool = False) -> bytes:
+    """One 75 x 50 mm page per label: QR, the readable facts, a bold use-by band and the lot code. `flip` turns each page 180 degrees for printers that feed the label the other way up."""
     buf = io.BytesIO()
     page = canvas.Canvas(buf, pagesize=LABEL)
     for info in labels:
+        page.setPageRotation(180 if flip else 0)
         side, size = 3 * mm, 21 * mm
         widget = qr.QrCodeWidget(info["code"], barLevel="M")
         x0, y0, x1, y1 = widget.getBounds()
@@ -84,7 +85,7 @@ def _zpl_text(text: str) -> str:
     return text.replace("^", " ").replace("~", " ")
 
 
-def labels_zpl(labels: list[dict], dpi: int = 203) -> str:
+def labels_zpl(labels: list[dict], dpi: int = 203, flip: bool = False) -> str:
     """The same label in Zebra's own language, sized for the given printer resolution."""
     dot = dpi / 25.4
     width, height = round(LABEL_W_MM * dot), round(LABEL_H_MM * dot)
@@ -97,7 +98,7 @@ def labels_zpl(labels: list[dict], dpi: int = 203) -> str:
         block = width - left - side
         small, big = round(2.6 * dot), round(3.6 * dot)
         facts = _facts(info)
-        out += ["^XA", f"^PW{width}", f"^LL{height}", "^LH0,0", "^CI28",
+        out += ["^XA", "^POI" if flip else "^PON", f"^PW{width}", f"^LL{height}", "^LH0,0", "^CI28",
                 f"^FO{side},{side}^BQN,2,{magnification}^FDMA,{_zpl_text(info['code'])}^FS",
                 f"^FO{side},{round(25 * dot)}^A0N,{round(2.3 * dot)},{round(2.3 * dot)}^FB{round(23 * dot)},2,0,L^FD{_zpl_text(info.get('condition') or '')}^FS",
                 f"^FO{left},{side}^A0N,{big},{big}^FB{block},2,0,L^FD{_zpl_text(info['item'])}^FS",
