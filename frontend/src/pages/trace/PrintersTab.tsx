@@ -11,7 +11,7 @@ import { Select } from '@/components/ui/select'
 import { EmptyState, Skeleton } from '@/components/ui/table'
 import { api } from '@/lib/api'
 import { fetchText } from '@/lib/download'
-import { findLocalZebra, printOnLocalZebra, type LocalHelper } from '@/lib/zebraLocal'
+import { printOnLocalZebra, scanLocalZebra, type ZebraScan } from '@/lib/zebraLocal'
 import { useRun } from '@/lib/toast'
 import { useApi } from '@/lib/useApi'
 
@@ -34,32 +34,78 @@ interface Draft {
 
 const BLANK: Draft = { id: null, name: '', host: '', port: '9100', dpi: '203' }
 
-/** A Zebra plugged into this computer by USB is not added here: it is reached through Zebra Browser Print, and can be tested from this panel. */
+/** A Zebra plugged into this computer by USB is not added here: it is reached through Zebra Browser Print, and can be checked and test-printed from this panel. */
 function UsbZebra() {
   const run = useRun()
-  const [found, setFound] = useState<LocalHelper | null | undefined>(undefined)
-  useEffect(() => {
-    let live = true
-    findLocalZebra().then((f) => live && setFound(f))
-    return () => {
-      live = false
-    }
-  }, [])
+  const [scan, setScan] = useState<ZebraScan | null | undefined>(undefined)  // undefined: looking
+  const [uid, setUid] = useState('')
+  const [sent, setSent] = useState<string | null>(null)  // name of the printer a test label went to, until the person says how it went
+  const [outcome, setOutcome] = useState<'ok' | 'bad' | null>(null)
+
+  const look = () => {
+    setScan(undefined)
+    // a long wait: the browser may ask whether this site can reach devices on the local network, and that answer takes a moment
+    scanLocalZebra(8000).then((found) => {
+      setScan(found)
+      setUid(found.chosen?.uid ?? '')
+    })
+  }
+  useEffect(look, [])
+
+  const printer = scan?.printers.find((p) => p.uid === uid) ?? scan?.chosen ?? null
+
+  async function test() {
+    if (!scan?.helper || !printer) return
+    const helper = { base: scan.helper, printer }
+    setOutcome(null)
+    if (await run(async () => printOnLocalZebra(helper, await fetchText('/api/label-printers/test-zpl')), `Test label sent to ${printer.name}`)) setSent(printer.name)
+  }
+
   return (
-    <section aria-label="Zebra connected by USB" className="space-y-2 rounded-xl border border-border bg-surface p-4 text-sm">
+    <section aria-label="Zebra connected by USB" className="space-y-3 rounded-xl border border-border bg-surface p-4 text-sm">
       <h3 className="font-semibold">Zebra connected by USB</h3>
-      <p className="text-ink-muted">A USB printer is not added to the list below, which is only for printers on the network. Install the free Zebra Browser Print app on the computer the printer is plugged into and keep it running. Then &quot;Print on this computer&apos;s Zebra&quot; appears wherever labels are printed.</p>
-      {found === undefined && <p className="text-ink-muted">Looking for a Zebra on this computer…</p>}
-      {found === null && <p role="status" className="text-warn">No Zebra found on this computer. Check that the printer is on and plugged in, and that Zebra Browser Print is running, then reload this page.</p>}
-      {found && (
-        <div className="flex flex-wrap items-center gap-3">
-          <p role="status" className="font-semibold text-ok">Found on this computer: {found.printer.name}</p>
-          <Button type="button" variant="outline" size="sm"
-            onClick={() => run(async () => printOnLocalZebra(found, await fetchText('/api/label-printers/test-zpl')), `Test label sent to ${found.printer.name}`)}>
-            <PrinterIcon className="h-4 w-4" aria-hidden /> Test label
-          </Button>
+      <p className="text-ink-muted">A USB printer is not added to the list below, which is only for printers on the network. It is reached through the free Zebra Browser Print app, running on the computer the printer is plugged into. Then &quot;Print on this computer&apos;s Zebra&quot; appears wherever labels are printed.</p>
+      {scan === undefined && <p role="status" className="text-ink-muted">Looking for a Zebra on this computer. If your browser asks to allow access to devices on your network, choose Allow…</p>}
+      {scan && scan.helper === null && (
+        <div role="status" className="space-y-2">
+          <p className="font-semibold text-warn">This page cannot reach Zebra Browser Print. The printer itself may be fine: the check is made by your browser.</p>
+          <ol className="list-decimal space-y-1 pl-5 text-ink-muted">
+            <li>Make sure Zebra Browser Print is running (its icon is in the taskbar tray). Its own settings page showing your printer does not mean the browser can reach it.</li>
+            <li>If the browser asked to allow this site to access devices on your network, choose Allow. To change it later, click the icon at the left of the address bar, then Site settings, then set Local network access to Allow.</li>
+            <li>Open <span className="font-mono">https://127.0.0.1:9101/ssl_support</span> in a new tab once and accept the certificate, then come back.</li>
+            <li>Use Chrome or Edge. Safari blocks this kind of connection.</li>
+          </ol>
+          {scan.errors.length > 0 && <p className="text-xs text-ink-muted">Details: {scan.errors.join('; ')}</p>}
         </div>
       )}
+      {scan && scan.helper !== null && scan.printers.length === 0 && (
+        <p role="status" className="font-semibold text-warn">Zebra Browser Print answered, but it lists no printer. Open its settings, check the printer is on and plugged in, and add or select it there.</p>
+      )}
+      {scan && printer && (
+        <div className="space-y-2">
+          <p role="status" className="font-semibold text-ok">Connected to Zebra Browser Print. Printer found: {printer.name}</p>
+          <div className="flex flex-wrap items-center gap-3">
+            {scan.printers.length > 1 && (
+              <Select aria-label="Zebra on this computer" className="h-9 w-auto" value={printer.uid} onChange={(e) => setUid(e.target.value)}>
+                {scan.printers.map((p) => <option key={p.uid} value={p.uid}>{p.name}</option>)}
+              </Select>
+            )}
+            <Button type="button" variant="outline" size="sm" onClick={test}><PrinterIcon className="h-4 w-4" aria-hidden /> Print a test label</Button>
+          </div>
+        </div>
+      )}
+      {sent && outcome === null && (
+        <div role="status" className="flex flex-wrap items-center gap-3 rounded-lg bg-surface-muted p-3">
+          <span>A test label was sent to {sent}. Did it print?</span>
+          <Button type="button" size="sm" onClick={() => setOutcome('ok')}>Yes, it printed</Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => setOutcome('bad')}>No</Button>
+        </div>
+      )}
+      {outcome === 'ok' && <p role="status" className="font-semibold text-ok">Confirmed: labels will print on {sent}.</p>}
+      {outcome === 'bad' && (
+        <p role="status" className="text-warn">The label reached Zebra Browser Print but did not print. Check the printer has 75 x 50 mm labels loaded and its light is steady green (not red), press Feed once so it finds the label gap, and that the printer is the one chosen above.</p>
+      )}
+      {scan !== undefined && <Button type="button" variant="ghost" size="sm" onClick={look}>Check again</Button>}
     </section>
   )
 }

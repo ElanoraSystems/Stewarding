@@ -3,29 +3,42 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { PrintersTab } from '@/pages/trace/PrintersTab'
 
-const mocks = vi.hoisted(() => ({ find: vi.fn(), print: vi.fn(async () => {}), fetchText: vi.fn(async () => '^XA^XZ') }))
-vi.mock('@/lib/zebraLocal', () => ({ findLocalZebra: mocks.find, printOnLocalZebra: mocks.print }))
+const mocks = vi.hoisted(() => ({ scan: vi.fn(), print: vi.fn(async () => {}), fetchText: vi.fn(async () => '^XA^XZ') }))
+vi.mock('@/lib/zebraLocal', () => ({ scanLocalZebra: mocks.scan, printOnLocalZebra: mocks.print }))
 vi.mock('@/lib/download', () => ({ fetchText: mocks.fetchText }))
 vi.mock('@/lib/api', () => ({ api: vi.fn() }))
 vi.mock('@/lib/toast', () => ({ useRun: () => async (action: () => Promise<unknown>) => (await action(), true) }))
 vi.mock('@/lib/useApi', () => ({ useApi: () => ({ data: [], reload: vi.fn() }) }))
 
+const ZD = { uid: 'u', name: 'ZDesigner ZD220-203dpi ZPL' }
+
 describe('PrintersTab USB Zebra', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  it('explains USB printers and offers a test label when one is found on this computer', async () => {
-    mocks.find.mockResolvedValue({ base: 'http://127.0.0.1:9100', printer: { uid: 'u', name: 'ZD421' } })
+  it('shows the printer found, prints a test label and asks whether it printed', async () => {
+    mocks.scan.mockResolvedValue({ helper: 'http://127.0.0.1:9100', printers: [ZD], chosen: ZD, errors: [] })
     const user = userEvent.setup()
     render(<PrintersTab />)
-    expect(screen.getByText(/Zebra Browser Print/)).toBeTruthy()
-    expect(await screen.findByText(/Found on this computer: ZD421/)).toBeTruthy()
-    await user.click(screen.getByRole('button', { name: /Test label/ }))
-    expect(mocks.print).toHaveBeenCalledWith(expect.objectContaining({ printer: expect.objectContaining({ name: 'ZD421' }) }), '^XA^XZ')
+    expect(await screen.findByText(/Printer found: ZDesigner ZD220-203dpi ZPL/)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: /Print a test label/ }))
+    expect(mocks.print).toHaveBeenCalledWith({ base: 'http://127.0.0.1:9100', printer: ZD }, '^XA^XZ')
+    await user.click(await screen.findByRole('button', { name: /Yes, it printed/ }))
+    expect(screen.getByText(/Confirmed: labels will print on/)).toBeTruthy()
   })
 
-  it('says so when no Zebra is found', async () => {
-    mocks.find.mockResolvedValue(null)
+  it('explains what to check when the browser cannot reach Zebra Browser Print', async () => {
+    mocks.scan.mockResolvedValue({ helper: null, printers: [], chosen: null, errors: ['http://127.0.0.1:9100: blocked or not running'] })
+    const user = userEvent.setup()
     render(<PrintersTab />)
-    expect(await screen.findByText(/No Zebra found on this computer/)).toBeTruthy()
+    expect(await screen.findByText(/cannot reach Zebra Browser Print/)).toBeTruthy()
+    expect(screen.getByText(/ssl_support/)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Check again' }))
+    expect(mocks.scan).toHaveBeenCalledTimes(2)
+  })
+
+  it('says when Browser Print answers but lists no printer', async () => {
+    mocks.scan.mockResolvedValue({ helper: 'http://127.0.0.1:9100', printers: [], chosen: null, errors: [] })
+    render(<PrintersTab />)
+    expect(await screen.findByText(/lists no printer/)).toBeTruthy()
   })
 })

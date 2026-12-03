@@ -17,7 +17,7 @@ interface NetworkPrinter {
 
 const CHOICE = 'lot_label_printer'
 
-// the Zebra helper on this computer is looked for once per page load, not each time a label panel opens
+// a Zebra helper that was found is remembered for the page load, not looked for each time a label panel opens
 let helperSearch: Promise<LocalHelper | null> | undefined
 
 /** Prints the 75 x 50 mm labels for some lots: straight to a network Zebra, to a Zebra on this computer, or as a PDF or ZPL file. */
@@ -42,7 +42,10 @@ export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: numbe
 
   useEffect(() => {
     let live = true
-    helperSearch ??= findLocalZebra()
+    helperSearch ??= findLocalZebra().then((found) => {
+      if (!found) helperSearch = undefined  // a miss is not remembered: starting Browser Print or answering the browser's question fixes it
+      return found
+    })
     helperSearch.then((found) => live && setLocal(found))
     return () => {
       live = false
