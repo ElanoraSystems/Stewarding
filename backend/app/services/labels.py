@@ -82,8 +82,8 @@ def labels_pdf(labels: list[dict], flip: bool = False) -> bytes:
             y -= 8.2
 
         band_y, band_h = 6.6 * mm, 5.6 * mm
-        page.rect(side, band_y, LABEL[0] - 2 * side, band_h, stroke=0, fill=1)
-        page.setFillColor(colors.white)
+        page.setLineWidth(0.35 * mm)
+        page.rect(side, band_y, LABEL[0] - 2 * side, band_h, stroke=1, fill=0)  # an outline, not a solid block: kinder to a thermal print head
         page.setFont("Helvetica-Bold", 12)
         page.drawCentredString(LABEL[0] / 2, band_y + 1.6 * mm, f"USE BY {info['use_by']}" if info.get("use_by") else "NO USE-BY SET")
         page.setFillColor(colors.black)
@@ -117,7 +117,7 @@ html, body { margin: 0; padding: 0; background: #fff; font-family: Helvetica, Ar
 .side { left: 29mm; width: 43mm; font-size: 7.4pt; line-height: 1; white-space: nowrap; overflow: hidden }
 .side.b { font-size: 8.5pt; font-weight: bold }
 .fact { left: 3mm; width: 69mm; font-size: 7pt; line-height: 1; white-space: nowrap; overflow: hidden }
-.band { left: 3mm; top: 37.8mm; width: 69mm; height: 5.6mm; background: #000; color: #fff; font-size: 12pt; font-weight: bold; text-align: center; line-height: 5.6mm }
+.band { left: 3mm; top: 37.8mm; width: 69mm; height: 5.6mm; border: 0.35mm solid #000; color: #000; font-size: 12pt; font-weight: bold; text-align: center; line-height: 4.9mm }
 .code { left: 3mm; top: 43.6mm; width: 69mm; font-size: 12.5pt; font-weight: bold; text-align: center }
 @media screen { body { background: #e5e7eb; padding: 12px } .label { margin: 0 0 12px; box-shadow: 0 1px 4px rgba(0,0,0,.3) } }
 '''
@@ -149,17 +149,19 @@ html, body { margin: 0; padding: 0; background: #fff; font-family: Helvetica, Ar
 .label.flip { transform: rotate(180deg) }
 .label > * { position: absolute; margin: 0; left: 3mm; width: 44mm }
 .item { top: 3mm; font-size: 11pt; font-weight: bold; line-height: 1.12; max-height: 9.6mm; overflow: hidden }
-.detail { top: 13mm; font-size: 7.5pt; line-height: 1.1; max-height: 6mm; overflow: hidden }
-.pack { top: 19.6mm; font-size: 9.5pt; font-weight: bold; line-height: 1 }
-.origin { top: 23.6mm; font-size: 7.8pt; line-height: 1; white-space: nowrap; overflow: hidden }
-.qr { top: 27mm; width: 20mm; height: 20mm }
-.cond { top: 27.6mm; left: 27.5mm; width: 19.5mm; font-size: 7pt; line-height: 1.1; max-height: 14mm; overflow: hidden }
-.facts { top: 48.4mm; font-size: 6.6pt; line-height: 1.08; max-height: 13.4mm; overflow: hidden }
+.detail { top: 12.8mm; font-size: 7.5pt; line-height: 1.1; max-height: 5.6mm; overflow: hidden }
+.meta { top: 18.8mm }
+.meta > * { position: static; line-height: 1.1; white-space: nowrap; overflow: hidden }
+.pack { font-size: 9.5pt; font-weight: bold }
+.origin { font-size: 7.8pt }
+.qr { top: 25mm; width: 19mm; height: 19mm }
+.cond { top: 25.4mm; left: 27.5mm; width: 19.5mm; font-size: 7pt; line-height: 1.1; max-height: 14mm; overflow: hidden }
+.facts { top: 45.4mm; font-size: 6.6pt; line-height: 1.08; max-height: 12.4mm; overflow: hidden }
 .facts div { margin-bottom: 0.4mm }
-.band { top: 62.6mm; height: 8mm; background: #000; color: #fff; text-align: center; padding-top: 0.8mm; line-height: 1.05 }
+.band { top: 58.6mm; height: 8mm; border: 0.35mm solid #000; color: #000; text-align: center; padding-top: 0.5mm; line-height: 1.05 }
 .band small { display: block; font-size: 6.5pt; letter-spacing: .08em }
 .band b { display: block; font-size: 10.5pt }
-.code { top: 71.4mm; font-size: 10.5pt; font-weight: bold; text-align: center; line-height: 1 }
+.code { top: 67.6mm; font-size: 10.5pt; font-weight: bold; text-align: center; line-height: 1 }
 @media screen { body { background: #e5e7eb; padding: 12px } .label { margin: 0 0 12px; box-shadow: 0 1px 4px rgba(0,0,0,.3) } }
 '''
 
@@ -170,12 +172,11 @@ def _portrait_html(labels: list[dict], flip: bool) -> str:
     pages = []
     for info in labels:
         side = _side(info)
-        pack = "".join(f'<div class="pack">{e(line)}</div>' for line, bold in side if bold)
-        origin = "".join(f'<div class="origin">{e(line)}</div>' for line, bold in side if not bold)
+        meta = "".join(f'<div class="{"pack" if bold else "origin"}">{e(line)}</div>' for line, bold in side)
         facts = "".join(f"<div>{e(line)}</div>" for line in _facts(info))
         use_by = e(info["use_by"]) if info.get("use_by") else "NOT SET"
         pages.append(
-            f'<div class="label{" flip" if flip else ""}"><div class="item">{e(info["item"])}</div><div class="detail">{e(info.get("detail") or "")}</div>{pack}{origin}'
+            f'<div class="label{" flip" if flip else ""}"><div class="item">{e(info["item"])}</div><div class="detail">{e(info.get("detail") or "")}</div><div class="meta">{meta}</div>'
             f'<div class="qr">{_qr_svg(info["code"])}</div><div class="cond">{e(info.get("condition") or "")}</div><div class="facts">{facts}</div>'
             f'<div class="band"><small>USE BY</small><b>{use_by}</b></div><div class="code">{e(info["code"])}</div></div>')
     return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Labels</title>'
@@ -209,8 +210,8 @@ def labels_zpl(labels: list[dict], dpi: int = 203, flip: bool = False) -> str:
             out.append(f"^FO{left},{round((18.6 + n * 3.2) * dot)}^A0N,{size},{size}^FB{block},1,0,L^FD{_zpl_text(line)}^FS")
         for n, line in enumerate(facts):
             out.append(f"^FO{side},{round((29.8 + n * 2.9) * dot)}^A0N,{small},{small}^FB{full},1,0,L^FD{_zpl_text(line)}^FS")
-        out += [f"^FO{side},{round(37.8 * dot)}^GB{full},{round(5.6 * dot)},{round(5.6 * dot)}^FS",
-                f"^FO{side},{round(38.9 * dot)}^A0N,{round(3.6 * dot)},{round(3.6 * dot)}^FB{full},1,0,C^FR^FD"
+        out += [f"^FO{side},{round(37.8 * dot)}^GB{full},{round(5.6 * dot)},{max(1, round(0.35 * dot))}^FS",
+                f"^FO{side},{round(38.9 * dot)}^A0N,{round(3.6 * dot)},{round(3.6 * dot)}^FB{full},1,0,C^FD"
                 f"{_zpl_text('USE BY ' + info['use_by'] if info.get('use_by') else 'NO USE-BY SET')}^FS",
                 f"^FO{side},{round(43.6 * dot)}^A0N,{round(4.2 * dot)},{round(4.2 * dot)}^FB{full},1,0,C^FD{_zpl_text(info['code'])}^FS",
                 "^XZ"]
