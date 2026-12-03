@@ -16,3 +16,24 @@ export function setFlip(on: boolean): void {
     /* only a convenience */
   }
 }
+
+const SHAPE = 'label_shape'
+
+export type LabelShape = 'portrait' | 'landscape'
+
+/** Whether the browser label page is made for 50 x 75 mm stock fed the tall way (the default) or 75 x 50 mm; remembered on this computer only. */
+export function getShape(): LabelShape {
+  try {
+    return localStorage.getItem(SHAPE) === 'landscape' ? 'landscape' : 'portrait'
+  } catch {
+    return 'portrait'
+  }
+}
+
+export function setShape(shape: LabelShape): void {
+  try {
+    localStorage.setItem(SHAPE, shape)
+  } catch {
+    /* only a convenience */
+  }
+}
