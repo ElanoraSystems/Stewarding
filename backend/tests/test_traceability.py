@@ -634,3 +634,26 @@ def test_the_recall_record_finds_a_lot_by_code_or_a_suppliers_deliveries_in_a_pe
     assert many.status_code == 200 and many.json()["groups"][0]["title"] == "Deliveries traced" and many.json()["groups"][0]["rows"][0]["lot"] == lot["code"]
     assert client.get(f"{url}?q={lot['code']}", headers=login(SUP_RB)).status_code == 400    # not at their location: not found, nothing leaks
     assert client.get(f"{url}/export?q={lot['code']}&fmt=xlsx", headers=m).content.startswith(b"PK")
+
+
+def test_portioning_records_temperature_and_time_and_holds_portions_cut_warm_or_slow(client, login, db, clock):
+    m, sup = login(MGR), login(SUP)
+    item = food(client, m)
+    rule(client, m, hours=96)
+    cook = butcher(client, db, m)
+    lot = receive(client, sup, db, item, expiry_on="2026-03-06").json()
+    fine = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part()], "temp_c": 3.5, "minutes_out": 20}).json()["lots"][0]
+    assert fine["status"] == "active" and fine["temp_c"] == 3.5
+    events = [e.detail for e in db.scalars(select(LotEvent).where(LotEvent.lot_id == fine["id"]))]
+    assert "Portioned at 3.5 C, 20 min out of refrigeration" in events
+    warm = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part()], "temp_c": 9}).json()["lots"][0]
+    slow = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part()], "minutes_out": 150}).json()["lots"][0]
+    assert warm["status"] == "on_hold" and slow["status"] == "on_hold"
+    why = [e.detail for e in db.scalars(select(LotEvent).where(LotEvent.lot_id == warm["id"], LotEvent.kind == "status"))]
+    assert why and "9 C is above" in why[0]
+    # nothing entered: portioned as before; frozen portions are not held for time out of refrigeration
+    plain = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part()]}).json()["lots"][0]
+    rule(client, m, condition="frozen", hours=2000)
+    frozen = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(condition="frozen")], "minutes_out": 150})
+    assert plain["status"] == "active" and frozen.status_code == 201 and frozen.json()["lots"][0]["status"] == "active"
+    assert client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part()], "minutes_out": -1}).status_code == 422

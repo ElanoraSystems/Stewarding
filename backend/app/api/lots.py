@@ -94,9 +94,14 @@ class PartIn(BaseModel):
         return " ".join(value.split())
 
 
+OUT_OF_FRIDGE_MAX_MINUTES = 120  # CXC 39-1993: chilled food is portioned quickly; beyond two hours out of refrigeration it is not kept
+
+
 class SplitIn(BaseModel):
     parts: list[PartIn] = Field(min_length=1, max_length=30)
     finish_parent: bool = False
+    temp_c: Decimal | None = Field(default=None, ge=-60, le=80)  # core temperature while portioning
+    minutes_out: int | None = Field(default=None, ge=0, le=1440)  # time out of refrigeration while portioning
 
 
 class StatusIn(BaseModel):
@@ -547,7 +552,9 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
         raise HTTPException(status.HTTP_409_CONFLICT, f"{reason}, so it cannot be split")
     tz = db.get(Location, parent.location_id).timezone
     manager = "lot.manage" in permissions_of(user)
+    limits = cold_chain_limits(db)
     made = []
+    held = []  # (child, why): portions cut too warm or after too long out of refrigeration are kept apart
     for part in body.parts:
         if parent.condition == "thawed" and part.condition != "thawed":
             raise HTTPException(status.HTTP_409_CONFLICT, "Thawed food keeps only on its thawed shelf life and cannot be frozen or re-stored; portion it as thawed")
@@ -572,11 +579,25 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
         child = Lot(code=child_code(db, parent), kind="portion", food_item_id=parent.food_item_id, food_group=parent.food_group, condition=part.condition,
                     supplier_id=parent.supplier_id, supplier_lot=parent.supplier_lot, produced_on=parent.produced_on, expiry_on=parent.expiry_on,
                     use_by=use_by, qty=qty, unit=unit, waste_qty=part.waste, pack_count=part.count, pack_description=pack,
-                    tag_number=parent.tag_number, location_id=parent.location_id, created_by=user.id, created_at=now)
+                    tag_number=parent.tag_number, location_id=parent.location_id, created_by=user.id, created_at=now, temp_c=body.temp_c)
+        why = []
+        limit = limits.get(part.condition, limits["chilled_raw"])  # thawed food is held to the chilled limit
+        if body.temp_c is not None and body.temp_c > Decimal(str(limit)):
+            why.append(f"{body.temp_c:g} C is above the {limit:g} C limit for {CONDITIONS[part.condition].lower()} food")
+        if part.condition != "frozen" and body.minutes_out is not None and body.minutes_out > OUT_OF_FRIDGE_MAX_MINUTES:
+            why.append(f"{body.minutes_out} minutes out of refrigeration is over the {OUT_OF_FRIDGE_MAX_MINUTES} minute limit")
+        if why:
+            child.status = "on_hold"
         db.add(child)
         db.flush()
         db.add(LotLink(parent_id=parent.id, child_id=child.id))
         made.append(child)
+        measured = ", ".join(x for x in (f"{body.temp_c:g} C" if body.temp_c is not None else "", f"{body.minutes_out} min out of refrigeration" if body.minutes_out is not None else "") if x)
+        if measured:
+            db.add(LotEvent(lot_id=child.id, kind="portioning", detail=f"Portioned at {measured}"[:300], user_id=user.id, at=now))
+        if why:
+            held.append(child)
+            db.add(LotEvent(lot_id=child.id, kind="status", detail=("Held when portioned: " + "; ".join(why))[:300], user_id=user.id, at=now))
         if not _portion_taken(db, part.description):
             db.add(PortionName(name=part.description, food_item_id=parent.food_item_id))
             db.flush()
@@ -585,7 +606,9 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
     if body.finish_parent:
         parent.status = "used_up"
         db.add(LotEvent(lot_id=parent.id, kind="status", detail="Used up after splitting", user_id=user.id, at=now))
-    audit(db, user, "lot.split", "lot", parent.id, None, {"parent": parent.code, "children": [c.code for c in made]})
+    audit(db, user, "lot.split", "lot", parent.id, None, {"parent": parent.code, "children": [c.code for c in made],
+                                                          "temp_c": float(body.temp_c) if body.temp_c is not None else None, "minutes_out": body.minutes_out,
+                                                          "held": [c.code for c in held]})
     db.commit()
     maps = _maps(db)
     return {"parent": _lot(parent, maps, now), "lots": [_lot(c, maps, now) for c in made]}
