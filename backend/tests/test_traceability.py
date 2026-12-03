@@ -57,7 +57,8 @@ def test_receiving_makes_a_numbered_lot_with_the_supplier_details_and_a_use_by(c
     assert lot["use_by"] == "2026-03-10T20:00:00Z"                       # no rule yet: the end of the supplier's expiry day, Dubai time
     assert receive(client, sup, db, item).json()["code"] == "B2610-884-B"
     rule(client, m, condition="chilled_raw", hours=48)
-    assert receive(client, sup, db, item).json()["use_by"] == "2026-03-04T02:05:00Z"   # the rule is earlier than the expiry
+    assert receive(client, sup, db, item).json()["use_by"] == "2026-03-10T20:00:00Z"   # the supplier's date stands for the sealed pack, the in-house rule does not shorten it
+    assert receive(client, sup, db, item, expiry_on=None).json()["use_by"] == "2026-03-04T02:05:00Z"   # no expiry on the pack: the in-house rule counts from receipt
     assert receive(client, sup, db, item, expiry_on=None, produced_on=None).json()["use_by"] == "2026-03-04T02:05:00Z"
 
 
@@ -719,3 +720,18 @@ def test_a_delivery_can_be_corrected_until_it_is_portioned(client, login, db, cl
     blocked = client.put(f"{LOTS}/{lot['id']}", headers=sup, json={**fix, "supplier_lot": "C77-1", "reason": "Too late"})
     assert blocked.status_code == 409 and "portioned" in blocked.json()["detail"]
     assert client.get(f"{LOTS}/{lot['id']}", headers=sup).json()["can_edit"] is False
+
+
+def test_the_in_house_shelf_life_applies_when_a_lot_is_portioned_never_past_the_supplier_date(client, login, db, clock):
+    m, sup = login(MGR), login(SUP)
+    item = food(client, m)
+    rule(client, m, condition="chilled_raw", hours=48)
+    rule(client, m, condition="vacuum_chilled", hours=24)
+    cook = butcher(client, db, m)
+    lot = receive(client, sup, db, item, expiry_on="2026-03-10").json()
+    assert lot["use_by"] == "2026-03-10T20:00:00Z"                              # the original pack keeps the supplier's expiry
+    child = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part()]}).json()["lots"][0]
+    assert child["use_by"] == "2026-03-03T02:05:00Z"                            # 24 h from the split: the in-house date applies once it is cut
+    soon = receive(client, sup, db, item, expiry_on="2026-03-02", supplier_lot="C1").json()
+    cut = client.post(f"{LOTS}/{soon['id']}/split", headers=cook, json={"parts": [part()]}).json()["lots"][0]
+    assert cut["use_by"] == "2026-03-02T20:00:00Z"                              # but never later than the supplier's date

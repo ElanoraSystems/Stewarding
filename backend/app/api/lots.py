@@ -24,7 +24,7 @@ from ..services.monitoring import describe
 from ..services.organization import report_identity, stamp
 from ..services.recall import lot_groups
 from ..services.traceability import (COLD_CHAIN_KEY, CONDITIONS, GROUPS, STATUSES, LotError, ancestors, balance, child_code, cold_chain_limits,
-                                     descendants, lot_code, received_code, usable, use_by_for)
+                                     descendants, lot_code, received_code, received_use_by, usable, use_by_for)
 
 router = APIRouter(prefix="/api/lots", tags=["food traceability"])
 
@@ -549,7 +549,7 @@ def receive_lot(body: ReceiveIn, user: User = Depends(require("lot.receive")), d
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Enter where the {GROUPS[item.food_group][0].lower()} comes from (its country of origin)")
     tz = db.get(Location, body.location_id).timezone
     now = timeutil.utc_now()
-    use_by = use_by_for(db, item.food_group, body.condition, now, body.expiry_on, tz, rule_required=False)
+    use_by = received_use_by(db, item.food_group, body.condition, now, body.expiry_on, tz)
     if use_by is not None and use_by <= now:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This food is already past its expiry date. Reject the delivery instead of receiving it")
     limit = cold_chain_limits(db)[body.condition]
@@ -589,7 +589,7 @@ def edit_lot(lot_id: int, body: EditIn, user: User = Depends(any_of("lot.receive
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Enter where the {GROUPS[item.food_group][0].lower()} comes from (its country of origin)")
     tz = db.get(Location, lot.location_id).timezone
     now = timeutil.utc_now()
-    use_by = use_by_for(db, item.food_group, body.condition, lot.created_at, body.expiry_on, tz, rule_required=False)
+    use_by = received_use_by(db, item.food_group, body.condition, lot.created_at, body.expiry_on, tz)
     if use_by is not None and use_by <= now:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This food is already past its expiry date, so the lot cannot be kept")
     new = {"food_item_id": body.food_item_id, "condition": body.condition, "supplier_id": body.supplier_id, "supplier_lot": _clean(body.supplier_lot),

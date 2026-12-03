@@ -76,6 +76,14 @@ def use_by_for(db: Session, group: str, condition: str, start: datetime, expiry_
     return min(options) if options else None
 
 
+def received_use_by(db: Session, group: str, condition: str, start: datetime, expiry_on: date | None, tz: str) -> datetime | None:
+    """A delivery in its original pack keeps the supplier's date (end of the expiry day); the in-house shelf-life rule counts from `start` only when the pack has no expiry.
+    The in-house rule applies once the lot is portioned (or thawed), never later than the supplier's date."""
+    if expiry_on:
+        return timeutil.local_to_utc(expiry_on + timedelta(days=1), time(0), tz)
+    return use_by_for(db, group, condition, start, None, tz, rule_required=False)
+
+
 def _taken(db: Session, code: str) -> bool:
     return db.scalar(select(Lot.id).where(Lot.code == code)) is not None
 
