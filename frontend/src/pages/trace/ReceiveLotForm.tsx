@@ -5,6 +5,8 @@ import { Field } from '@/components/ui/field'
 import { SignedNumberInput } from '@/components/ui/signed-number-input'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
+import { ItemPicker } from '@/components/ItemPicker'
+import type { Item } from '@/lib/useItems'
 import { Skeleton } from '@/components/ui/table'
 import { api } from '@/lib/api'
 import { fmtDateTime } from '@/lib/format'
@@ -32,6 +34,8 @@ export function ReceiveLotForm({ onSaved }: { onSaved: () => void }) {
   const [form, setForm] = useState(BLANK)
   const [made, setMade] = useState<Lot | null>(null)
   const set = (key: keyof typeof BLANK, value: string) => setForm((f) => ({ ...f, [key]: value }))
+  // the shared picker searches by code and name; for food the "code" is its group, so typing a group narrows the list too
+  const pickable = (foods.data ?? []).map((f) => ({ id: f.id, code: f.group_label, name: f.name, unit: '' }) as Item)
   const group = foods.data?.find((f) => String(f.id) === form.item)?.food_group
 
   async function save(event: FormEvent) {
@@ -74,10 +78,7 @@ export function ReceiveLotForm({ onSaved }: { onSaved: () => void }) {
     <form onSubmit={save} className="max-w-3xl space-y-4 rounded-xl border border-border bg-surface p-5">
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Food item">
-          <Select required value={form.item} onChange={(e) => set('item', e.target.value)}>
-            <option value="">Select a food item</option>
-            {foods.data.map((f) => <option key={f.id} value={f.id}>{f.name} ({f.group_label})</option>)}
-          </Select>
+          <ItemPicker label="Food item" placeholder="Type to search food items" items={pickable} value={form.item} onChange={(id) => set('item', id)} />
         </Field>
         <WorkLocationSelect label="Received at" fill value={locationId} onChange={setLocationId} />
         <Field label="How it arrived">
