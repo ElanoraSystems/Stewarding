@@ -124,3 +124,52 @@ def test_hot_holding_is_63_degrees_every_two_hours_and_a_missed_check_is_critica
     assert over and {n.priority for n in over} == {"critical"} and "CCP check overdue" in over[0].title
     low = client.post("/api/monitoring/readings", headers=login(STEWARD), json={"equipment_id": point["id"], "schedule_id": holding["id"], "value": 62})
     assert low.status_code == 201 and low.json()["passed"] is False  # under 63 fails like any reading
+
+
+def go_in_typed(client, h, point, name, value=70):
+    return client.post("/api/monitoring/readings/batch", headers=h, json={"equipment_id": point["id"], "readings": [
+        {"schedule_id": stage(point, "Time in")["id"], "value": value, "reference": name}]})
+
+
+def test_a_dish_typed_at_time_in_gets_the_day_and_a_number_and_the_same_dish_again_the_next_number(client, login, db, clock):
+    m = login(MGR)
+    point = make(client, m, db, "cooling")
+    first = go_in_typed(client, m, point, "Chicken curry")
+    assert first.status_code == 201 and first.json()[0]["reference"] == "Chicken curry · 2 Mar 2026 · #1"
+    start = first.json()[0]["id"]
+    assert check(client, m, point, "Within 2 hours", 8, start).json()[0]["reference"] == "Chicken curry · 2 Mar 2026 · #1"  # the later stages carry it
+    other = make(client, m, db, "cooling", "BQ")
+    assert go_in_typed(client, m, other, "chicken CURRY").json()[0]["reference"].endswith("#1")  # another outlet counts for itself
+    second = go_in_typed(client, m, point, "Chicken curry", 71)
+    assert second.json()[0]["reference"] == "Chicken curry · 2 Mar 2026 · #2"
+    clock.advance(days=1)
+    assert go_in_typed(client, m, point, "Chicken curry", 72).json()[0]["reference"] == "Chicken curry · 3 Mar 2026 · #1"
+    assert go_in_typed(client, m, point, "Chicken curry · 3 Mar 2026 · #1", 72).json()[0]["reference"] == "Chicken curry · 3 Mar 2026 · #1"  # already labelled: kept
+
+
+def test_a_received_lot_keeps_its_own_code_at_cooling(client, login, db, clock):
+    m = login(MGR)
+    point = make(client, m, db, "cooling")
+    start = go_in(client, m, point)
+    assert client.get("/api/monitoring/batches", headers=m).json() == []  # a lot has its own code, so it is not an in-house batch
+    assert "·" not in client.get("/api/monitoring/pending", headers=m).json()[0]["item"]
+
+
+def test_batches_in_storage_are_listed_for_reheating_and_marked_when_reheated(client, login, db, clock):
+    m = login(MGR)
+    point = make(client, m, db, "cooling")
+    start = go_in_typed(client, m, point, "Tomato sauce").json()[0]["id"]
+    listed = client.get("/api/monitoring/batches", headers=m).json()
+    assert [(b["label"], b["cooled"], b["reheated"]) for b in listed] == [("Tomato sauce · 2 Mar 2026 · #1", False, False)]
+    clock.advance(minutes=100)
+    check(client, m, point, "Within 2 hours", 8, start)
+    clock.advance(minutes=60)
+    check(client, m, point, "In storage within 4 hours", 3, start)
+    assert client.get("/api/monitoring/batches", headers=m).json()[0]["cooled"] is True
+    reheat = make(client, m, db, "reheating")
+    out = stage(reheat, "Out of refrigeration")
+    client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": reheat["id"], "readings": [{"schedule_id": out["id"], "value": 4, "reference": "Tomato sauce · 2 Mar 2026 · #1"}]})
+    assert client.get("/api/monitoring/batches", headers=m).json()[0]["reheated"] is True
+    clock.advance(days=6)
+    assert client.get("/api/monitoring/batches", headers=m).json() == []  # past the five days
+    assert len(client.get("/api/monitoring/batches?days=30", headers=m).json()) == 1

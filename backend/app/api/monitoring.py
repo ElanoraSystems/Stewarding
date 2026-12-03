@@ -14,7 +14,7 @@ from ..models import (ApprovalRecord, CorrectiveAction, Employee, Equipment, Equ
                       TemperatureReading, User)
 from ..pagination import paginate, row
 from ..permissions import MANAGER, SUPERVISOR
-from ..services import approvers, calibration, capa
+from ..services import approvers, batches, calibration, capa
 from ..services.notify import notify, recipients
 from ..services.scan import require_scan
 from ..services.settings import get_setting
@@ -192,6 +192,13 @@ def due(location_id: int | None = None, user: User = Depends(require("temp.view"
     return due_checks(db, _visible_equipment(db, user, location_id), timeutil.utc_now())
 
 
+@router.get("/batches")
+def in_house_batches(location_id: int | None = None, days: int = Query(batches.STORAGE_DAYS, ge=1, le=90), user: User = Depends(require("temp.view")),
+                     db: Session = Depends(get_db)):
+    """Dishes cooked in house and cooled recently, to choose from when they are reheated or defrosted instead of typing the name again."""
+    return batches.in_storage(db, _visible_equipment(db, user, location_id), days)
+
+
 @router.get("/pending")
 def pending(location_id: int | None = None, user: User = Depends(require("temp.view")), db: Session = Depends(get_db)):
     return pending_entries(db, _visible_equipment(db, user, location_id), timeutil.utc_now())
@@ -265,6 +272,8 @@ def _record(db: Session, user: User, body: ReadingIn) -> TemperatureReading:
     start = _entry_started(db, eq, sched, body.start_reading_id)
     lots = _lots_used(db, user, sched, body, start)
     reference = ", ".join(lot.code for lot in lots)[:120] if lots else (start.reference if start else (body.reference or "").strip() or None)
+    if reference and not lots and sched.phase == "start" and eq.kind == batches.BATCH_KIND and body.retest_of_id is None:
+        reference = batches.label_for(db, eq.location_id, reference, timeutil.utc_now())  # a dish cooked in house: name, day made and a number
     if sched.require_reference and reference is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Enter the batch, lot or product reference for this check")
     if body.evidence_path and not is_valid_evidence(body.evidence_path):
