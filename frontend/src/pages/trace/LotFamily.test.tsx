@@ -7,7 +7,7 @@ import type { Lot } from '@/pages/trace/types'
 const lot = (over: Partial<Lot>): Lot => ({
   id: 1, code: 'B2610-884', kind: 'received', item: 'AUS Angus beef tenderloin', food_item_id: 1, food_group: 'red_meat', group_label: 'Red meat',
   condition: 'chilled_raw', condition_label: 'Chilled, raw', supplier: 'Al Wazzan', supplier_lot: 'B2610-884', produced_on: null, expiry_on: null, use_by: null,
-  past_use_by: false, temp_c: null, qty: 6.7, waste_qty: null, unit: 'kg', pack_count: null, pack_description: null, tag_number: null, location_id: 1,
+  past_use_by: false, temp_c: null, qty: 6.7, waste_qty: null, unit: 'kg', pack_count: null, pack_description: null, tag_number: null, origin: 'Australia', location_id: 1,
   location: 'Main Kitchen', status: 'active', note: null, created_by_name: null, created_at: '2026-03-02T02:05:00Z', thawed_at: null, ...over,
 })
 
