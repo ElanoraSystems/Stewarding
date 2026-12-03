@@ -113,7 +113,7 @@ def test_a_template_can_be_checked_at_the_times_chosen(client, login, db):
     assert made.status_code == 201
     assert [(s["stage"], s["time_of_day"]) for s in made.json()["schedules"]] == [("Temperature", "06:00:00"), ("Temperature", "12:00:00"), ("Temperature", "20:00:00")]
     reheat = client.post("/api/equipment/from-template", json={"template": "reheating", "location_id": loc_id(db, "MK"), "times": ["11:00", "17:00"]}, headers=m).json()
-    assert [(s["stage"], s["time_of_day"]) for s in reheat["schedules"]] == [("Core temperature after reheating", "11:00:00"), ("Core temperature after reheating", "17:00:00")]
+    assert [(s["stage"], s["time_of_day"]) for s in reheat["schedules"]] == [("Out of refrigeration", "11:00:00"), ("Out of refrigeration", "17:00:00"), ("Core temperature after reheating", None)]  # a time in at each time, one time out
     assert client.post("/api/equipment/from-template", json={"template": "hot_holding", "location_id": loc_id(db, "MK"), "times": ["09:00"]}, headers=m).status_code == 400  # every N minutes, with no clock times
     assert client.post("/api/equipment/from-template", json={"template": "chiller", "location_id": loc_id(db, "MK"), "times": ["09:00", "09:00"]}, headers=m).status_code == 422
 

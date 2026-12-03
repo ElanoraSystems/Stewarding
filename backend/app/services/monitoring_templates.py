@@ -48,13 +48,14 @@ TEMPLATES = [
     {"key": "cooking", "name": "Cooking core temperature", "prefix": "CK", "type": "Cooking", "checks": [
         {"stage": "Lunch core temperature", **TEMP, **at(12), **ITEM, "min_value": 75, "max_value": 120, "food_limits": FOOD_LIMITS, "source": "independent_probe"},
         {"stage": "Dinner core temperature", **TEMP, **at(18), **ITEM, "min_value": 75, "max_value": 120, "food_limits": FOOD_LIMITS, "source": "independent_probe"}]},
-    {"key": "reheating", "name": "Reheating", "prefix": "RH", "type": "Reheating", "checks": [
-        {"stage": "Core temperature after reheating", **TEMP, **at(12), **LOTS, "min_value": 75, "max_value": 120,
-         "source": "independent_probe"}]},
-    {"key": "cooling", "name": "Cooling", "prefix": "CL", "type": "Cooling", "level": "ccp", "checks": [  # cooked food: from 60 °C to 21 °C within 2 hours, then to 5 °C within 4 more hours (6 in all)
+    {"key": "reheating", "name": "Reheating", "prefix": "RH", "type": "Reheating", "checks": [  # CXC 39-1993 7.10.1: 75 °C at the centre within one hour of leaving the fridge
+        {"stage": "Out of refrigeration", **TEMP, **at(12), **LOTS, **START, "min_value": -5, "max_value": 10, "source": "independent_probe"},
+        {"stage": "Core temperature after reheating", **TEMP, "timing": "checkpoint", **FINISH, "min_value": 75, "max_value": 120,
+         "source": "independent_probe", "max_open_minutes": 60}]},
+    {"key": "cooling", "name": "Cooling", "prefix": "CL", "type": "Cooling", "level": "ccp", "checks": [  # CXC 39-1993 7.7: centre from 60 °C to 10 °C in under 2 hours, then stored at 4 °C
         {"stage": "Time in", **TEMP, **at(14), **LOTS, **START, "min_value": 60, "max_value": 100, "source": "independent_probe"},
-        {"stage": "Within 2 hours", **TEMP, "timing": "checkpoint", **FINISH, "min_value": -5, "max_value": 21, "source": "independent_probe", "max_open_minutes": 120},
-        {"stage": "Within 6 hours", **TEMP, "timing": "checkpoint", **FINISH, "min_value": -5, "max_value": 5, "source": "independent_probe", "max_open_minutes": 360}]},
+        {"stage": "Within 2 hours", **TEMP, "timing": "checkpoint", **FINISH, "min_value": -5, "max_value": 10, "source": "independent_probe", "max_open_minutes": 120},
+        {"stage": "In storage within 4 hours", **TEMP, "timing": "checkpoint", **FINISH, "min_value": -5, "max_value": 4, "source": "independent_probe", "max_open_minutes": 240}]},  # the Code says "immediately" with no minutes: 4 hours is the longest food may stay between 60 and 10 °C
     {"key": "hot_holding", "name": "Hot holding", "prefix": "HH", "type": "Hot holding", "level": "ccp", "checks": [  # 63 °C or above, checked every 2 hours while the food is held
         {"stage": "Holding temperature", **TEMP, "timing": "interval", "interval_minutes": 120, "time_of_day": time(11, 0),
          "min_value": 63, "max_value": 100, "source": "independent_probe"}]},

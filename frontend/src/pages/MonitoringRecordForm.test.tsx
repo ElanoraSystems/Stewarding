@@ -93,6 +93,37 @@ describe('MonitoringRecordForm check choice', () => {
     expect(call[1].body.readings[0]).toMatchObject({ reference: 'Chicken thighs', lot_ids: [] })
   })
 
+  it('lets reheating pick a dish cooked in the kitchen instead of typing it again, and cooling explains the date it adds', async () => {
+    const user = userEvent.setup()
+    mocks.geofence = false
+    mocks.api.mockClear()
+    const batch = { label: 'Chicken curry · 3 Dec 2026 · #1', point: 'Cooling', location_id: 1, cooked_at: '2026-12-03T10:00:00Z', cooled: true, reheated: false }
+    mocks.api.mockImplementation(async (path: string) => (path.startsWith('/monitoring/batches') ? [batch, { ...batch, label: 'Tomato sauce · 2 Dec 2026 · #1', cooled: false, reheated: true }] : path.startsWith('/lots/search') ? [] : {}))
+    const timeIn = { ...check(1, 'out_of_refrigeration', null, 'manual'), phase: 'start', trace_lots: true, min_value: -5, max_value: 10 }
+    const reheating = { ...chiller([timeIn as unknown as ReturnType<typeof check>]), kind: 'Reheating' } as unknown as EquipmentItem
+    const { unmount } = render(<MonitoringRecordForm equipment={[reheating]} prefill={null} onSaved={() => {}} onClearRetest={() => {}} />)
+    await user.selectOptions(screen.getByLabelText('Monitoring point'), '1')
+    await user.type(screen.getByLabelText('Temperature'), '4')
+    await user.click(await screen.findByRole('button', { name: /Chicken curry · 3 Dec 2026 · #1/ }))
+    expect(screen.getByText(/Still cooling/)).toBeTruthy()
+    expect(screen.getByText(/Reheated already/)).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()  // a cooled batch is linked, so no warning
+    await user.type(screen.getByLabelText('Lot code or food name'), 'Chiken curry')
+    await user.click(screen.getByRole('button', { name: 'Use "Chiken curry" as the item' }))
+    expect(screen.getByRole('alert').textContent).toMatch(/Chiken curry.*does not match any dish cooled.*not be linked/)
+    expect((screen.getByRole('button', { name: 'Record check' }) as HTMLButtonElement).disabled).toBe(false)  // a warning, not a block
+    await user.click(screen.getByRole('button', { name: /Chicken curry · 3 Dec 2026 · #1/ }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Record check' }))
+    const call = mocks.api.mock.calls.find((c) => String(c[0]).includes('/readings/batch')) as unknown as [string, { body: { readings: { reference: string; lot_ids: number[] }[] } }]
+    expect(call[1].body.readings[0]).toMatchObject({ reference: 'Chicken curry · 3 Dec 2026 · #1', lot_ids: [] })
+    unmount()
+    const cooling = { ...chiller([timeIn as unknown as ReturnType<typeof check>]), kind: 'Cooling' } as unknown as EquipmentItem
+    render(<MonitoringRecordForm equipment={[cooling]} prefill={null} onSaved={() => {}} onClearRetest={() => {}} />)
+    await user.selectOptions(screen.getByLabelText('Monitoring point'), '1')
+    expect(screen.getByText(/gets today.s date and a number added/)).toBeTruthy()
+  })
+
   it('offers the thermometers in calibration, refuses the others, and sends the one chosen', async () => {
     const user = userEvent.setup()
     mocks.geofence = false
