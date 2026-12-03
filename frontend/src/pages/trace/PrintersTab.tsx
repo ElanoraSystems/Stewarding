@@ -1,5 +1,5 @@
 import { Pencil, Plus, Power, Printer as PrinterIcon, Trash2 } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -10,6 +10,8 @@ import { CardGrid, RecordCard, SectionHeader } from '@/components/ui/record-card
 import { Select } from '@/components/ui/select'
 import { EmptyState, Skeleton } from '@/components/ui/table'
 import { api } from '@/lib/api'
+import { fetchText } from '@/lib/download'
+import { findLocalZebra, printOnLocalZebra, type LocalHelper } from '@/lib/zebraLocal'
 import { useRun } from '@/lib/toast'
 import { useApi } from '@/lib/useApi'
 
@@ -31,6 +33,36 @@ interface Draft {
 }
 
 const BLANK: Draft = { id: null, name: '', host: '', port: '9100', dpi: '203' }
+
+/** A Zebra plugged into this computer by USB is not added here: it is reached through Zebra Browser Print, and can be tested from this panel. */
+function UsbZebra() {
+  const run = useRun()
+  const [found, setFound] = useState<LocalHelper | null | undefined>(undefined)
+  useEffect(() => {
+    let live = true
+    findLocalZebra().then((f) => live && setFound(f))
+    return () => {
+      live = false
+    }
+  }, [])
+  return (
+    <section aria-label="Zebra connected by USB" className="space-y-2 rounded-xl border border-border bg-surface p-4 text-sm">
+      <h3 className="font-semibold">Zebra connected by USB</h3>
+      <p className="text-ink-muted">A USB printer is not added to the list below, which is only for printers on the network. Install the free Zebra Browser Print app on the computer the printer is plugged into and keep it running. Then &quot;Print on this computer&apos;s Zebra&quot; appears wherever labels are printed.</p>
+      {found === undefined && <p className="text-ink-muted">Looking for a Zebra on this computer…</p>}
+      {found === null && <p role="status" className="text-warn">No Zebra found on this computer. Check that the printer is on and plugged in, and that Zebra Browser Print is running, then reload this page.</p>}
+      {found && (
+        <div className="flex flex-wrap items-center gap-3">
+          <p role="status" className="font-semibold text-ok">Found on this computer: {found.printer.name}</p>
+          <Button type="button" variant="outline" size="sm"
+            onClick={() => run(async () => printOnLocalZebra(found, await fetchText('/api/label-printers/test-zpl')), `Test label sent to ${found.printer.name}`)}>
+            <PrinterIcon className="h-4 w-4" aria-hidden /> Test label
+          </Button>
+        </div>
+      )}
+    </section>
+  )
+}
 
 /** Network Zebra printers the server sends labels to; a manager adds each by its address and checks it with a test label. */
 export function PrintersTab() {
@@ -64,9 +96,10 @@ export function PrintersTab() {
   if (!data) return <Skeleton className="h-48 w-full" />
   return (
     <div className="space-y-6">
-      <SectionHeader title="Label printers" count={data.length} action={<Button onClick={() => setForm({ ...BLANK })}><Plus className="h-4 w-4" /> Add printer</Button>} />
+      <UsbZebra />
+      <SectionHeader title="Label printers (on the network)" count={data.length} action={<Button onClick={() => setForm({ ...BLANK })}><Plus className="h-4 w-4" /> Add printer</Button>} />
 
-      {data.length === 0 ? <EmptyState title="No label printers yet" /> : (
+      {data.length === 0 ? <EmptyState title="No network printers yet" /> : (
         <CardGrid>
           {data.map((p) => (
             <RecordCard
