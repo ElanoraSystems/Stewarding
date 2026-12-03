@@ -75,6 +75,11 @@ export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: numbe
     }
   }
 
+  // a page that asks the browser for 75 x 50 mm paper with no margins, then opens the print dialog: works with any printer installed on this computer
+  async function browserPrint() {
+    if (!(await openPdf(`/api/lots/labels?${query}&fmt=html`))) toast('error', 'Could not make the labels')
+  }
+
   async function pdf() {
     if (!(await openPdf(`/api/lots/labels?${query}`))) toast('error', 'Could not make the labels')
   }
@@ -94,7 +99,7 @@ export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: numbe
                 className={`min-h-9 rounded-md px-3 text-sm font-medium ${style === key ? 'bg-brand text-brand-ink' : 'text-ink-muted hover:text-ink'}`}>{text}</button>
             ))}
           </div>
-          {style === 'pack' && <p className="text-xs text-ink-muted">{packs * count} label{packs * count === 1 ? '' : 's'} will print, each with the weight of one pack and the lot code.</p>}
+          {style === 'pack' && <p className="text-xs text-ink-muted">{packs * count} label{packs * count === 1 ? '' : 's'} will print, numbered Pack 1 of {packs}, Pack 2 of {packs} and so on, each with the weight of one pack, the origin and the lot code. Copies repeat each numbered label.</p>}
         </div>
       )}
       <div className="flex flex-wrap items-end gap-2">
@@ -109,7 +114,8 @@ export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: numbe
         )}
         {printer && <Button type="button" className="w-full sm:w-auto" onClick={toNetwork}><Printer className="h-4 w-4" aria-hidden /> Print to {printer.name}</Button>}
         {local && <Button type="button" className="w-full sm:w-auto" variant={first === 'local' ? 'default' : 'outline'} onClick={onThisComputer}><Printer className="h-4 w-4" aria-hidden /> Print on this computer&apos;s Zebra</Button>}
-        <Button type="button" className="w-full sm:w-auto" variant={first === 'pdf' ? 'default' : 'outline'} onClick={pdf}><FileText className="h-4 w-4" aria-hidden /> Labels as PDF</Button>
+        <Button type="button" className="w-full sm:w-auto" variant={first === 'pdf' ? 'default' : 'outline'} onClick={browserPrint}><Printer className="h-4 w-4" aria-hidden /> Print from browser (any printer)</Button>
+        <Button type="button" className="w-full sm:w-auto" variant="outline" onClick={pdf}><FileText className="h-4 w-4" aria-hidden /> Labels as PDF</Button>
         <Button type="button" className="w-full sm:w-auto" variant="outline" onClick={zplFile}><Download className="h-4 w-4" aria-hidden /> Zebra file (ZPL)</Button>
         <label className="flex h-9 items-center gap-2 text-xs text-ink-muted">
           <input type="checkbox" checked={flip} onChange={(e) => { setFlipState(e.target.checked); setFlip(e.target.checked) }} /> Labels come out upside down: turn them

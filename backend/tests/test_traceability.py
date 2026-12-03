@@ -32,7 +32,7 @@ def a_supplier(db):
 
 def receive(client, h, db, item, **over):
     body = {"food_item_id": item, "supplier_id": a_supplier(db), "location_id": loc_id(db, "MK"), "condition": "chilled_raw", "supplier_lot": "B2610-884",
-            "produced_on": "2026-02-27", "expiry_on": "2026-03-10", "temp_c": 2.5, **over}
+            "produced_on": "2026-02-27", "expiry_on": "2026-03-10", "temp_c": 2.5, "origin": "Australia", **over}
     return client.post(LOTS, headers=h, json=body)
 
 
@@ -389,7 +389,7 @@ def test_a_warm_delivery_is_held_on_arrival_and_only_a_manager_releases_it(clien
 def test_a_delivery_cannot_be_received_without_a_known_supplier(client, login, db, clock):
     m, sup = login(MGR), login(SUP)
     item = food(client, m)
-    body = {"food_item_id": item, "location_id": loc_id(db, "MK"), "condition": "chilled_raw", "supplier_lot": "B2610-884"}
+    body = {"food_item_id": item, "location_id": loc_id(db, "MK"), "condition": "chilled_raw", "supplier_lot": "B2610-884", "origin": "Australia"}
     missing = client.post(LOTS, headers=sup, json=body)
     assert missing.status_code == 422 and missing.json()["detail"][0]["loc"] == ["body", "supplier_id"]
     assert client.post(LOTS, headers=sup, json={**body, "supplier_id": 9999}).json()["detail"] == "Unknown supplier"
@@ -400,7 +400,7 @@ def test_a_delivery_cannot_be_received_without_a_known_supplier(client, login, d
 def test_a_delivery_cannot_be_received_without_the_suppliers_lot_number(client, login, db, clock):
     m, sup = login(MGR), login(SUP)
     item = food(client, m)
-    body = {"food_item_id": item, "supplier_id": a_supplier(db), "location_id": loc_id(db, "MK"), "condition": "chilled_raw"}
+    body = {"food_item_id": item, "supplier_id": a_supplier(db), "location_id": loc_id(db, "MK"), "condition": "chilled_raw", "origin": "Australia"}
     for lot_number in (None, "", "   "):
         refused = client.post(LOTS, headers=sup, json={**body, "supplier_lot": lot_number})
         assert refused.status_code == 422 and refused.json()["detail"][0]["loc"] == ["body", "supplier_lot"]
@@ -657,3 +657,35 @@ def test_portioning_records_temperature_and_time_and_holds_portions_cut_warm_or_
     frozen = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(condition="frozen")], "minutes_out": 150})
     assert plain["status"] == "active" and frozen.status_code == 201 and frozen.json()["lots"][0]["status"] == "active"
     assert client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part()], "minutes_out": -1}).status_code == 422
+
+
+def test_meat_needs_an_origin_that_portions_keep_and_the_label_shows(client, login, db, clock):
+    m, sup = login(MGR), login(SUP)
+    meat = food(client, m)
+    rule(client, m, hours=96)
+    missing = receive(client, sup, db, meat, origin=None)
+    assert missing.status_code == 400 and "comes from" in missing.json()["detail"]
+    dairy = food(client, m, name="Cream", group="dairy")
+    assert receive(client, sup, db, dairy, origin=None).status_code == 201     # origin is only required for meat
+    lot = receive(client, sup, db, meat, origin="  New   Zealand ").json()
+    assert lot["origin"] == "New Zealand"
+    cook = butcher(client, db, m)
+    child = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(count=3)]}).json()["lots"][0]
+    assert child["origin"] == "New Zealand"
+    zpl = client.get(f"{LOTS}/labels?ids={child['id']}&fmt=zpl", headers=m).text
+    assert "Origin: New Zealand" in zpl
+
+
+def test_a_label_for_each_pack_is_numbered_and_copies_repeat_each_number(client, login, db, clock):
+    m, sup = login(MGR), login(SUP)
+    meat = food(client, m)
+    rule(client, m, hours=96)
+    lot = receive(client, sup, db, meat).json()
+    cook = butcher(client, db, m)
+    child = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(count=3)]}).json()["lots"][0]
+    html = client.get(f"{LOTS}/labels?ids={child['id']}&style=pack&copies=2&fmt=html", headers=m).text
+    for n in (1, 2, 3):
+        assert html.count(f"PACK {n} OF 3") == 2
+    assert "PACK 4 OF 3" not in html
+    one = client.get(f"{LOTS}/labels?ids={child['id']}&style=container&copies=2&fmt=html", headers=m).text
+    assert "OF 3" not in one and one.count(child["code"]) >= 2

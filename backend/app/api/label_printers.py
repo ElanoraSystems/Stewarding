@@ -120,13 +120,19 @@ def _send(printer: LabelPrinter, pages: list[dict], flip: bool = False) -> None:
 
 SAMPLE_LABEL = {"code": "TEST-0001", "item": "Test label - chicken breast, skinless", "detail": "24 x 200 g portions, vacuum", "condition": "Vacuum packed, chilled",
                 "supplier": "Sample supplier", "supplier_lot": "L-12345", "produced": "01 Jan 2026", "expiry": "15 Jan 2026", "stamp_label": "Portioned",
-                "stamped": "02 Jan 2026 09:00", "by": "AB", "use_by": "06 Jan 2026 09:00"}
+                "stamped": "02 Jan 2026 09:00", "by": "AB", "use_by": "06 Jan 2026 09:00", "pack": "Pack 3 of 24", "origin": "Australia"}
 
 
 @router.get("/test-zpl")
 def test_zpl(dpi: Literal[203, 300, 600] = 203, flip: bool = False, user: User = Depends(require("lot.manage"))):
     """The sample label as ZPL, for testing a Zebra plugged into the manager's own computer by USB."""
     return Response(labels.labels_zpl([SAMPLE_LABEL], dpi, flip), media_type="text/plain")
+
+
+@router.get("/test-html")
+def test_html(flip: bool = False, user: User = Depends(require("lot.manage"))):
+    """The sample label as a page that asks the browser for 75 x 50 mm paper with no margins, then opens the print dialog."""
+    return Response(labels.labels_html([SAMPLE_LABEL], flip), media_type="text/html")
 
 
 @router.get("/test-pdf")

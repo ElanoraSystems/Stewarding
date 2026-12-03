@@ -1,6 +1,7 @@
+import html
 import io
 
-from reportlab.graphics import renderPDF
+from reportlab.graphics import renderPDF, renderSVG
 from reportlab.graphics.barcode import qr
 from reportlab.graphics.shapes import Drawing
 from reportlab.lib import colors
@@ -20,6 +21,12 @@ def _fit(text: str, font: str, size: float, width: float, limit: int) -> list[st
         lines = lines[:limit]
         lines[-1] = lines[-1][: max(len(lines[-1]) - 1, 1)] + "..."
     return lines
+
+
+def _side(info: dict) -> list[tuple[str, bool]]:
+    """Short lines under the item name, to the right of the QR code: which pack this is, and where the meat came from."""
+    lines = [((info.get("pack") or "").upper(), True), (f"Origin: {info['origin']}" if info.get("origin") else "", False)]
+    return [(line, bold) for line, bold in lines if line]
 
 
 def _facts(info: dict) -> list[str]:
@@ -61,6 +68,12 @@ def labels_pdf(labels: list[dict], flip: bool = False) -> bytes:
             page.drawString(left, y, line)
             y -= 8.6
 
+        y = LABEL[1] - 20.5 * mm
+        for line, bold in _side(info):
+            page.setFont("Helvetica-Bold" if bold else "Helvetica", 8.5 if bold else 7.4)
+            for part in _fit(line, "Helvetica-Bold" if bold else "Helvetica", 8.5 if bold else 7.4, width, 1):
+                page.drawString(left, y, part)
+            y -= 9
         page.setFont("Helvetica", 7.4)
         y = 18.3 * mm
         for line in _facts(info):
@@ -79,6 +92,51 @@ def labels_pdf(labels: list[dict], flip: bool = False) -> bytes:
         page.showPage()
     page.save()
     return buf.getvalue()
+
+
+def _qr_svg(code: str) -> str:
+    widget = qr.QrCodeWidget(code, barLevel="M")
+    x0, y0, x1, y1 = widget.getBounds()
+    drawing = Drawing(100, 100, transform=[100 / (x1 - x0), 0, 0, 100 / (y1 - y0), 0, 0])
+    drawing.add(widget)
+    svg = renderSVG.drawToString(drawing)
+    return svg[svg.index("<svg"):].replace('width="100" height="100"', 'width="100%" height="100%"', 1)
+
+
+_HTML_CSS = '''
+@page { size: 75mm 50mm; margin: 0 }
+* { box-sizing: border-box }
+html, body { margin: 0; padding: 0; background: #fff; font-family: Helvetica, Arial, sans-serif; color: #000 }
+.label { position: relative; width: 75mm; height: 50mm; overflow: hidden; page-break-after: always; break-after: page; background: #fff }
+.label.flip { transform: rotate(180deg) }
+.label > * { position: absolute; margin: 0 }
+.qr { left: 3mm; top: 3mm; width: 21mm; height: 21mm }
+.cond { left: 3mm; top: 24.4mm; width: 23mm; font-size: 6.5pt; line-height: 1; max-height: 4.8mm; overflow: hidden }
+.item { left: 29mm; top: 3mm; width: 43mm; font-size: 10pt; font-weight: bold; line-height: 1.15; max-height: 8.3mm; overflow: hidden }
+.detail { left: 29mm; top: 12mm; width: 43mm; font-size: 7.2pt; line-height: 1.15; max-height: 6mm; overflow: hidden }
+.side { left: 29mm; width: 43mm; font-size: 7.4pt; line-height: 1; white-space: nowrap; overflow: hidden }
+.side.b { font-size: 8.5pt; font-weight: bold }
+.fact { left: 3mm; width: 69mm; font-size: 7pt; line-height: 1; white-space: nowrap; overflow: hidden }
+.band { left: 3mm; top: 37.8mm; width: 69mm; height: 5.6mm; background: #000; color: #fff; font-size: 12pt; font-weight: bold; text-align: center; line-height: 5.6mm }
+.code { left: 3mm; top: 43.6mm; width: 69mm; font-size: 12.5pt; font-weight: bold; text-align: center }
+@media screen { body { background: #e5e7eb; padding: 12px } .label { margin: 0 0 12px; box-shadow: 0 1px 4px rgba(0,0,0,.3) } }
+'''
+
+
+def labels_html(labels: list[dict], flip: bool = False) -> str:
+    """The same label as a web page that asks the browser for 75 x 50 mm paper and no margins, so the print dialog starts at the right size."""
+    e = html.escape
+    pages = []
+    for info in labels:
+        facts = "".join(f'<div class="fact" style="top:{29.8 + n * 2.7:.1f}mm">{e(line)}</div>' for n, line in enumerate(_facts(info)))
+        side = "".join(f'<div class="side{" b" if bold else ""}" style="top:{18.6 + n * 3.2:.1f}mm">{e(line)}</div>' for n, (line, bold) in enumerate(_side(info)))
+        use_by = f"USE BY {info['use_by']}" if info.get("use_by") else "NO USE-BY SET"
+        pages.append(
+            f'<div class="label{" flip" if flip else ""}"><div class="qr">{_qr_svg(info["code"])}</div><div class="cond">{e(info.get("condition") or "")}</div>'
+            f'<div class="item">{e(info["item"])}</div><div class="detail">{e(info.get("detail") or "")}</div>{side}{facts}'
+            f'<div class="band">{e(use_by)}</div><div class="code">{e(info["code"])}</div></div>')
+    return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Labels</title>'
+            f'<style>{_HTML_CSS}</style></head><body>{"".join(pages)}<script>window.addEventListener("load", function () {{ setTimeout(function () {{ window.print() }}, 300) }})</script></body></html>')
 
 
 def _zpl_text(text: str) -> str:
@@ -103,6 +161,9 @@ def labels_zpl(labels: list[dict], dpi: int = 203, flip: bool = False) -> str:
                 f"^FO{side},{round(25 * dot)}^A0N,{round(2.3 * dot)},{round(2.3 * dot)}^FB{round(23 * dot)},2,0,L^FD{_zpl_text(info.get('condition') or '')}^FS",
                 f"^FO{left},{side}^A0N,{big},{big}^FB{block},2,0,L^FD{_zpl_text(info['item'])}^FS",
                 f"^FO{left},{side + 2 * big + round(1.2 * dot)}^A0N,{small},{small}^FB{block},2,0,L^FD{_zpl_text(info.get('detail') or '')}^FS"]
+        for n, (line, bold) in enumerate(_side(info)):
+            size = round((3.0 if bold else 2.6) * dot)
+            out.append(f"^FO{left},{round((18.6 + n * 3.2) * dot)}^A0N,{size},{size}^FB{block},1,0,L^FD{_zpl_text(line)}^FS")
         for n, line in enumerate(facts):
             out.append(f"^FO{side},{round((29.8 + n * 2.9) * dot)}^A0N,{small},{small}^FB{full},1,0,L^FD{_zpl_text(line)}^FS")
         out += [f"^FO{side},{round(37.8 * dot)}^GB{full},{round(5.6 * dot)},{round(5.6 * dot)}^FS",

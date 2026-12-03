@@ -58,6 +58,7 @@ class ReceiveIn(BaseModel):
     unit: str | None = Field(default=None, max_length=20)
     pack_count: int | None = Field(default=None, ge=1, le=10000)
     tag_number: str | None = Field(default=None, max_length=60)
+    origin: str | None = Field(default=None, max_length=60)
     note: str | None = Field(default=None, max_length=500)
 
     @field_validator("supplier_lot", mode="before")
@@ -162,7 +163,7 @@ def _lot(lot: Lot, maps: dict, now: datetime) -> dict:
             "past_use_by": bool(lot.use_by and lot.use_by < now), "temp_c": float(lot.temp_c) if lot.temp_c is not None else None,
             "qty": float(lot.qty) if lot.qty is not None else None, "unit": lot.unit, "waste_qty": float(lot.waste_qty) if lot.waste_qty is not None else None,
             "pack_count": lot.pack_count,
-            "pack_description": lot.pack_description, "tag_number": lot.tag_number, "location_id": lot.location_id,
+            "pack_description": lot.pack_description, "tag_number": lot.tag_number, "origin": lot.origin, "location_id": lot.location_id,
             "location": maps["location"].get(lot.location_id), "status": lot.status, "note": lot.note,
             "created_by_name": maps["user"].get(lot.created_by), "created_at": iso(lot.created_at), "thawed_at": iso(lot.thawed_at)}
 
@@ -214,7 +215,7 @@ def _label(lot: Lot, maps: dict, style: str = "container") -> dict:
     return {"code": lot.code, "item": maps["item"].get(lot.food_item_id) or "", "detail": detail, "condition": CONDITIONS[lot.condition],
             "supplier": maps["supplier"].get(lot.supplier_id) or "", "supplier_lot": lot.supplier_lot or "", "produced": _day(lot.produced_on),
             "expiry": _day(lot.expiry_on), "stamp_label": "Thawed" if lot.thawed_at else "Portioned" if portion else "Received",
-            "stamped": timeutil.local_text(lot.thawed_at or lot.created_at, tz), "by": _initials(maps["user"].get(lot.thawed_by or lot.created_by)), "use_by": timeutil.local_text(lot.use_by, tz), "location": maps["location"].get(lot.location_id) or ""}
+            "stamped": timeutil.local_text(lot.thawed_at or lot.created_at, tz), "by": _initials(maps["user"].get(lot.thawed_by or lot.created_by)), "use_by": timeutil.local_text(lot.use_by, tz), "location": maps["location"].get(lot.location_id) or "", "origin": lot.origin or ""}
 
 
 @router.get("/rules")
@@ -412,6 +413,7 @@ def by_code(code: str, user: User = Depends(any_of("lot.view", "lot.split", "tem
 
 
 MAX_LABELS = 200
+ORIGIN_REQUIRED = {"poultry", "red_meat"}  # the label must say where meat came from
 
 
 def label_pages(db: Session, user: User, lot_ids: list[int], copies: int, style: str = "container") -> list[dict]:
@@ -420,15 +422,19 @@ def label_pages(db: Session, user: User, lot_ids: list[int], copies: int, style:
     pages = []
     for lot_id in lot_ids:
         lot = _get(db, user, lot_id)
-        each = (lot.pack_count or 1) * copies if style == "pack" and lot.kind == "portion" else copies
-        if len(pages) + each > MAX_LABELS:
+        packs = lot.pack_count or 1 if style == "pack" and lot.kind == "portion" else 0
+        if len(pages) + max(packs, 1) * copies > MAX_LABELS:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, f"At most {MAX_LABELS} labels at a time")
-        pages += [_label(lot, maps, style)] * each
+        if packs:
+            # one label per pack, each numbered "Pack 3 of 10"; copies repeat each numbered label
+            pages += [{**_label(lot, maps, style), "pack": f"Pack {n} of {packs}"} for n in range(1, packs + 1) for _ in range(copies)]
+        else:
+            pages += [_label(lot, maps, style)] * copies
     return pages
 
 
 @router.get("/labels")
-def print_labels(ids: str = Query(max_length=600), copies: int = Query(1, ge=1, le=50), fmt: Literal["pdf", "zpl"] = "pdf",
+def print_labels(ids: str = Query(max_length=600), copies: int = Query(1, ge=1, le=50), fmt: Literal["pdf", "zpl", "html"] = "pdf",
                  style: Literal["container", "pack"] = "container",
                  dpi: int = Query(203, ge=150, le=600), flip: bool = False, user: User = Depends(any_of("lot.view", "lot.receive", "lot.split")), db: Session = Depends(get_db)):
     """75 x 50 mm labels, one per copy, as a PDF to print or as ZPL for a Zebra printer."""
@@ -441,6 +447,8 @@ def print_labels(ids: str = Query(max_length=600), copies: int = Query(1, ge=1, 
     pages = label_pages(db, user, wanted, copies, style)
     if fmt == "zpl":
         return Response(labels.labels_zpl(pages, dpi, flip), media_type="text/plain", headers={"Content-Disposition": 'attachment; filename="lot-labels.zpl"'})
+    if fmt == "html":
+        return Response(labels.labels_html(pages, flip), media_type="text/html", headers={"Content-Disposition": 'inline; filename="lot-labels.html"'})
     return Response(labels.labels_pdf(pages, flip), media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="lot-labels.pdf"'})
 
 
@@ -515,6 +523,8 @@ def receive_lot(body: ReceiveIn, user: User = Depends(require("lot.receive")), d
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose a food item from the list")
     if not db.get(Supplier, body.supplier_id):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown supplier")
+    if item.food_group in ORIGIN_REQUIRED and not _clean(body.origin):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Enter where the {GROUPS[item.food_group][0].lower()} comes from (its country of origin)")
     tz = db.get(Location, body.location_id).timezone
     now = timeutil.utc_now()
     use_by = use_by_for(db, item.food_group, body.condition, now, body.expiry_on, tz, rule_required=False)
@@ -525,7 +535,7 @@ def receive_lot(body: ReceiveIn, user: User = Depends(require("lot.receive")), d
     lot = Lot(code=received_code(db, body.supplier_lot), kind="received", food_item_id=item.id, food_group=item.food_group,
               condition=body.condition, supplier_id=body.supplier_id, supplier_lot=_clean(body.supplier_lot), produced_on=body.produced_on,
               expiry_on=body.expiry_on, use_by=use_by, temp_c=body.temp_c, qty=body.qty, unit=_clean(body.unit), pack_count=body.pack_count,
-              tag_number=_clean(body.tag_number), location_id=body.location_id, note=_clean(body.note), created_by=user.id, created_at=now)
+              tag_number=_clean(body.tag_number), origin=_clean(body.origin), location_id=body.location_id, note=_clean(body.note), created_by=user.id, created_at=now)
     if too_warm:
         lot.status = "on_hold"
     db.add(lot)
@@ -579,7 +589,7 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
         child = Lot(code=child_code(db, parent), kind="portion", food_item_id=parent.food_item_id, food_group=parent.food_group, condition=part.condition,
                     supplier_id=parent.supplier_id, supplier_lot=parent.supplier_lot, produced_on=parent.produced_on, expiry_on=parent.expiry_on,
                     use_by=use_by, qty=qty, unit=unit, waste_qty=part.waste, pack_count=part.count, pack_description=pack,
-                    tag_number=parent.tag_number, location_id=parent.location_id, created_by=user.id, created_at=now, temp_c=body.temp_c)
+                    tag_number=parent.tag_number, origin=parent.origin, location_id=parent.location_id, created_by=user.id, created_at=now, temp_c=body.temp_c)
         why = []
         limit = limits.get(part.condition, limits["chilled_raw"])  # thawed food is held to the chilled limit
         if body.temp_c is not None and body.temp_c > Decimal(str(limit)):

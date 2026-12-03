@@ -141,3 +141,16 @@ def test_labels_can_be_turned_180_degrees_for_a_printer_that_feeds_them_upside_d
     assert "^POI" not in normal and "^POI" in flipped
     assert b"/Rotate 180" in client.get(f"{PRINTERS}/test-pdf?flip=true", headers=m).content
     assert b"/Rotate 180" not in client.get(f"{PRINTERS}/test-pdf", headers=m).content
+
+
+def test_the_label_as_a_page_asks_the_browser_for_75_by_50_mm_with_no_margins(client, login, db, clock):
+    m = login(MGR)
+    page = client.get(f"{PRINTERS}/test-html", headers=m)
+    assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
+    assert "size: 75mm 50mm; margin: 0" in page.text and "TEST-0001" in page.text and "<svg" in page.text and "window.print()" in page.text
+    assert "USE BY 06 Jan 2026 09:00" in page.text and 'class="label flip"' not in page.text
+    assert 'class="label flip"' in client.get(f"{PRINTERS}/test-html?flip=true", headers=m).text
+    assert client.get(f"{PRINTERS}/test-html", headers=login(SUP)).status_code == 403
+    lot = receive(client, login(SUP), db, food(client, m)).json()
+    mine = client.get(f"/api/lots/labels?ids={lot['id']}&fmt=html", headers=login(SUP))
+    assert mine.status_code == 200 and lot["code"] in mine.text
