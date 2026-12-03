@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react'
 import { DecisionDialog, type Decision } from '@/components/DecisionDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ApprovedTasks } from '@/pages/ApprovedTasks'
 import { EmptyState, Skeleton } from '@/components/ui/table'
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
@@ -11,9 +12,10 @@ import { useToast } from '@/lib/toast'
 
 export interface TaskWaiting { id: number; description: string; checklist: string; location_id: number; local_date: string; done_by: string; done_at: string; comment: string | null; has_photo: boolean; late_minutes?: number | null; late_reason?: string | null; burst?: { count: number; minutes: number } | null }
 export interface ReadingWaiting { id: number; equipment: string; stage: string; value: string; passed: boolean; location_id: number; done_by: string; done_at: string; comment: string | null; control?: string; late_minutes?: number | null }
-export interface Waiting { tasks: TaskWaiting[]; readings: ReadingWaiting[]; count: number }
+export interface Waiting { tasks: TaskWaiting[]; readings: ReadingWaiting[]; count: number; tasks_total?: number; readings_total?: number }
 
 type Kind = 'tasks' | 'readings'
+type SubTab = Kind | 'approved'
 
 const SAME_VISIT_MS = 5 * 60 * 1000
 
@@ -49,10 +51,11 @@ function Fold({ title, label, meta, checked, onCheck, actions, initiallyOpen, ch
 }
 
 /** Everything entered and waiting for approval, in one place: checklist tasks done and monitoring readings recorded. */
-export function ApprovalsTab({ data, loading, reload }: { data: Waiting | null; loading: boolean; reload: () => void }) {
+export function ApprovalsTab({ data, loading, reload, onLoadMore }: { data: Waiting | null; loading: boolean; reload: () => void; onLoadMore?: (kind: Kind) => void }) {
   const { me } = useAuth()
   const toast = useToast()
   const places = new Map((me?.locations ?? []).map((l) => [l.id, l.name]))
+  const [sub, setSub] = useState<SubTab | null>(null)
   const [picked, setPicked] = useState<Record<Kind, number[]>>({ tasks: [], readings: [] })
   const [deciding, setDeciding] = useState<{ kind: Kind; ids: number[]; initial: Decision } | null>(null)
   const toggle = (kind: Kind, id: number) => setPicked((p) => ({ ...p, [kind]: p[kind].includes(id) ? p[kind].filter((x) => x !== id) : [...p[kind], id] }))
@@ -78,7 +81,20 @@ export function ApprovalsTab({ data, loading, reload }: { data: Waiting | null; 
   }
 
   if (loading && !data) return <Skeleton className="h-32 w-full" />
-  if (!data || data.count === 0) return <EmptyState title="Nothing is waiting for your approval" />
+  const waiting: Waiting = data ?? { tasks: [], readings: [], count: 0 }
+  const can = (permission: string) => me?.permissions?.includes(permission) ?? false
+  const tasksTotal = waiting.tasks_total ?? waiting.tasks.length
+  const readingsTotal = waiting.readings_total ?? waiting.readings.length
+  const tabs: [SubTab, string][] = [
+    ...(can('checklist.verify') ? [['tasks', `Checklist tasks (${tasksTotal})`] as [SubTab, string]] : []),
+    ...(can('temp.review') ? [['readings', `Monitoring logs (${readingsTotal})`] as [SubTab, string]] : []),
+    ...(can('checklist.verify') ? [['approved', 'Recently approved'] as [SubTab, string]] : []),
+  ]
+  const firstWithWork: SubTab = tasksTotal > 0 ? 'tasks' : readingsTotal > 0 ? 'readings' : 'approved'
+  const current: SubTab = tabs.some(([key]) => key === (sub ?? firstWithWork)) ? (sub ?? firstWithWork) : (tabs[0]?.[0] ?? 'tasks')
+  const loadMore = (kind: Kind, shown: number, total: number) => shown < total && onLoadMore && (
+    <div className="flex justify-center pt-1"><Button variant="outline" size="sm" onClick={() => onLoadMore(kind)}>Load more ({total - shown} more waiting)</Button></div>
+  )
 
   const ask = (kind: Kind, ids: number[], initial: Decision) => setDeciding({ kind, ids, initial })
   const allPicked = (kind: Kind, ids: number[]) => ids.every((id) => picked[kind].includes(id))
@@ -100,15 +116,21 @@ export function ApprovalsTab({ data, loading, reload }: { data: Waiting | null; 
     </div>
   )
 
-  const taskGroups = [...data.tasks.reduce((m, t) => m.set(`${t.location_id}|${t.checklist}|${t.local_date}`, [...(m.get(`${t.location_id}|${t.checklist}|${t.local_date}`) ?? []), t]), new Map<string, TaskWaiting[]>()).values()]
-  const visitList = visits(data.readings)
-  const passedIds = data.readings.filter((r) => r.passed).map((r) => r.id)
+  const taskGroups = [...waiting.tasks.reduce((m, t) => m.set(`${t.location_id}|${t.checklist}|${t.local_date}`, [...(m.get(`${t.location_id}|${t.checklist}|${t.local_date}`) ?? []), t]), new Map<string, TaskWaiting[]>()).values()]
+  const visitList = visits(waiting.readings)
+  const passedIds = waiting.readings.filter((r) => r.passed).map((r) => r.id)
 
   return (
-    <div className="space-y-6">
-      {data.tasks.length > 0 && (
+    <div className="space-y-4">
+      <div role="tablist" aria-label="Approvals" className="flex flex-wrap gap-2">
+        {tabs.map(([key, text]) => <Button key={key} role="tab" aria-selected={current === key} size="sm" variant={current === key ? 'default' : 'outline'} onClick={() => setSub(key)}>{text}</Button>)}
+      </div>
+      {current === 'tasks' && waiting.tasks.length === 0 && <EmptyState title="No checklist tasks are waiting for your approval" />}
+      {current === 'readings' && waiting.readings.length === 0 && <EmptyState title="No monitoring logs are waiting for your review" />}
+      {current === 'approved' && <ApprovedTasks onChanged={reload} />}
+      {current === 'tasks' && waiting.tasks.length > 0 && (
         <section aria-label="Checklist tasks" className="space-y-2">
-          {header('tasks', 'Checklist tasks', data.tasks.length, data.tasks.map((t) => t.id))}
+          {header('tasks', 'Checklist tasks', tasksTotal, waiting.tasks.map((t) => t.id))}
           {taskGroups.map((g) => {
             const ids = g.map((t) => t.id)
             return (
@@ -131,12 +153,13 @@ export function ApprovalsTab({ data, loading, reload }: { data: Waiting | null; 
               </Fold>
             )
           })}
+          {loadMore('tasks', waiting.tasks.length, tasksTotal)}
         </section>
       )}
-      {data.readings.length > 0 && (
+      {current === 'readings' && waiting.readings.length > 0 && (
         <section aria-label="Monitoring logs" className="space-y-2">
-          {header('readings', 'Monitoring logs', data.readings.length, data.readings.map((r) => r.id),
-            passedIds.length < data.readings.length && passedIds.length > 0 && <Button size="sm" variant="outline" onClick={() => setPicked((p) => ({ ...p, readings: passedIds }))}>Select all passed ({passedIds.length})</Button>)}
+          {header('readings', 'Monitoring logs', readingsTotal, waiting.readings.map((r) => r.id),
+            passedIds.length < waiting.readings.length && passedIds.length > 0 && <Button size="sm" variant="outline" onClick={() => setPicked((p) => ({ ...p, readings: passedIds }))}>Select all passed ({passedIds.length})</Button>)}
           <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
             {visitList.map((v) => {
               const ids = v.readings.map((r) => r.id)
@@ -160,6 +183,7 @@ export function ApprovalsTab({ data, loading, reload }: { data: Waiting | null; 
               )
             })}
           </ul>
+          {loadMore('readings', waiting.readings.length, readingsTotal)}
         </section>
       )}
       <DecisionDialog open={deciding !== null} initial={deciding?.initial} title={`Approve or reject ${deciding?.ids.length ?? 0} ${deciding?.kind === 'tasks' ? 'task' : 'log'}${deciding?.ids.length === 1 ? '' : 's'}`}

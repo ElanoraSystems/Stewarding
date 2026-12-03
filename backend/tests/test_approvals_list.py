@@ -12,7 +12,7 @@ def test_the_approvals_list_has_the_tasks_and_readings_waiting_for_the_person_wh
     waiting = client.get("/api/approvals", headers=sup).json()
     assert [t["id"] for t in waiting["tasks"]] == [task["id"]] and waiting["tasks"][0]["description"].startswith("Clean drains") and waiting["tasks"][0]["done_by"]
     assert [r["id"] for r in waiting["readings"]] == [reading["id"]] and waiting["count"] == 2
-    assert client.get("/api/approvals", headers=steward).json() == {"tasks": [], "readings": [], "count": 0}  # not an approver
+    assert client.get("/api/approvals", headers=steward).json() == {"tasks": [], "readings": [], "tasks_total": 0, "readings_total": 0, "count": 0}  # not an approver
     assert client.post(f"/api/checklists/instances/{task['id']}/verify", json={"approve": True}, headers=sup).status_code == 200
     assert client.post("/api/monitoring/readings/review", json={"reading_ids": [reading["id"]]}, headers=sup).status_code == 200
     assert client.get("/api/approvals", headers=sup).json()["count"] == 0  # once decided they leave the list

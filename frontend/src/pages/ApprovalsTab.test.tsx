@@ -3,10 +3,10 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApprovalsTab, type Waiting } from '@/pages/ApprovalsTab'
 
-const mocks = vi.hoisted(() => ({ api: vi.fn(async (_path: string, _options?: unknown) => ({}) as unknown) }))
+const mocks = vi.hoisted(() => ({ api: vi.fn(async (path: string, _options?: unknown) => (path === '/approvals/approved' ? { tasks: [], days: 7 } : {}) as unknown) }))
 vi.mock('@/lib/api', () => ({ api: mocks.api }))
-vi.mock('@/lib/auth', () => ({ useAuth: () => ({ me: { locations: [{ id: 2, name: 'Beach Kitchen' }] } }) }))
-vi.mock('@/lib/toast', () => ({ useToast: () => vi.fn() }))
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ me: { locations: [{ id: 2, name: 'Beach Kitchen' }], permissions: ['checklist.verify', 'temp.review'] } }) }))
+vi.mock('@/lib/toast', () => ({ useToast: () => vi.fn(), useRun: () => async (fn: () => Promise<unknown>) => { await fn(); return true } }))
 
 const waiting: Waiting = {
   count: 3,
@@ -23,9 +23,10 @@ describe('ApprovalsTab', () => {
     render(<ApprovalsTab data={waiting} loading={false} reload={() => {}} />)
     expect(screen.getByRole('region', { name: 'Checklist tasks' })).toBeTruthy()
     expect(screen.queryByText('Clean drains')).toBeNull()  // groups start folded
+    await user.click(screen.getByRole('tab', { name: 'Monitoring logs (2)' }))
+    expect(within(screen.getByRole('region', { name: 'Monitoring logs' })).getByText('1 failed')).toBeTruthy()
+    await user.click(screen.getByRole('tab', { name: 'Checklist tasks (1)' }))
     await user.click(screen.getByRole('button', { name: /Daily/ }))
-    const logs = screen.getByRole('region', { name: 'Monitoring logs' })
-    expect(within(logs).getByText('1 failed')).toBeTruthy()
     await user.click(within(screen.getByRole('region', { name: 'Checklist tasks' })).getByRole('button', { name: 'Approve' }))
     await user.type(screen.getByLabelText(/Comment/), 'Well done')
     await user.click(screen.getAllByRole('button', { name: 'Approve' }).at(-1)!)
@@ -38,12 +39,14 @@ describe('ApprovalsTab', () => {
     await userEvent.click(screen.getByRole('button', { name: /Daily/ }))
     expect(screen.getByText('Ticked in a burst: 12 tasks in 3 min')).toBeTruthy()
     expect(screen.getByText(/1 ticked in a burst/)).toBeTruthy()
+    await userEvent.click(screen.getByRole('tab', { name: 'Monitoring logs (1)' }))
     expect(screen.getByText(/Late by 3 h/)).toBeTruthy()
   })
 
   it('rejects the selected logs with a reason', async () => {
     const user = userEvent.setup()
     render(<ApprovalsTab data={waiting} loading={false} reload={() => {}} />)
+    await user.click(screen.getByRole('tab', { name: 'Monitoring logs (2)' }))
     const logs = within(screen.getByRole('region', { name: 'Monitoring logs' }))
     await user.click(logs.getByRole('button', { name: 'Select all' }))
     await user.click(logs.getByRole('button', { name: /Approve or reject selected \(2\)/ }))
@@ -96,8 +99,21 @@ describe('ApprovalsTab', () => {
     expect(rows[2]).toContain('Plain fridge')
   })
 
-  it('says so when nothing is waiting', () => {
+  it('says so when nothing is waiting, and still opens on the recently approved tab', async () => {
     render(<ApprovalsTab data={{ tasks: [], readings: [], count: 0 }} loading={false} reload={() => {}} />)
-    expect(screen.getByText('Nothing is waiting for your approval')).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'Recently approved' }).getAttribute('aria-selected')).toBe('true')
+    await userEvent.click(screen.getByRole('tab', { name: 'Checklist tasks (0)' }))
+    expect(screen.getByText('No checklist tasks are waiting for your approval')).toBeTruthy()
+  })
+
+  it('counts everything waiting on the tabs and loads more of a list when asked', async () => {
+    const user = userEvent.setup()
+    const more = vi.fn()
+    render(<ApprovalsTab data={{ ...waiting, tasks_total: 450, readings_total: 2, count: 452 }} loading={false} reload={() => {}} onLoadMore={more} />)
+    expect(screen.getByRole('tab', { name: 'Checklist tasks (450)' })).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: /Load more \(449 more waiting\)/ }))
+    expect(more).toHaveBeenCalledWith('tasks')
+    await user.click(screen.getByRole('tab', { name: 'Monitoring logs (2)' }))
+    expect(screen.queryByRole('button', { name: /Load more/ })).toBeNull()  // all of the logs are showing
   })
 })
