@@ -43,3 +43,30 @@ def test_existing_deliveries_take_the_supplier_expiry_as_their_use_by(tmp_path):
     assert use_by[2] == datetime(2027, 1, 2, 9, 15)           # a portion keeps the date it was given when cut
     assert use_by[3] == datetime(2026, 12, 5, 9, 0)           # no supplier expiry: the in-house date stays
     assert use_by[4] == datetime(2026, 12, 6, 9, 0)           # thawed lots keep the thawed shelf life
+
+
+def test_a_use_by_at_midnight_after_the_expiry_day_moves_back_to_the_end_of_that_day(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path}/n.db")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        db.add(Location(id=1, code="L1", name="Kitchen", kind="kitchen", timezone="Asia/Dubai"))
+        db.add(User(id=1, email="u@example.com", password_hash="x", role_id=1))
+        db.add(FoodItem(id=1, name="Lamb", food_group="red_meat"))
+        db.flush()
+        common = dict(food_item_id=1, food_group="red_meat", location_id=1, created_by=1, created_at=datetime(2026, 12, 3, 9, 0), kind="received", condition="frozen")
+        db.add_all([
+            Lot(id=1, code="A", expiry_on=date(2027, 10, 9), use_by=datetime(2027, 10, 9, 20, 0), **common),  # midnight after the 9th, Dubai time
+            Lot(id=2, code="B", expiry_on=date(2027, 10, 9), use_by=datetime(2026, 12, 5, 9, 0), **common),   # an earlier in-house date stays
+        ])
+        db.commit()
+    path = PATH.with_name("e4a8c2d6f0b7_supplier_expiry_ends_at_23_59.py")
+    with engine.begin() as conn:
+        spec = importlib.util.spec_from_file_location("expiry_end_migration", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with Operations.context(MigrationContext.configure(conn)):
+            module.upgrade()
+    with Session(engine) as db:
+        use_by = {lot.id: lot.use_by for lot in db.scalars(select(Lot))}
+    assert use_by[1] == datetime(2027, 10, 9, 19, 59)
+    assert use_by[2] == datetime(2026, 12, 5, 9, 0)

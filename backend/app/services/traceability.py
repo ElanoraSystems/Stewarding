@@ -72,15 +72,20 @@ def use_by_for(db: Session, group: str, condition: str, start: datetime, expiry_
     if hours is not None:
         options.append(start + timedelta(hours=hours))
     if expiry_on:
-        options.append(timeutil.local_to_utc(expiry_on + timedelta(days=1), time(0), tz))
+        options.append(expiry_end(expiry_on, tz))
     return min(options) if options else None
+
+
+def expiry_end(expiry_on: date, tz: str) -> datetime:
+    """The last minute of the supplier's expiry day (23:59 local), so it reads as the date printed on the pack, not the next morning."""
+    return timeutil.local_to_utc(expiry_on, time(23, 59), tz)
 
 
 def received_use_by(db: Session, group: str, condition: str, start: datetime, expiry_on: date | None, tz: str) -> datetime | None:
     """A delivery in its original pack keeps the supplier's date (end of the expiry day); the in-house shelf-life rule counts from `start` only when the pack has no expiry.
     The in-house rule applies once the lot is portioned (or thawed), never later than the supplier's date."""
     if expiry_on:
-        return timeutil.local_to_utc(expiry_on + timedelta(days=1), time(0), tz)
+        return expiry_end(expiry_on, tz)
     return use_by_for(db, group, condition, start, None, tz, rule_required=False)
 
 

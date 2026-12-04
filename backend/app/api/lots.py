@@ -24,7 +24,7 @@ from ..services.monitoring import describe
 from ..services.organization import report_identity, stamp
 from ..services.recall import lot_groups
 from ..services.traceability import (COLD_CHAIN_KEY, CONDITIONS, GROUPS, STATUSES, LotError, ancestors, balance, child_code, cold_chain_limits,
-                                     descendants, lot_code, received_code, received_use_by, usable, use_by_for)
+                                     descendants, expiry_end, lot_code, received_code, received_use_by, usable, use_by_for)
 
 router = APIRouter(prefix="/api/lots", tags=["food traceability"])
 
@@ -654,7 +654,7 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
                 raise HTTPException(status.HTTP_409_CONFLICT, "This lot has no supplier expiry date to keep, so the in-house shelf life applies")
             if part.condition == "thawed":
                 raise HTTPException(status.HTTP_409_CONFLICT, "Thawed food keeps only on its thawed shelf life, not the supplier's date")
-            use_by = timeutil.local_to_utc(parent.expiry_on + timedelta(days=1), time(0), tz)
+            use_by = expiry_end(parent.expiry_on, tz)
         if parent.use_by and (use_by is None or parent.use_by < use_by):
             use_by = parent.use_by
         if part.use_by:
