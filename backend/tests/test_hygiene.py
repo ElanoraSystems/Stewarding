@@ -435,3 +435,19 @@ def test_the_hygiene_permission_is_in_the_role_catalog_and_built_in_reviewers_ha
     assert any(p["key"] == "hygiene.check" for g in catalog["groups"] for p in g["permissions"])
     assert "hygiene.check" in client.get("/api/auth/me", headers=login(SUP)).json()["permissions"]
     assert "hygiene.check" not in client.get("/api/auth/me", headers=login(STEWARD)).json()["permissions"]
+
+
+def test_a_person_whose_role_lacks_the_self_service_permission_can_still_open_and_sign_their_check(client, login, db, digital):
+    from .test_custom_roles import hire, make_role
+    m, sup = login(MGR), login(SUP)
+    assert make_role(client, m, label="Plain", tier="steward", permissions=["dashboard.view"]).status_code == 201
+    plain = hire(client, db, m, "plain", "plain.staff@example.com", full_name="Plain Staff")
+    before = client.get("/api/auth/me", headers=plain).json()
+    assert "my-hygiene" not in [x["key"] for x in before["modules"]]  # nothing to sign yet
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    made = client.post("/api/hygiene/checks", json=digital_body(items, before["employee"]["id"]), headers=sup)
+    assert made.status_code == 201, made.text
+    assert "my-hygiene" in [x["key"] for x in client.get("/api/auth/me", headers=plain).json()["modules"]]
+    assert client.get("/api/hygiene/mine", headers=plain).json()[0]["response"] == "pending"
+    done = client.post(f"/api/hygiene/checks/{made.json()['id']}/respond", json={"action": "acknowledge"}, headers=plain)
+    assert done.status_code == 200 and done.json()["response"] == "acknowledged"

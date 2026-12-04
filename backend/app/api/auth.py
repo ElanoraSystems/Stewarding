@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from ..audit import audit
 from ..db import get_db
 from ..deps import current_user, permissions_of, scoped_locations
-from ..models import Employee, Location, Role, User
+from ..models import Employee, HygieneCheck, Location, Role, User
 from ..permissions import MODULES, STEWARD
 from ..security import check_password_rules, create_token, hash_password, verify_password
 from .. import timeutil
@@ -160,6 +160,11 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
         query = query.where(Location.id.in_(allowed))
     home = {l.location_id for l in user.employee.locations} if user.employee else set()
     places = sorted(db.scalars(query), key=lambda loc: (loc.id not in home, loc.name))  # where they work comes first: it is what the pages open on
+    modules = [{"key": k, "label": label} for k, label, perm in MODULES if perm in perms]
+    if user.employee and not any(m["key"] == "my-hygiene" for m in modules):
+        # anyone with a hygiene check of their own must be able to open it and sign, whatever their role allows
+        if db.scalar(select(HygieneCheck.id).where(HygieneCheck.employee_id == user.employee.id).limit(1)):
+            modules.append({"key": "my-hygiene", "label": "My Weekly Hygiene"})
     return {
         "by_location": bool(get_setting(db, "attendance.by_location")),
         "id": user.id,
@@ -177,5 +182,5 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
         "geofence_checklists": fenced(db, "checklists"),
         "locations": [{"id": loc.id, "code": loc.code, "name": loc.name, "timezone": loc.timezone}
                       for loc in places],
-        "modules": [{"key": k, "label": label} for k, label, perm in MODULES if perm in perms],
+        "modules": modules,
     }
