@@ -54,10 +54,10 @@ def test_receiving_makes_a_numbered_lot_with_the_supplier_details_and_a_use_by(c
     lot = first.json()
     assert lot["code"] == "B2610-884" and lot["supplier"] == "Al Wazzan Poultry" and lot["supplier_lot"] == "B2610-884"
     assert (lot["produced_on"], lot["expiry_on"], lot["kind"], lot["status"], lot["temp_c"]) == ("2026-02-27", "2026-03-10", "received", "active", 2.5)
-    assert lot["use_by"] == "2026-03-10T20:00:00Z"                       # no rule yet: the end of the supplier's expiry day, Dubai time
+    assert lot["use_by"] == "2026-03-10T19:59:00Z"                       # no rule yet: the end of the supplier's expiry day, Dubai time
     assert receive(client, sup, db, item).json()["code"] == "B2610-884-B"
     rule(client, m, condition="chilled_raw", hours=48)
-    assert receive(client, sup, db, item).json()["use_by"] == "2026-03-10T20:00:00Z"   # the supplier's date stands for the sealed pack, the in-house rule does not shorten it
+    assert receive(client, sup, db, item).json()["use_by"] == "2026-03-10T19:59:00Z"   # the supplier's date stands for the sealed pack, the in-house rule does not shorten it
     assert receive(client, sup, db, item, expiry_on=None).json()["use_by"] == "2026-03-04T02:05:00Z"   # no expiry on the pack: the in-house rule counts from receipt
     assert receive(client, sup, db, item, expiry_on=None, produced_on=None).json()["use_by"] == "2026-03-04T02:05:00Z"
 
@@ -342,7 +342,7 @@ def test_thawing_never_pushes_the_use_by_past_the_suppliers_expiry(client, login
     cook = butcher(client, db, m)
     rule(client, m, condition="thawed", hours=500)
     lot = receive(client, sup, db, item, condition="frozen", temp_c=-18, expiry_on="2026-03-03").json()
-    assert client.post(f"{LOTS}/{lot['id']}/thaw", headers=cook).json()["use_by"] == "2026-03-03T20:00:00Z"
+    assert client.post(f"{LOTS}/{lot['id']}/thaw", headers=cook).json()["use_by"] == "2026-03-03T19:59:00Z"
 
 
 def test_thawed_food_can_only_be_portioned_as_thawed_and_frozen_food_must_be_thawed_first(client, login, db, clock):
@@ -729,12 +729,12 @@ def test_the_in_house_shelf_life_applies_when_a_lot_is_portioned_never_past_the_
     rule(client, m, condition="vacuum_chilled", hours=24)
     cook = butcher(client, db, m)
     lot = receive(client, sup, db, item, expiry_on="2026-03-10").json()
-    assert lot["use_by"] == "2026-03-10T20:00:00Z"                              # the original pack keeps the supplier's expiry
+    assert lot["use_by"] == "2026-03-10T19:59:00Z"                              # the original pack keeps the supplier's expiry
     child = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part()]}).json()["lots"][0]
     assert child["use_by"] == "2026-03-03T02:05:00Z"                            # 24 h from the split: the in-house date applies once it is cut
     soon = receive(client, sup, db, item, expiry_on="2026-03-02", supplier_lot="C1").json()
     cut = client.post(f"{LOTS}/{soon['id']}/split", headers=cook, json={"parts": [part()]}).json()["lots"][0]
-    assert cut["use_by"] == "2026-03-02T20:00:00Z"                              # but never later than the supplier's date
+    assert cut["use_by"] == "2026-03-02T19:59:00Z"                              # but never later than the supplier's date
 
 
 def test_a_portion_can_keep_the_supplier_date_instead_of_the_in_house_shelf_life(client, login, db, clock):
@@ -745,7 +745,7 @@ def test_a_portion_can_keep_the_supplier_date_instead_of_the_in_house_shelf_life
     cook = butcher(client, db, m)
     lot = receive(client, sup, db, item, expiry_on="2026-03-10").json()
     kept = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(keep_supplier_date=True)]})
-    assert kept.status_code == 201 and kept.json()["lots"][0]["use_by"] == "2026-03-10T20:00:00Z"      # the supplier's date, not 24 h from the split
+    assert kept.status_code == 201 and kept.json()["lots"][0]["use_by"] == "2026-03-10T19:59:00Z"      # the supplier's date, not 24 h from the split
     events = [e.detail for e in db.scalars(select(LotEvent).where(LotEvent.lot_id == kept.json()["lots"][0]["id"]))]
     assert any("Kept the supplier's date" in e for e in events)
     asked = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part()]}).json()["lots"][0]
