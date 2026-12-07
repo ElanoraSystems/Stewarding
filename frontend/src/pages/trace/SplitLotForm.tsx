@@ -115,7 +115,6 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
         </div>
       )}
       {parent && !balance && <p className="text-sm text-ink-muted">No quantity was recorded when this lot was received, so no balance is shown.</p>}
-      <datalist id="portion-names">{suggested.map((n) => <option key={n.id} value={n.name} />)}</datalist>
       <div className="space-y-3">
         {parts.map((p, i) => {
           const total = cutTotal(p)
@@ -123,7 +122,15 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
             <div key={i} className="space-y-3 rounded-lg border border-border p-3">
               <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
                 <Field label="Portion name">
-                  <Input required list="portion-names" maxLength={100} placeholder="Pick a name or type a new one" value={p.name} onChange={(e) => patch(i, { name: e.target.value })} />
+                  <Input required maxLength={100} placeholder="Pick a name or type a new one" value={p.name} onChange={(e) => patch(i, { name: e.target.value })} />
+                  {/* tappable names instead of a browser datalist, which phones do not let people pick from reliably */}
+                  {suggested.filter((n) => n.name.toLowerCase() !== p.name.trim().toLowerCase() && n.name.toLowerCase().includes(p.name.trim().toLowerCase())).slice(0, 8).length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-2" aria-label="Portion names">
+                      {suggested.filter((n) => n.name.toLowerCase() !== p.name.trim().toLowerCase() && n.name.toLowerCase().includes(p.name.trim().toLowerCase())).slice(0, 8).map((n) => (
+                        <button key={n.id} type="button" className="rounded-full border border-border px-3 py-1.5 text-sm hover:bg-surface-muted" onClick={() => patch(i, { name: n.name })}>{n.name}</button>
+                      ))}
+                    </div>
+                  )}
                 </Field>
                 <Field label="Stored as">
                   <Select value={thawed ? 'thawed' : p.condition} disabled={thawed} onChange={(e) => patch(i, { condition: e.target.value })}>
