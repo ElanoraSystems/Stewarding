@@ -121,9 +121,9 @@ def test_an_inactive_point_takes_no_readings(client, login, db, clock):
 
 def test_a_time_out_that_stays_missing_raises_one_alert(client, login, db, clock):
     m = login(MGR)
-    point = make(client, m, db, "defrosting")
+    point = make(client, m, db, "reheating")
     start(client, m, point)
-    assert alerts.pending_time_outs(db, clock.now + timedelta(hours=13)) == 0   # the defrosting check allows 24 hours
-    assert alerts.pending_time_outs(db, clock.now + timedelta(hours=25)) > 0
-    assert alerts.pending_time_outs(db, clock.now + timedelta(hours=26)) == 0
+    assert alerts.pending_time_outs(db, clock.now + timedelta(minutes=30)) == 0   # the reheating check allows one hour
+    assert alerts.pending_time_outs(db, clock.now + timedelta(minutes=75)) > 0
+    assert alerts.pending_time_outs(db, clock.now + timedelta(minutes=90)) == 0
     assert db.scalar(select(Notification).where(Notification.kind == "time_out_missing")) is not None

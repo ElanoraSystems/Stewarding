@@ -79,36 +79,17 @@ def test_a_stage_over_its_limit_fails_with_a_corrective_action(client, login, db
     assert titles(db, "monitoring_failed")
 
 
-def test_a_first_stage_not_recorded_in_2_hours_alerts_supervisor_and_manager_critically_once(client, login, db, clock):
-    point = make(client, login(MGR), db, "cooling")
-    go_in(client, login(STEWARD), point)
-    assert alerts.pending_time_outs(db, clock.now + timedelta(minutes=110)) == 0
-    assert alerts.pending_time_outs(db, clock.now + timedelta(minutes=125)) > 0
-    assert alerts.pending_time_outs(db, clock.now + timedelta(minutes=130)) == 0  # once, not every run
-    sent = titles(db)
-    assert sent and all(n.priority == "critical" and "CCP Within 2 hours missed" in n.title for n in sent)
-    from .test_alerts import emails
-    assert {"manager@example.test", "sup.mk@example.test"} <= emails(db, sent)
-
-
-def test_a_missed_second_stage_alerts_after_4_hours_and_a_met_first_stage_does_not_repeat(client, login, db, clock):
+def test_cooling_has_no_running_clock_so_late_entries_raise_no_missed_time_alerts(client, login, db, clock):
     m = login(MGR)
     point = make(client, m, db, "cooling")
     start = go_in(client, m, point)
-    clock.advance(minutes=100)
-    check(client, m, point, "Within 2 hours", 8, start)
-    assert alerts.pending_time_outs(db, clock.now + timedelta(hours=2)) == 0  # 3 h 40 m in: the 4 hour limit is not reached
-    assert alerts.pending_time_outs(db, clock.now + timedelta(hours=2, minutes=30)) > 0
-    assert any("In storage within 4 hours missed" in n.title for n in titles(db))
-
-
-def test_the_alert_is_high_not_critical_when_the_point_is_not_a_ccp(client, login, db, clock):
-    m = login(MGR)
-    point = make(client, m, db, "cooling")
-    assert client.put(f"/api/equipment/{point['id']}", json={"control_level": "prp"}, headers=m).status_code == 200
-    go_in(client, m, point)
-    alerts.pending_time_outs(db, clock.now + timedelta(minutes=130))
-    assert {n.priority for n in titles(db)} == {"high"}
+    assert alerts.pending_time_outs(db, clock.now + timedelta(hours=1)) == 0
+    assert alerts.pending_time_outs(db, clock.now + timedelta(hours=30)) == 0  # entries are often made after the work, so nothing is ever "missed"
+    assert not titles(db)
+    entry = client.get("/api/monitoring/pending", headers=m).json()[0]
+    assert entry["limit_minutes"] is None and entry["minutes_left"] is None
+    clock.advance(hours=5)
+    assert check(client, m, point, "Within 2 hours", 8, start).status_code == 201  # a late entry is accepted, and the stage order still holds
 
 
 def test_hot_holding_is_63_degrees_every_two_hours_and_a_missed_check_is_critical(client, login, db, clock):
