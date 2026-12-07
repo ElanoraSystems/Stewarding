@@ -225,6 +225,9 @@ def closed_until(db: Session, eq: Equipment, sched: EquipmentSchedule, now: date
     return slots[0] - opens
 
 
+UNTIMED_KINDS = ("Defrosting", "Cooling")  # monitoring types with no running clock or missed-time alert; the order of the cooling stages still holds
+
+
 def pending_entries(db: Session, equipment: list[Equipment], now: datetime) -> list[dict]:
     """Time-in entries of two-step logs that still wait for their time out, oldest first."""
     points = {eq.id: eq for eq in equipment if eq.active}
@@ -265,6 +268,8 @@ def pending_entries(db: Session, equipment: list[Equipment], now: datetime) -> l
         open_minutes = int((now - r.recorded_at).total_seconds() // 60)
         next_stage = next(((sid, due_in) for sid, due_in in stages.get(r.equipment_id, []) if sid not in recorded[r.id]), None)
         limit = (next_stage[1] if next_stage else None) or r.expected_minutes or own.get(r.schedule_id) or (global_hours * 60 if global_hours else None)  # the stage's own deadline, else this item's own time, else the check's, else the general setting
+        if points[r.equipment_id].kind in UNTIMED_KINDS:
+            limit = None  # these are written up after the work, so a clock on them would only raise false alarms
         next_check = next_stage[0] if next_stage else finish[r.equipment_id][0][0]
         out.append({"start_reading_id": r.id, "equipment_id": r.equipment_id, "equipment": points[r.equipment_id].name,
                     "location_id": r.location_id, "item": r.reference, "started_at": r.recorded_at.isoformat() + "Z", "started_by": r.recorded_by,

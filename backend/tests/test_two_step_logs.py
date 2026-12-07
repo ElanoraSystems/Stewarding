@@ -196,17 +196,15 @@ def test_a_pending_time_in_counts_down_to_its_time_out_and_alerts_the_person_who
     from app.services import alerts
 
     m, steward = login(MGR), login(STEWARD)
-    point = make(client, m, db, "defrosting")
+    point = make(client, m, db, "reheating")
     time_in = checks(point, "start")[0]
-    assert time_in["max_open_minutes"] == 24 * 60  # the defrosting template allows 24 hours
-    assert client.put(f"/api/equipment/schedules/{time_in['id']}", json={**{k: time_in[k] for k in ("stage", "parameter", "unit", "value_type", "timing", "min_value", "max_value", "phase", "trace_lots", "source")},
-                                                                       "time_of_day": time_in["time_of_day"], "max_open_minutes": 180}, headers=m).status_code == 200
+    assert time_in["max_open_minutes"] is None  # a time in has no limit of its own; the reheating time out allows an hour
     started = start(client, steward, point).json()
     clock.advance(minutes=50)
     entry = client.get("/api/monitoring/pending", headers=m).json()[0]
-    assert (entry["minutes_open"], entry["limit_minutes"], entry["minutes_left"]) == (50, 180, 130)
+    assert (entry["minutes_open"], entry["limit_minutes"], entry["minutes_left"]) == (50, 60, 10)
     assert alerts.pending_time_outs(db, clock.now) == 0
-    clock.advance(minutes=140)  # 3 h 10 m: past the 3 hour limit
+    clock.advance(minutes=20)  # 70 minutes: past the one hour limit
     assert alerts.pending_time_outs(db, clock.now) > 0
     db.commit()
     db.expire_all()
@@ -214,7 +212,7 @@ def test_a_pending_time_in_counts_down_to_its_time_out_and_alerts_the_person_who
     assert STEWARD in told and "manager@example.test" in told
     # the time out is recorded at its own real time, and the log shows how long the item was out
     done = finish(client, steward, point, started[0]["id"]).json()
-    assert done[0]["open_minutes"] == 190
+    assert done[0]["open_minutes"] == 70
 
 
 def test_every_item_defrosted_is_its_own_time_in_however_many_there_are_in_a_day(client, login, db, clock):
@@ -257,12 +255,12 @@ def test_a_two_step_log_with_no_set_time_is_started_when_an_item_goes_in(client,
 
 
 
-def test_each_item_can_have_its_own_time_before_its_time_out_is_due(client, login, db, clock):
+def test_defrosting_has_no_running_clock_whatever_time_an_item_was_given(client, login, db, clock):
     from app.models import Notification
     from sqlalchemy import select
     from app.services.alerts import run_alerts
     m = login(MGR)
-    point = make(client, m, db, "defrosting")  # the time in allows 24 hours by default
+    point = make(client, m, db, "defrosting")
     lot = lambda: make_lot(point["location_id"])  # noqa: E731
 
     def log(**extra):
@@ -271,14 +269,11 @@ def test_each_item_can_have_its_own_time_before_its_time_out_is_due(client, logi
 
     standard, quick = log(), log(ready_after_minutes=120)
     limits = {p["start_reading_id"]: p["limit_minutes"] for p in client.get("/api/monitoring/pending", headers=m).json()}
-    assert limits == {standard: 24 * 60, quick: 120}
-    assert client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": point["id"], "readings": [
-        {"schedule_id": checks(point, "start")[0]["id"], "value": -20, "lot_ids": [lot()], "ready_after_minutes": 5}]}).status_code == 422  # at least half an hour
-    clock.advance(hours=3)
+    assert limits == {standard: None, quick: None}  # entries are written up after the work, so no deadline is counted
+    clock.advance(hours=30)
     run_alerts(db, clock.now)
     db.commit()
-    due = [n for n in db.scalars(select(Notification).where(Notification.kind == "time_out_missing"))]
-    assert due and all(n.dedupe_key == f"pending_out:{quick}" for n in due)  # only the item that was set to 2 hours has reached its time
+    assert not list(db.scalars(select(Notification).where(Notification.kind == "time_out_missing")))
 
 
 def test_a_time_in_can_name_the_food_in_words_when_it_was_not_received_as_a_lot(client, login, db, clock):
