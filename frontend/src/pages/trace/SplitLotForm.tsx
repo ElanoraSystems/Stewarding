@@ -94,9 +94,11 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
 
   return (
     <form onSubmit={save} className="max-w-3xl space-y-4 rounded-xl border border-border bg-surface p-5">
-      <Field label="Lot being opened">
+      {/* a div, not a Field: a label around the whole picker hands taps on the list to the first control inside it */}
+      <div role="group" aria-labelledby="split-lot-label" className="space-y-1.5 text-sm font-medium">
+        <span id="split-lot-label">Lot being opened</span>
         <LotPicker max={1} value={chosen} onChange={setChosen} />
-      </Field>
+      </div>
       {parent && (
         <p className="rounded-lg bg-surface-muted p-3 text-sm">
           <span className="font-semibold">{parent.item}</span> from {parent.supplier ?? 'unknown supplier'}, supplier lot {parent.supplier_lot ?? '-'}. Produced {parent.produced_on ? fmtDate(parent.produced_on) : '-'},
