@@ -130,7 +130,8 @@ export function LotPicker({ value, onChange, max = 20, allowCustom }: Props) {
               <button
                 type="button"
                 disabled={lot.past_use_by}
-                onMouseDown={(e) => e.preventDefault()}  // keep the typing field focused so a phone's keyboard does not close and shift the list before the tap lands
+                // chosen on the press itself, as the food item list does (it works on phones); the field keeps its focus so the keyboard does not close and shift the list first
+                onMouseDown={(e) => { e.preventDefault(); if (!lot.past_use_by) add({ id: lot.id, code: lot.code, label: [lot.item, lot.pack].filter(Boolean).join(' - ') }) }}
                 className="flex w-full flex-wrap items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-surface-muted disabled:opacity-50"
                 onClick={() => add({ id: lot.id, code: lot.code, label: [lot.item, lot.pack].filter(Boolean).join(' - ') })}
               >
