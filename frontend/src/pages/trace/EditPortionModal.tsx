@@ -1,0 +1,54 @@
+import { useState, type FormEvent } from 'react'
+import { Button } from '@/components/ui/button'
+import { Field } from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
+import { Modal } from '@/components/ui/modal'
+import { Select } from '@/components/ui/select'
+import { api } from '@/lib/api'
+import { useRun } from '@/lib/toast'
+import { RECEIVED_CONDITIONS, type Lot } from '@/pages/trace/types'
+
+const QTY_UNITS = ['kg', 'g', 'l', 'ml', 'pcs']
+
+/** Corrects a portion lot, for example a storage condition chosen by mistake: its use-by is worked out again from the shelf-life rule. */
+export function EditPortionModal({ lot, onClose, onSaved }: { lot: Lot; onClose: () => void; onSaved: () => void }) {
+  const run = useRun()
+  const thawed = lot.condition === 'thawed'
+  const [form, setForm] = useState({ condition: lot.condition, qty: lot.qty != null ? String(lot.qty) : '', unit: lot.unit ?? '', count: lot.pack_count != null ? String(lot.pack_count) : '', note: lot.note ?? '', reason: '' })
+  const set = (key: keyof typeof form, value: string) => setForm((f) => ({ ...f, [key]: value }))
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    const ok = await run(() => api(`/lots/${lot.id}/portion`, { method: 'PUT', body: {
+      condition: form.condition, qty: form.qty !== '' ? Number(form.qty) : null, unit: form.unit || null,
+      pack_count: form.count !== '' ? Number(form.count) : null, note: form.note || null, reason: form.reason,
+    } }), 'Portion corrected. Reprint its label')
+    if (ok) {
+      onSaved()
+      onClose()
+    }
+  }
+
+  return (
+    <Modal open onClose={onClose} size="lg" title={`Correct portion ${lot.code}`} description="Fix a mistake made when the lot was portioned. The use-by date is worked out again from the shelf life for the new storage, and never goes past the delivery's."
+      footer={<><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" form="edit-portion-form" disabled={form.reason.trim().length < 3}>Save correction</Button></>}>
+      <form id="edit-portion-form" onSubmit={save} className="grid gap-3 sm:grid-cols-2">
+        <Field label="Storage">
+          <Select value={form.condition} disabled={thawed} onChange={(e) => set('condition', e.target.value)}>
+            {thawed ? <option value="thawed">Thawed</option> : RECEIVED_CONDITIONS.map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+          </Select>
+        </Field>
+        <Field label="Number of portions"><Input type="number" min={1} step={1} value={form.count} onChange={(e) => set('count', e.target.value)} /></Field>
+        <Field label="Total quantity"><Input type="number" min={0} step="any" value={form.qty} onChange={(e) => set('qty', e.target.value)} /></Field>
+        <Field label="Unit">
+          <Select value={form.unit} onChange={(e) => set('unit', e.target.value)}>
+            <option value="">Select</option>
+            {QTY_UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
+          </Select>
+        </Field>
+        <div className="sm:col-span-2"><Field label="Note (optional)"><Input maxLength={500} value={form.note} onChange={(e) => set('note', e.target.value)} /></Field></div>
+        <div className="sm:col-span-2"><Field label="What is being corrected and why"><Input required minLength={3} maxLength={200} value={form.reason} onChange={(e) => set('reason', e.target.value)} /></Field></div>
+      </form>
+    </Modal>
+  )
+}

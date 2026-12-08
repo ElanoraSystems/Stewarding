@@ -13,6 +13,7 @@ import { fmtDate, fmtDateTime } from '@/lib/format'
 import { useRun, useToast } from '@/lib/toast'
 import { useApi } from '@/lib/useApi'
 import { EditLotModal } from '@/pages/trace/EditLotModal'
+import { EditPortionModal } from '@/pages/trace/EditPortionModal'
 import { LabelActions } from '@/pages/trace/LabelActions'
 import { cn } from '@/lib/utils'
 import { STATUS_LABEL, STATUS_TONE, type Lot, type Status, type TimelineItem, type Trace } from '@/pages/trace/types'
@@ -74,6 +75,7 @@ export function LotDetailModal({ initialId, onClose, onChanged }: Props) {
   const [id, setId] = useState(initialId)
   const [note, setNote] = useState('')
   const [editing, setEditing] = useState(false)
+  const [editingPortion, setEditingPortion] = useState(false)
   const navigate = useNavigate()
   const { data, reload } = useApi<Trace>(`/lots/${id}`)
   const can = (permission: string) => me?.permissions.includes(permission) ?? false
@@ -132,6 +134,12 @@ export function LotDetailModal({ initialId, onClose, onChanged }: Props) {
             <Button type="button" variant="outline" onClick={() => navigate(`/traceability?tab=recall&lot=${encodeURIComponent(lot.code)}`)}>Recall trace</Button>
           </div>
 
+          {lot.kind === 'portion' && can('lot.manage') && (
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <Button type="button" variant="outline" disabled={!!data.portion_edit_blocked} onClick={() => setEditingPortion(true)}>Correct this portion</Button>
+              {data.portion_edit_blocked && <span className="text-ink-muted">{data.portion_edit_blocked}.</span>}
+            </div>
+          )}
           {lot.kind === 'received' && (can('lot.receive') || can('lot.manage')) && (
             <div className="flex flex-wrap items-center gap-3 text-sm">
               <Button type="button" variant="outline" disabled={!data.can_edit} onClick={() => setEditing(true)}>Correct this delivery</Button>
@@ -155,6 +163,7 @@ export function LotDetailModal({ initialId, onClose, onChanged }: Props) {
           <Family title="Made from this lot" lots={data.forward} onOpen={setId} />
         </div>
       )}
+      {editingPortion && lot && <EditPortionModal lot={lot} onClose={() => setEditingPortion(false)} onSaved={() => { reload(); onChanged() }} />}
       {editing && lot && <EditLotModal lot={lot} onClose={() => setEditing(false)} onSaved={() => { reload(); onChanged() }} />}
     </Modal>
   )

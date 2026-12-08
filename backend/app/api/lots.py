@@ -478,7 +478,8 @@ def print_labels(ids: str = Query(max_length=600), copies: int = Query(1, ge=1, 
 @router.get("")
 def list_lots(q: str | None = None, lot_status: str | None = Query(None, alias="status"), food_group: str | None = None,
               location_id: int | None = None, supplier_id: int | None = None, expiring_hours: int | None = Query(None, ge=1, le=8760), page: int = 1,
-              size: int = 25, grouped: bool = False, user: User = Depends(require("lot.view")), db: Session = Depends(get_db)):
+              size: int = 25, grouped: bool = False, kind: Literal["received", "portion"] | None = None,
+              user: User = Depends(require("lot.view")), db: Session = Depends(get_db)):
     stmt = _scoped(select(Lot).join(FoodItem, FoodItem.id == Lot.food_item_id), user, db)
     if q:
         like = f"%{q.strip()}%"
@@ -495,11 +496,19 @@ def list_lots(q: str | None = None, lot_status: str | None = Query(None, alias="
     now = timeutil.utc_now()
     if expiring_hours:
         stmt = stmt.where(Lot.status == "active", Lot.use_by.is_not(None), Lot.use_by <= now + timedelta(hours=expiring_hours))
+    if kind:
+        stmt = stmt.where(Lot.kind == kind)
     if grouped:
         return _families(db, user, stmt, page, size, now)
-    total, rows = paginate(db, stmt.order_by(Lot.id.desc()), page, size)
+    # deliveries are listed together by food group (then newest first); portions newest first
+    order = (Lot.food_group, Lot.id.desc()) if kind == "received" else (Lot.id.desc(),)
+    total, rows = paginate(db, stmt.order_by(*order), page, size)
     maps = _maps(db)
-    return {"total": total, "items": [_lot(r[0], maps, now) for r in rows]}
+    items = [_lot(r[0], maps, now) for r in rows]
+    if kind == "received":
+        for item, row in zip(items, rows):
+            item["balance"] = balance(db, row[0]) if db.scalar(select(func.count()).select_from(LotLink).where(LotLink.parent_id == row[0].id)) else None
+    return {"total": total, "items": items}
 
 
 def _families(db: Session, user: User, matching, page: int, size: int, now: datetime) -> dict:
@@ -619,6 +628,66 @@ def edit_lot(lot_id: int, body: EditIn, user: User = Depends(any_of("lot.receive
                         user_id=user.id, at=now))
     audit(db, user, "lot.edit", "lot", lot.id, {k: str(before[k]) if before[k] is not None else None for k in changed},
           {**{k: str(new[k]) if new[k] is not None else None for k in changed}, "reason": body.reason})
+    db.commit()
+    return _lot(lot, _maps(db), now)
+
+
+class PortionEditIn(BaseModel):
+    condition: Literal["chilled_raw", "vacuum_chilled", "frozen", "thawed"]
+    qty: Decimal | None = Field(default=None, ge=0, le=1000000)
+    unit: str | None = Field(default=None, max_length=20)
+    pack_count: int | None = Field(default=None, ge=1, le=10000)
+    note: str | None = Field(default=None, max_length=500)
+    reason: str = Field(min_length=3, max_length=200)
+
+
+def portion_edit_block(db: Session, lot: Lot) -> str | None:
+    """Why a portion lot can no longer be corrected, or None while it still may: it stops once it is used up, discarded or cut into further portions."""
+    if lot.kind != "portion":
+        return "Only a portion lot can be corrected here"
+    if lot.status not in ("active", "on_hold"):
+        return f"This lot is {lot.status.replace('_', ' ')}, so it can no longer be corrected"
+    if db.scalar(select(func.count()).select_from(LotLink).where(LotLink.parent_id == lot.id)):
+        return "This portion has already been cut into further portions, so it can no longer be corrected"
+    return None
+
+
+@router.put("/{lot_id}/portion")
+def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require("lot.manage")), db: Session = Depends(get_db)):
+    """Corrects a portion lot (for example a storage condition chosen by mistake): the use-by is worked out again from the shelf-life rule and never goes past its parent's."""
+    lot = _get(db, user, lot_id)
+    blocked = portion_edit_block(db, lot)
+    if blocked:
+        raise HTTPException(status.HTTP_409_CONFLICT, blocked)
+    parent = db.scalar(select(Lot).join(LotLink, LotLink.parent_id == Lot.id).where(LotLink.child_id == lot.id))
+    if parent and parent.condition == "thawed" and body.condition != "thawed":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Thawed food keeps only on its thawed shelf life and cannot be frozen or re-stored")
+    if body.condition == "thawed" and not (parent and parent.condition == "thawed") and lot.condition != "thawed":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only portions of a thawed lot can be thawed. Thaw the lot first")
+    if lot.condition == "thawed" and body.condition != "thawed":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Thawed food cannot be frozen or re-stored")
+    tz = db.get(Location, lot.location_id).timezone
+    now = timeutil.utc_now()
+    try:
+        use_by = use_by_for(db, lot.food_group, body.condition, lot.created_at, lot.expiry_on, tz, rule_required=True)
+    except LotError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    if parent and parent.use_by and (use_by is None or parent.use_by < use_by):
+        use_by = parent.use_by
+    if use_by is not None and use_by <= now:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "With that storage the portion would already be past its use-by date")
+    new = {"condition": body.condition, "qty": body.qty, "unit": _clean(body.unit), "pack_count": body.pack_count, "note": _clean(body.note)}
+    before = {k: getattr(lot, k) for k in new}
+    changed = [k for k in new if before[k] != new[k]]
+    was_use_by = lot.use_by
+    for key in changed:
+        setattr(lot, key, new[key])
+    lot.use_by = use_by
+    names = {"condition": "storage", "qty": "quantity", "pack_count": "pack count"}
+    said = ", ".join(names.get(k, k) for k in changed) or "nothing changed"
+    db.add(LotEvent(lot_id=lot.id, kind="edit", detail=f"Corrected ({said}): {_clean(body.reason)}; use by {timeutil.local_text(use_by, tz)}"[:300], user_id=user.id, at=now))
+    audit(db, user, "lot.edit_portion", "lot", lot.id, {**{k: str(before[k]) if before[k] is not None else None for k in changed}, "use_by": iso(was_use_by)},
+          {**{k: str(new[k]) if new[k] is not None else None for k in changed}, "use_by": iso(use_by), "reason": body.reason})
     db.commit()
     return _lot(lot, _maps(db), now)
 
@@ -811,7 +880,7 @@ def _trace(db: Session, lot: Lot) -> dict:
     codes = {x.id: x.code for x in [lot, *back, *forward]}
     uses_back, uses_forward = _uses(db, [x.id for x in back], maps, codes), _uses(db, [lot.id, *[x.id for x in forward]], maps, codes)
     blocked = edit_block(db, lot)
-    return {"lot": _lot(lot, maps, now), "can_edit": blocked is None, "edit_blocked": blocked, "balance": balance(db, lot), "back": [_lot(x, maps, now) for x in back], "forward": [_lot(x, maps, now) for x in forward],
+    return {"lot": _lot(lot, maps, now), "can_edit": blocked is None, "edit_blocked": blocked, "portion_edit_blocked": portion_edit_block(db, lot) if lot.kind == "portion" else None, "balance": balance(db, lot), "back": [_lot(x, maps, now) for x in back], "forward": [_lot(x, maps, now) for x in forward],
             "uses_back": uses_back, "uses_forward": uses_forward, "timeline": _timeline(db, [*back, lot, *forward], [*uses_back, *uses_forward], maps),
             "events": [{"kind": e.kind, "detail": e.detail, "by": maps["user"].get(e.user_id), "at": iso(e.at)}
                        for e in db.scalars(select(LotEvent).where(LotEvent.lot_id == lot.id).order_by(LotEvent.id))]}

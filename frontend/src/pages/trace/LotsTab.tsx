@@ -13,7 +13,8 @@ import { STATUS_LABEL, type Lot } from '@/pages/trace/types'
 
 const SIZE = 15
 
-export function LotsTab() {
+/** Deliveries (listed together by food group) or the portion lots cut from them, each on its own tab. */
+export function LotsTab({ kind }: { kind: 'received' | 'portion' }) {
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('')
   const [group, setGroup] = useState('')
@@ -32,7 +33,7 @@ export function LotsTab() {
     }
   }, [linked.data, setParams])
   const suppliers = useApi<{ id: number; name: string }[]>('/lots/suppliers')
-  const { data, loading, reload } = useApi<{ total: number; items: Lot[] }>(`/lots${qs({ grouped: true, q: search, status, food_group: group, supplier_id: supplier, expiring_hours: soon ? 48 : '', page, size: SIZE })}`)
+  const { data, loading, reload } = useApi<{ total: number; items: Lot[] }>(`/lots${qs({ kind, q: search, status, food_group: group, supplier_id: supplier, expiring_hours: soon ? 48 : '', page, size: SIZE })}`)
 
   return (
     <div className="space-y-4">
@@ -61,9 +62,14 @@ export function LotsTab() {
       </div>
       {loading && !data && <Skeleton className="h-32 w-full" />}
       <div className="space-y-4">
-        {data?.items.map((l) => <LotFamily key={l.id} lot={l} onOpen={setOpen} />)}
+        {data?.items.map((l, i) => (
+          <div key={l.id} className="space-y-2">
+            {kind === 'received' && l.food_group !== data.items[i - 1]?.food_group && <h3 className="pt-2 text-sm font-semibold uppercase tracking-wide text-ink-muted">{l.group_label}</h3>}
+            <LotFamily lot={l} onOpen={setOpen} showPortions={false} />
+          </div>
+        ))}
       </div>
-      {data?.items.length === 0 && <EmptyState title="No lots found" />}
+      {data?.items.length === 0 && <EmptyState title={kind === 'received' ? 'No deliveries found' : 'No portioned lots found'} />}
       {data && <Pagination page={page} size={SIZE} total={data.total} onPage={setPage} />}
       {open !== null && <LotDetailModal key={open} initialId={open} onClose={() => setOpen(null)} onChanged={reload} />}
     </div>

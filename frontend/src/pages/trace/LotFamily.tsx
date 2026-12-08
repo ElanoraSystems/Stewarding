@@ -45,9 +45,9 @@ function SubLot({ lot, onOpen }: { lot: Lot; onOpen: (id: number) => void }) {
 }
 
 /** One delivery with what was made from it: how much came in, how much went into portions or waste, and each sub-lot beneath. */
-export function LotFamily({ lot, onOpen }: { lot: Lot; onOpen: (id: number) => void }) {
+export function LotFamily({ lot, onOpen, showPortions = true }: { lot: Lot; onOpen: (id: number) => void; showPortions?: boolean }) {
   const [open, setOpen] = useState(true)
-  const kids = lot.children ?? []
+  const kids = showPortions ? lot.children ?? [] : []
   const b = lot.balance
   return (
     <Card className="overflow-hidden">
