@@ -12,6 +12,7 @@ import { useAuth } from '@/lib/auth'
 import { fmtDate, fmtDateTime } from '@/lib/format'
 import { useRun, useToast } from '@/lib/toast'
 import { useApi } from '@/lib/useApi'
+import { DefrostDoneModal, ThawModal } from '@/pages/trace/DefrostModals'
 import { EditLotModal } from '@/pages/trace/EditLotModal'
 import { EditPortionModal } from '@/pages/trace/EditPortionModal'
 import { LabelActions } from '@/pages/trace/LabelActions'
@@ -76,6 +77,7 @@ export function LotDetailModal({ initialId, onClose, onChanged }: Props) {
   const [note, setNote] = useState('')
   const [editing, setEditing] = useState(false)
   const [editingPortion, setEditingPortion] = useState(false)
+  const [thawing, setThawing] = useState<'start' | 'finish' | null>(null)
   const navigate = useNavigate()
   const { data, reload } = useApi<Trace>(`/lots/${id}`)
   const can = (permission: string) => me?.permissions.includes(permission) ?? false
@@ -84,13 +86,6 @@ export function LotDetailModal({ initialId, onClose, onChanged }: Props) {
   async function change(status: Status) {
     if (await run(() => api(`/lots/${id}/status`, { body: { status, note: note || null } }), 'Lot updated')) {
       setNote('')
-      reload()
-      onChanged()
-    }
-  }
-
-  async function thaw() {
-    if (await run(() => api(`/lots/${id}/thaw`, { method: 'POST', body: {} }), 'Lot thawed: reprint its label')) {
       reload()
       onChanged()
     }
@@ -150,7 +145,8 @@ export function LotDetailModal({ initialId, onClose, onChanged }: Props) {
           {(can('lot.split') || can('lot.manage')) && (
             <div className="flex flex-wrap items-end gap-2">
               <Input aria-label="Reason" placeholder="Reason (needed to discard or hold)" className="max-w-xs" value={note} onChange={(e) => setNote(e.target.value)} />
-              {can('lot.split') && lot.status === 'active' && lot.condition === 'frozen' && <Button type="button" onClick={thaw}>Thaw this lot</Button>}
+              {can('lot.split') && lot.status === 'active' && lot.condition === 'frozen' && <Button type="button" onClick={() => setThawing('start')}>Thaw this lot</Button>}
+              {can('lot.split') && lot.status === 'active' && lot.thawed_at && !data.defrost?.finished_at && <Button type="button" onClick={() => setThawing('finish')}>Defrosting finished</Button>}
               {lot.status === 'active' && <Button type="button" variant="outline" onClick={() => change('used_up')}>Mark used up</Button>}
               {lot.status === 'active' && <Button type="button" variant="outline" onClick={() => change('discarded')}>Discard</Button>}
               {can('lot.manage') && lot.status === 'active' && <Button type="button" variant="outline" onClick={() => change('on_hold')}>Put on hold</Button>}
@@ -163,6 +159,7 @@ export function LotDetailModal({ initialId, onClose, onChanged }: Props) {
           <Family title="Made from this lot" lots={data.forward} onOpen={setId} />
         </div>
       )}
+      {thawing && lot && data.defrost && (thawing === 'start' ? <ThawModal lot={lot} limits={data.defrost.limits} onClose={() => setThawing(null)} onDone={() => { reload(); onChanged() }} /> : <DefrostDoneModal lot={lot} limits={data.defrost.limits} onClose={() => setThawing(null)} onDone={() => { reload(); onChanged() }} />)}
       {editingPortion && lot && <EditPortionModal lot={lot} onClose={() => setEditingPortion(false)} onSaved={() => { reload(); onChanged() }} />}
       {editing && lot && <EditLotModal lot={lot} onClose={() => setEditing(false)} onSaved={() => { reload(); onChanged() }} />}
     </Modal>
