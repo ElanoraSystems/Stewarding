@@ -16,7 +16,7 @@ from ..services.deletion import delete_if_unused
 from ..db import get_db
 from ..deps import check_location, current_user, permissions_of, require, scoped_locations
 from ..updates import changes
-from ..models import (Employee, Equipment, FoodItem, Location, Lot, LotEvent, LotLink, PortionName, ReadingLot, Setting, ShelfLifeRule, Supplier,
+from ..models import (Employee, Equipment, EquipmentSchedule, FoodItem, Location, Lot, LotEvent, LotLink, PortionName, ReadingLot, Setting, ShelfLifeRule, Supplier,
                       TemperatureReading, User)
 from ..pagination import iso, paginate
 from ..services import exporters, labels
@@ -776,9 +776,34 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
     return {"parent": _lot(parent, maps, now), "lots": [_lot(c, maps, now) for c in made]}
 
 
+DEFROST_DEFAULTS = {"in_min": -40.0, "in_max": -18.0, "out_min": 0.0, "out_max": 5.0}  # the Defrosting log template's own limits
+
+
+def defrost_limits(db: Session, location_id: int) -> dict:
+    """The temperature limits for defrosting: those set on the place's Defrosting monitoring point (its time in and time out checks), else the template's."""
+    limits = dict(DEFROST_DEFAULTS)
+    point = db.scalar(select(Equipment).where(Equipment.kind == "Defrosting", Equipment.location_id == location_id, Equipment.active.is_(True)).order_by(Equipment.id))
+    if point:
+        for sched in db.scalars(select(EquipmentSchedule).where(EquipmentSchedule.equipment_id == point.id, EquipmentSchedule.active.is_(True),
+                                                                EquipmentSchedule.value_type == "number").order_by(EquipmentSchedule.id)):
+            side = "in" if sched.phase == "start" else "out" if sched.phase == "finish" else None
+            if side and sched.min_value is not None and sched.max_value is not None:
+                limits[f"{side}_min"], limits[f"{side}_max"] = float(sched.min_value), float(sched.max_value)
+    return limits
+
+
+class ThawIn(BaseModel):
+    temp_c: Decimal = Field(ge=-60, le=80)  # the lot's temperature as defrosting starts, as the defrosting log's time in
+
+
+class DefrostedIn(BaseModel):
+    fully_defrosted: bool
+    temp_c: Decimal = Field(ge=-60, le=80)  # core temperature once defrosted, as the defrosting log's time out
+
+
 @router.post("/{lot_id}/thaw")
-def thaw_lot(lot_id: int, user: User = Depends(require("lot.split")), db: Session = Depends(get_db)):
-    """A frozen lot becomes thawed once: its use-by is reset by the thawed shelf-life rule, never past the supplier's expiry."""
+def thaw_lot(lot_id: int, body: ThawIn, user: User = Depends(require("lot.split")), db: Session = Depends(get_db)):
+    """A frozen lot becomes thawed once: its use-by is reset by the thawed shelf-life rule, never past the supplier's expiry. The temperature going in is recorded like the defrosting log's time in."""
     lot = _get(db, user, lot_id)
     now = timeutil.utc_now()
     reason = usable(lot, now)
@@ -791,12 +816,48 @@ def thaw_lot(lot_id: int, user: User = Depends(require("lot.split")), db: Sessio
         use_by = use_by_for(db, lot.food_group, "thawed", now, lot.expiry_on, tz, rule_required=True)
     except LotError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    limits = defrost_limits(db, lot.location_id)
+    warnings = []
+    temp = float(body.temp_c)
+    if not limits["in_min"] <= temp <= limits["in_max"]:
+        warnings.append(f"{temp:g} C is outside the {limits['in_min']:g} to {limits['in_max']:g} C a frozen lot should be at when defrosting starts")
     was = lot.use_by
     lot.condition, lot.thawed_at, lot.thawed_by, lot.use_by = "thawed", now, user.id, use_by
-    db.add(LotEvent(lot_id=lot.id, kind="thaw", detail=f"Thawed; use by {timeutil.local_text(use_by, tz)}"[:300], user_id=user.id, at=now))
-    audit(db, user, "lot.thaw", "lot", lot.id, {"use_by": iso(was)}, {"use_by": iso(use_by)})
+    detail = f"Defrosting started at {temp:g} C; use by {timeutil.local_text(use_by, tz)}" + (f". Warning: {warnings[0]}" if warnings else "")
+    db.add(LotEvent(lot_id=lot.id, kind="thaw", detail=detail[:300], user_id=user.id, at=now))
+    audit(db, user, "lot.thaw", "lot", lot.id, {"use_by": iso(was)}, {"use_by": iso(use_by), "temp_c": temp, "warnings": warnings})
     db.commit()
-    return _lot(lot, _maps(db), now)
+    return {**_lot(lot, _maps(db), now), "warnings": warnings}
+
+
+@router.post("/{lot_id}/defrosted")
+def finish_defrosting(lot_id: int, body: DefrostedIn, user: User = Depends(require("lot.split")), db: Session = Depends(get_db)):
+    """Records that defrosting is finished, like the defrosting log's time out: fully defrosted and the core temperature. Too warm puts the lot on hold; not yet fully defrosted can be recorded again later."""
+    lot = _get(db, user, lot_id)
+    now = timeutil.utc_now()
+    if lot.thawed_at is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only a lot that was thawed here can have its defrosting finished")
+    if db.scalar(select(LotEvent.id).where(LotEvent.lot_id == lot.id, LotEvent.kind == "defrosted")):
+        raise HTTPException(status.HTTP_409_CONFLICT, "The defrosting of this lot is already recorded as finished")
+    limits = defrost_limits(db, lot.location_id)
+    temp = float(body.temp_c)
+    warnings = []
+    too_warm = temp > limits["out_max"]
+    still_cold = temp < limits["out_min"]
+    if too_warm:
+        warnings.append(f"{temp:g} C is above the {limits['out_max']:g} C limit once defrosted, so the lot is on hold")
+    if still_cold:
+        warnings.append(f"{temp:g} C is below {limits['out_min']:g} C, so it is not fully defrosted yet")
+    complete = body.fully_defrosted and not still_cold
+    if too_warm and lot.status == "active":
+        lot.status = "on_hold"
+    kind = "defrosted" if complete else "defrost_check"
+    said = "Defrosting finished" if complete else "Checked, not fully defrosted yet"
+    detail = f"{said}: core {temp:g} C" + (f". Warning: {'; '.join(warnings)}" if warnings else "")
+    db.add(LotEvent(lot_id=lot.id, kind=kind, detail=detail[:300], user_id=user.id, at=now))
+    audit(db, user, "lot.defrosted", "lot", lot.id, None, {"temp_c": temp, "fully_defrosted": body.fully_defrosted, "complete": complete, "warnings": warnings})
+    db.commit()
+    return {**_lot(lot, _maps(db), now), "warnings": warnings, "completed": complete}
 
 
 @router.post("/{lot_id}/status")
@@ -833,7 +894,7 @@ def _uses(db: Session, lot_ids: list[int], maps: dict, codes: dict[int, str]) ->
              "tz": maps["tz"].get(r.location_id)} for r, eq, lot_id in rows]
 
 
-EVENT_TITLES = {"split": "Split", "thaw": "Thawed", "status": "Status changed"}
+EVENT_TITLES = {"split": "Split", "thaw": "Thawed", "defrosted": "Defrosting finished", "defrost_check": "Defrost checked", "status": "Status changed"}
 
 
 def _timeline(db: Session, family: list[Lot], uses: list[dict], maps: dict) -> list[dict]:
@@ -880,7 +941,8 @@ def _trace(db: Session, lot: Lot) -> dict:
     codes = {x.id: x.code for x in [lot, *back, *forward]}
     uses_back, uses_forward = _uses(db, [x.id for x in back], maps, codes), _uses(db, [lot.id, *[x.id for x in forward]], maps, codes)
     blocked = edit_block(db, lot)
-    return {"lot": _lot(lot, maps, now), "can_edit": blocked is None, "edit_blocked": blocked, "portion_edit_blocked": portion_edit_block(db, lot) if lot.kind == "portion" else None, "balance": balance(db, lot), "back": [_lot(x, maps, now) for x in back], "forward": [_lot(x, maps, now) for x in forward],
+    return {"lot": _lot(lot, maps, now), "can_edit": blocked is None, "edit_blocked": blocked, "portion_edit_blocked": portion_edit_block(db, lot) if lot.kind == "portion" else None,
+            "defrost": {"limits": defrost_limits(db, lot.location_id), "finished_at": iso(db.scalar(select(LotEvent.at).where(LotEvent.lot_id == lot.id, LotEvent.kind == "defrosted")))}, "balance": balance(db, lot), "back": [_lot(x, maps, now) for x in back], "forward": [_lot(x, maps, now) for x in forward],
             "uses_back": uses_back, "uses_forward": uses_forward, "timeline": _timeline(db, [*back, lot, *forward], [*uses_back, *uses_forward], maps),
             "events": [{"kind": e.kind, "detail": e.detail, "by": maps["user"].get(e.user_id), "at": iso(e.at)}
                        for e in db.scalars(select(LotEvent).where(LotEvent.lot_id == lot.id).order_by(LotEvent.id))]}

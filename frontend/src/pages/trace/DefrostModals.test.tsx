@@ -1,0 +1,38 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { DefrostDoneModal, ThawModal } from '@/pages/trace/DefrostModals'
+import type { Lot } from '@/pages/trace/types'
+
+const mocks = vi.hoisted(() => ({ api: vi.fn(async () => ({ completed: true })) }))
+vi.mock('@/lib/api', () => ({ api: mocks.api }))
+vi.mock('@/lib/toast', () => ({ useRun: () => async (action: () => Promise<unknown>) => (await action(), true), useToast: () => vi.fn() }))
+
+const lot = { id: 5, code: 'F1', condition: 'frozen' } as unknown as Lot
+const limits = { in_min: -40, in_max: -18, out_min: 0, out_max: 5 }
+
+describe('defrosting', () => {
+  beforeEach(() => mocks.api.mockClear())
+
+  it('needs the temperature going in, warns when it is out of range, and sends it', async () => {
+    const user = userEvent.setup()
+    const onDone = vi.fn()
+    render(<ThawModal lot={lot} limits={limits} onClose={() => {}} onDone={onDone} />)
+    const start = screen.getByRole('button', { name: 'Start defrosting' }) as HTMLButtonElement
+    expect(start.disabled).toBe(true)
+    await user.type(screen.getByRole('textbox'), '-10')
+    expect(screen.getByRole('alert').textContent).toContain('outside')
+    await user.click(start)
+    expect(mocks.api).toHaveBeenCalledWith('/lots/5/thaw', { method: 'POST', body: { temp_c: -10 } })
+    expect(onDone).toHaveBeenCalled()
+  })
+
+  it('records fully defrosted with the core temperature and warns when too warm', async () => {
+    const user = userEvent.setup()
+    render(<DefrostDoneModal lot={{ ...lot, condition: 'thawed' }} limits={limits} onClose={() => {}} onDone={() => {}} />)
+    await user.type(screen.getByRole('textbox'), '8')
+    expect(screen.getByRole('alert').textContent).toContain('on hold')
+    await user.click(screen.getByRole('button', { name: 'Record' }))
+    expect(mocks.api).toHaveBeenCalledWith('/lots/5/defrosted', { method: 'POST', body: { fully_defrosted: true, temp_c: 8 } })
+  })
+})
