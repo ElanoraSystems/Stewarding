@@ -65,6 +65,7 @@ export interface Trace {
   lot: Lot
   can_edit: boolean
   edit_blocked: string | null
+  portion_edit_blocked?: string | null
   balance: Balance | null
   timeline: TimelineItem[]
   back: Lot[]
