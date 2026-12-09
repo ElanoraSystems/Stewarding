@@ -43,6 +43,7 @@ interface Reading {
   corrective_action: { status: string } | null
   capa?: { id: number; number: string } | null
   late_minutes?: number | null
+  cooked_from?: { reference: string | null; value: number | null; unit: string | null; recorded_at: string; point: string | null } | null
 }
 
 const SIZE = 15
@@ -148,6 +149,7 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
               <div><dt className="text-xs text-ink-muted">Value</dt><dd className="font-medium">{valueOf(r)}</dd></div>
               <div><dt className="text-xs text-ink-muted">Limits</dt><dd>{limitsOf(r)}</dd></div>
               {r.reference && <div><dt className="text-xs text-ink-muted">Reference</dt><dd>{referenceOf(r)}</dd></div>}
+              {r.cooked_from && <div><dt className="text-xs text-ink-muted">Cooked</dt><dd>{r.cooked_from.value ?? '-'} {r.cooked_from.unit ?? '°C'} core, {fmtDateTime(r.cooked_from.recorded_at, timezone)}{r.cooked_from.point ? ` (${r.cooked_from.point})` : ''}</dd></div>}
               <div><dt className="text-xs text-ink-muted">Recorded by</dt><dd>{r.recorded_by_name}</dd></div>
             </dl>
             <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">

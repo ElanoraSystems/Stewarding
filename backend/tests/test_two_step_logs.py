@@ -305,3 +305,27 @@ def test_a_defrosting_entry_can_be_given_the_time_it_was_really_done(client, log
     ok = client.post("/api/monitoring/readings", headers=m, json={**body, "recorded_at": iso(now - timedelta(hours=2))})
     assert ok.status_code == 201, ok.text
     assert db.get(TemperatureReading, ok.json()["id"]).recorded_at == now - timedelta(hours=2)
+
+
+def test_a_cooling_time_in_can_come_from_a_cooking_record_and_keeps_the_link(client, login, db, clock):
+    m = login(MGR)
+    clock.set(2026, 3, 2, 8, 30)  # 12:30 local: the lunch cooking check is open
+    cooking, cooling, reheat = make(client, m, db, "cooking"), make(client, m, db, "cooling"), make(client, m, db, "reheating")
+    cook = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": cooking["id"], "readings": [
+        {"schedule_id": cooking["schedules"][0]["id"], "value": 80, "reference": "Chicken curry", "food_type": "Poultry"}]})
+    assert cook.status_code == 201, cook.json()
+    cook = cook.json()[0]
+    pick = client.get("/api/monitoring/cooked", headers=m).json()
+    assert [(x["id"], x["reference"], x["cooling_started"]) for x in pick] == [(cook["id"], "Chicken curry", False)]
+    time_in = checks(cooling, "start")
+    bad = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": cooling["id"], "cooked_from_id": 99999, "readings": [{"schedule_id": c["id"], "value": 70} for c in time_in]})
+    assert bad.status_code == 400 and "Cooking log" in bad.json()["detail"]
+    made = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": cooling["id"], "cooked_from_id": cook["id"], "readings": [{"schedule_id": c["id"], "value": 70} for c in time_in]})
+    assert made.status_code == 201
+    first = made.json()[0]
+    assert first["reference"].startswith("Chicken curry · ") and first["cooked_from_id"] == cook["id"]
+    assert first["cooked_from"]["value"] == 80 and first["cooked_from"]["reference"] == "Chicken curry"
+    assert client.get("/api/monitoring/cooked", headers=m).json()[0]["cooling_started"] is True
+    assert [b["label"] for b in client.get("/api/monitoring/batches", headers=m).json()] == [first["reference"]]  # reheating picks the same label
+    wrong = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": reheat["id"], "cooked_from_id": cook["id"], "readings": [{"schedule_id": c["id"], "value": 5, "reference": "x"} for c in checks(reheat, "start")]})
+    assert wrong.status_code == 400

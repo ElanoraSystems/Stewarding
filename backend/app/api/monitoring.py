@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from ..pagination import iso
 from .. import timeutil
 from ..audit import audit
 from ..db import get_db
@@ -31,7 +32,7 @@ router = APIRouter(prefix="/api/monitoring", tags=["monitoring"])
 
 READING_FIELDS = ("id", "equipment_id", "schedule_id", "location_id", "recorded_at", "stage", "source", "parameter", "unit",
                   "value_type", "value", "reference", "food_type", "min_limit", "max_limit", "passed", "warning", "recorded_by", "comment", "evidence_path", "retest_of_id",
-                  "reviewed_by", "reviewed_at", "start_reading_id", "rejected_by", "rejected_at", "reject_reason", "probe_id", "late_minutes")
+                  "reviewed_by", "reviewed_at", "start_reading_id", "cooked_from_id", "rejected_by", "rejected_at", "reject_reason", "probe_id", "late_minutes")
 ACTION_FIELDS = ("id", "reading_id", "action", "taken_by", "taken_at", "retest_due_at", "status", "resolved_at",
                  "escalated_at")
 
@@ -49,6 +50,7 @@ class ReadingIn(BaseModel):
     corrective_action: str | None = Field(default=None, max_length=1000)
     retest_of_id: int | None = None
     start_reading_id: int | None = None
+    cooked_from_id: int | None = None  # a cooling time in: the cooking reading this dish came from
     probe_id: int | None = None  # the thermometer used; it must be in calibration
     ready_after_minutes: int | None = Field(default=None, ge=30, le=20160)  # a time in: this item's own time before the time out is due
     recorded_at: datetime | None = None  # defrosting and cooling logs only: when it was really done, if it was entered later
@@ -83,6 +85,7 @@ class BatchItem(BaseModel):
 class BatchIn(BaseModel):
     equipment_id: int
     start_reading_id: int | None = None
+    cooked_from_id: int | None = None  # a cooling time in: the cooking reading these items came from
     probe_id: int | None = None  # one thermometer for the whole visit
     readings: list[BatchItem] = Field(min_length=1, max_length=20)
     latitude: float | None = Field(default=None, ge=-90, le=90)  # where it was recorded; checked against the work area when one is set
@@ -161,6 +164,17 @@ def _serialize_readings(db: Session, readings: list[TemperatureReading], names: 
     return out
 
 
+def _cooked_from(db: Session, reading_id: int | None) -> dict | None:
+    """The cooking reading a cooling entry came from, so the cooking, cooling and reheating records read as one chain."""
+    if not reading_id:
+        return None
+    src = db.get(TemperatureReading, reading_id)
+    if src is None:
+        return None
+    return {"id": src.id, "reference": src.reference, "value": float(src.value) if src.value is not None else None, "unit": src.unit,
+            "recorded_at": iso(src.recorded_at), "passed": src.passed, "point": db.scalar(select(Equipment.name).where(Equipment.id == src.equipment_id))}
+
+
 def _serialize_reading(db: Session, reading: TemperatureReading, names: dict[int, str],
                        actions: dict[int, CorrectiveAction] | None = None, lots: list[dict] | None = None, links: dict[int, dict] | None = None) -> dict:
     out = row(reading, *READING_FIELDS)
@@ -172,6 +186,7 @@ def _serialize_reading(db: Session, reading: TemperatureReading, names: dict[int
     out["display"] = describe(reading)
     action = actions.get(reading.id) if actions is not None else _latest_action(db, reading.id)
     out["corrective_action"] = row(action, *ACTION_FIELDS) if action else None
+    out["cooked_from"] = _cooked_from(db, reading.cooked_from_id)
     out["capa"] = (links if links is not None else capa.by_reading(db, [reading])).get(reading.id)  # the CAPA this failure belongs to, if any
     return out
 
@@ -199,6 +214,20 @@ def in_house_batches(location_id: int | None = None, days: int = Query(batches.S
                      db: Session = Depends(get_db)):
     """Dishes cooked in house and cooled recently, to choose from when they are reheated or defrosted instead of typing the name again."""
     return batches.in_storage(db, _visible_equipment(db, user, location_id), days)
+
+
+@router.get("/cooked")
+def cooked_items(location_id: int | None = None, days: int = Query(2, ge=1, le=7), user: User = Depends(require("temp.view")), db: Session = Depends(get_db)):
+    """Items recorded in a Cooking log recently, to choose from when they go into the Cooling log instead of typing the name again."""
+    points = {e.id: e for e in _visible_equipment(db, user, location_id) if e.kind == "Cooking"}
+    if not points:
+        return []
+    rows = db.scalars(select(TemperatureReading).where(TemperatureReading.equipment_id.in_(points), TemperatureReading.reference.is_not(None), TemperatureReading.value.is_not(None),
+                                                       TemperatureReading.rejected_at.is_(None), TemperatureReading.recorded_at >= timeutil.utc_now() - timedelta(days=days))
+                      .order_by(TemperatureReading.recorded_at.desc(), TemperatureReading.id.desc()).limit(200)).all()
+    cooling = set(db.scalars(select(TemperatureReading.cooked_from_id).where(TemperatureReading.cooked_from_id.in_([r.id for r in rows]), TemperatureReading.rejected_at.is_(None)))) if rows else set()
+    return [{"id": r.id, "reference": r.reference, "value": float(r.value), "unit": r.unit, "passed": r.passed, "point": points[r.equipment_id].name, "location_id": r.location_id,
+             "recorded_at": iso(r.recorded_at), "cooling_started": r.id in cooling} for r in rows]
 
 
 @router.get("/pending")
@@ -283,6 +312,15 @@ def _record(db: Session, user: User, body: ReadingIn, at: datetime | None = None
         if moment < now_utc - timedelta(days=7) or (start is not None and moment < start.recorded_at):
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "The time must be within the last 7 days and after the time in")
         at = moment
+    cooked = None
+    if body.cooked_from_id is not None:
+        cooked = db.get(TemperatureReading, body.cooked_from_id)
+        if eq.kind != batches.BATCH_KIND or sched.phase != "start":
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Only a cooling time in can come from a cooking record")
+        if not cooked or cooked.rejected_at or cooked.location_id != eq.location_id or db.scalar(select(Equipment.kind).where(Equipment.id == cooked.equipment_id)) != "Cooking":
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose an item from the Cooking log of this location")
+        if not body.reference and not body.lot_ids:
+            body.reference = cooked.reference
     lots = _lots_used(db, user, sched, body, start)
     reference = ", ".join(lot.code for lot in lots)[:120] if lots else (start.reference if start else (body.reference or "").strip() or None)
     if reference and not lots and sched.phase == "start" and eq.kind == batches.BATCH_KIND and body.retest_of_id is None:
@@ -316,7 +354,7 @@ def _record(db: Session, user: User, body: ReadingIn, at: datetime | None = None
         source=sched.source, parameter=sched.parameter, unit=sched.unit, value_type=sched.value_type, value=value,
         answer=answer, reference=reference, food_type=body.food_type if limits else None, min_limit=limits[0] if limits else sched.min_value, max_limit=limits[1] if limits else sched.max_value, passed=passed, warning=warns(sched, value, passed),
         recorded_by=user.id, comment=body.comment, evidence_path=body.evidence_path, probe_id=probe.id if probe else None, retest_of_id=body.retest_of_id,
-        start_reading_id=start.id if start else None, expected_minutes=body.ready_after_minutes if sched.phase == "start" and eq.kind not in UNTIMED_KINDS else None,
+        start_reading_id=start.id if start else None, cooked_from_id=cooked.id if cooked else None, expected_minutes=body.ready_after_minutes if sched.phase == "start" and eq.kind not in UNTIMED_KINDS else None,
         late_minutes=late_minutes_for(db, eq, sched, now) if body.retest_of_id is None and at is None else None)
     db.add(reading)
     db.flush()
@@ -377,7 +415,7 @@ def record_readings(body: BatchIn, user: User = Depends(require("temp.record")),
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "A check appears twice")
     enforce_work_area(db, body.latitude, body.longitude, body.accuracy, "record monitoring logs", "monitoring")  # not from home
     _require_whole_cycle(db, user, body)
-    readings = [_record(db, user, ReadingIn(equipment_id=body.equipment_id, start_reading_id=body.start_reading_id, probe_id=body.probe_id, **r.model_dump())) for r in body.readings]
+    readings = [_record(db, user, ReadingIn(equipment_id=body.equipment_id, start_reading_id=body.start_reading_id, cooked_from_id=body.cooked_from_id, probe_id=body.probe_id, **r.model_dump())) for r in body.readings]
     db.commit()
     names = _names(db, {user.id})
     return _serialize_readings(db, readings, names)

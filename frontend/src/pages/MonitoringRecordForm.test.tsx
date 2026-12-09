@@ -143,6 +143,24 @@ describe('MonitoringRecordForm check choice', () => {
     expect(screen.getByText(/gets today.s date and a number added/)).toBeTruthy()
   })
 
+  it('lets a cooling time in pick what the Cooking log recorded and sends the link', async () => {
+    const user = userEvent.setup()
+    mocks.geofence = false
+    mocks.api.mockClear()
+    const cookedItem = { id: 41, reference: 'Chicken curry', value: 82, unit: '°C', passed: true, point: 'Cooking', location_id: 1, recorded_at: '2026-12-03T10:00:00Z', cooling_started: false }
+    mocks.api.mockImplementation(async (path: string) => (path.startsWith('/monitoring/cooked') ? [cookedItem] : path.startsWith('/lots/search') ? [] : {}))
+    const timeIn = { ...check(1, 'time_in', null, 'manual'), phase: 'start', trace_lots: true, min_value: 60, max_value: 100 }
+    const cooling = { ...chiller([timeIn as unknown as ReturnType<typeof check>]), kind: 'Cooling' } as unknown as EquipmentItem
+    render(<MonitoringRecordForm equipment={[cooling]} prefill={null} onSaved={() => {}} onClearRetest={() => {}} />)
+    await user.selectOptions(screen.getByLabelText('Monitoring point'), '1')
+    await user.type(screen.getByLabelText('Temperature'), '70')
+    await user.click(await screen.findByRole('button', { name: /Chicken curry/ }))
+    await user.click(screen.getByRole('button', { name: 'Record check' }))
+    const call = mocks.api.mock.calls.find((c) => String(c[0]).includes('/readings/batch')) as unknown as [string, { body: { cooked_from_id: number; readings: { reference: string }[] } }]
+    expect(call[1].body.cooked_from_id).toBe(41)
+    expect(call[1].body.readings[0].reference).toBe('Chicken curry')
+  })
+
   it('offers the thermometers in calibration, refuses the others, and sends the one chosen', async () => {
     const user = userEvent.setup()
     mocks.geofence = false
