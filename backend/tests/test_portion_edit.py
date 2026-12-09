@@ -1,3 +1,4 @@
+from datetime import timedelta
 from .helpers import MGR, SUP
 from .test_traceability import LOTS, butcher, food, part, receive, rule
 
@@ -123,3 +124,52 @@ def test_lots_can_be_listed_by_storage_chilled_frozen_or_thawed(client, login, d
     assert {x["id"] for x in client.get(f"{LOTS}?kind=received&storage=chilled", headers=m).json()["items"]} == {lot["id"]}
     assert {x["id"] for x in client.get(f"{LOTS}?kind=portion&storage=frozen", headers=m).json()["items"]} == {child["id"]}
     assert client.get(f"{LOTS}?storage=thawed", headers=m).json()["total"] == 0
+
+
+def test_thawing_part_of_a_lot_splits_that_amount_off_as_its_own_thawed_lot_and_the_rest_stays_frozen(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="PR12", temp_c=-19, qty=12, unit="kg", expiry_on="2026-12-10").json()
+    thaw = f"{LOTS}/{frozen['id']}/thaw"
+    assert client.post(thaw, headers=cook, json={"temp_c": -20, "qty": 13}).status_code == 409              # more than the lot holds
+    part_thaw = client.post(thaw, headers=cook, json={"temp_c": -20, "qty": 6})
+    assert part_thaw.status_code == 200, part_thaw.text
+    got = part_thaw.json()
+    assert got["partial"] is True and got["kind"] == "portion" and got["condition"] == "thawed" and got["qty"] == 6 and got["code"].startswith(frozen["code"] + "-")
+    parent = client.get(f"{LOTS}/{frozen['id']}", headers=m).json()
+    assert parent["lot"]["condition"] == "frozen" and parent["balance"]["left"] == 6 and parent["balance"]["portioned"] == 6
+    assert client.post(f"{LOTS}/{got['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3}).json()["completed"] is True   # the thawed part finishes on its own
+    rest = client.post(thaw, headers=cook, json={"temp_c": -20, "qty": 6})                                     # the rest, whole: the lot itself is thawed
+    assert rest.status_code == 200 and rest.json()["partial"] is False and rest.json()["condition"] == "thawed"
+    plain = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="NQ1", temp_c=-19, expiry_on="2026-12-10").json()
+    assert client.post(f"{LOTS}/{plain['id']}/thaw", headers=cook, json={"temp_c": -20, "qty": 2}).status_code == 409   # no recorded quantity: whole only
+
+
+def test_manager_can_late_enter_that_a_portion_was_thawed_before_it_was_cut(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="PR9", temp_c=-19, qty=12, unit="kg", expiry_on="2026-12-30").json()
+    portion = client.post(f"{LOTS}/{frozen['id']}/split", headers=cook, json={"parts": [part(condition="frozen", size=200, unit="g", count=2)]}).json()["lots"][0]
+    clock.advance(hours=3)
+    url = f"{LOTS}/{portion['id']}/portion"
+    base = {"condition": "thawed", "reason": "prawns thawed but not logged"}
+    assert client.put(url, headers=m, json=base).status_code == 409                                  # needs the time
+    assert client.put(url, headers=m, json={**base, "thawed_at": "2099-01-01T00:00:00Z"}).status_code == 400
+    ok = client.put(url, headers=m, json={**base, "thawed_at": timeutil_now_iso()})
+    assert ok.status_code == 200, ok.text
+    got = client.get(f"{LOTS}/{portion['id']}", headers=m).json()
+    assert got["lot"]["condition"] == "thawed" and got["lot"]["thawed_at"]
+    assert any("Late entry" in e["detail"] for e in got["timeline"])
+    assert client.get(f"{LOTS}/{frozen['id']}", headers=m).json()["lot"]["condition"] == "frozen"
+
+
+def timeutil_now_iso():
+    from app import timeutil
+    return (timeutil.utc_now() - timedelta(minutes=5)).isoformat() + "Z"
+
+
+def test_portioning_temperature_is_judged_against_the_lot_being_cut_not_the_shelf_it_goes_to(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    chilled = receive(client, sup, db, lot["food_item_id"], condition="chilled_raw", supplier_lot="SB1", temp_c=3, qty=10, unit="kg", expiry_on="2026-03-10").json()
+    made = client.post(f"{LOTS}/{chilled['id']}/split", headers=cook, json={"temp_c": 3.8, "parts": [part(condition="frozen", size=200, unit="g", count=2)]})
+    assert made.status_code == 201 and made.json()["lots"][0]["status"] == "active"               # cut at 3.8 C, then frozen: fine
+    warm = client.post(f"{LOTS}/{chilled['id']}/split", headers=cook, json={"temp_c": 9, "parts": [part(condition="frozen", size=200, unit="g", count=1)]})
+    assert warm.json()["lots"][0]["status"] == "on_hold"                                          # too warm for chilled food while cut

@@ -29,6 +29,18 @@ describe('EditPortionModal', () => {
     expect(onSaved).toHaveBeenCalled()
   })
 
+  it('late-enters a thaw that was never recorded, needing the time', async () => {
+    const user = userEvent.setup()
+    render(<EditPortionModal lot={lot} onClose={() => {}} onSaved={() => {}} />)
+    await user.selectOptions(screen.getByLabelText('Storage'), 'thawed')
+    await user.type(screen.getByLabelText('What is being corrected and why'), 'Thawed but not logged')
+    const save = screen.getByRole('button', { name: 'Save correction' }) as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+    await user.type(screen.getByLabelText('When was it thawed?'), '2026-03-02T08:30')
+    await user.click(save)
+    expect(mocks.api).toHaveBeenCalledWith('/lots/12/portion', { method: 'PUT', body: expect.objectContaining({ condition: 'thawed', thawed_at: expect.stringContaining('2026-03-02') }) })
+  })
+
   it('keeps thawed portions thawed', () => {
     render(<EditPortionModal lot={{ ...lot, condition: 'thawed' }} onClose={() => {}} onSaved={() => {}} />)
     expect((screen.getByLabelText('Storage') as HTMLSelectElement).disabled).toBe(true)
