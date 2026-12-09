@@ -752,9 +752,12 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
                     use_by=use_by, qty=qty, unit=unit, waste_qty=part.waste, pack_count=part.count, pack_description=pack,
                     tag_number=parent.tag_number, origin=parent.origin, location_id=parent.location_id, created_by=user.id, created_at=now, temp_c=body.temp_c)
         why = []
-        limit = limits.get(part.condition, limits["chilled_raw"])  # thawed food is held to the chilled limit
+        # the temperature is the food's own while it is being cut, so it is held to the limit for the state it is in
+        # (the lot's), not the shelf the portion is going to: chilled fish cut at 3.8 C and then frozen is fine
+        state = parent.condition if parent.condition in limits else "chilled_raw"  # thawed food is held to the chilled limit
+        limit = limits[state]
         if body.temp_c is not None and body.temp_c > Decimal(str(limit)):
-            why.append(f"{body.temp_c:g} C is above the {limit:g} C limit for {CONDITIONS[part.condition].lower()} food")
+            why.append(f"{body.temp_c:g} C is above the {limit:g} C limit for {CONDITIONS[parent.condition].lower()} food")
         if part.condition != "frozen" and body.minutes_out is not None and body.minutes_out > OUT_OF_FRIDGE_MAX_MINUTES:
             why.append(f"{body.minutes_out} minutes out of refrigeration is over the {OUT_OF_FRIDGE_MAX_MINUTES} minute limit")
         if why:

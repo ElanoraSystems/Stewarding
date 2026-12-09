@@ -164,3 +164,12 @@ def test_manager_can_late_enter_that_a_portion_was_thawed_before_it_was_cut(clie
 def timeutil_now_iso():
     from app import timeutil
     return (timeutil.utc_now() - timedelta(minutes=5)).isoformat() + "Z"
+
+
+def test_portioning_temperature_is_judged_against_the_lot_being_cut_not_the_shelf_it_goes_to(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    chilled = receive(client, sup, db, lot["food_item_id"], condition="chilled_raw", supplier_lot="SB1", temp_c=3, qty=10, unit="kg", expiry_on="2026-03-10").json()
+    made = client.post(f"{LOTS}/{chilled['id']}/split", headers=cook, json={"temp_c": 3.8, "parts": [part(condition="frozen", size=200, unit="g", count=2)]})
+    assert made.status_code == 201 and made.json()["lots"][0]["status"] == "active"               # cut at 3.8 C, then frozen: fine
+    warm = client.post(f"{LOTS}/{chilled['id']}/split", headers=cook, json={"temp_c": 9, "parts": [part(condition="frozen", size=200, unit="g", count=1)]})
+    assert warm.json()["lots"][0]["status"] == "on_hold"                                          # too warm for chilled food while cut
