@@ -251,3 +251,12 @@ def test_the_dashboard_list_shows_lots_still_defrosting_until_finished(client, l
     assert got["total"] == 1 and got["items"][0]["minutes"] == 120
     client.post(f"{LOTS}/{frozen['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3})
     assert client.get(f"{LOTS}/defrosting", headers=m).json()["total"] == 0
+
+
+def test_live_and_history_views_keep_used_up_and_discarded_lots_apart(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    other = receive(client, sup, db, lot["food_item_id"], supplier_lot="HI1", temp_c=3, expiry_on="2026-03-10").json()
+    assert client.post(f"{LOTS}/{other['id']}/status", headers=m, json={"status": "used_up"}).status_code == 200
+    live = {x["id"] for x in client.get(f"{LOTS}?kind=received&status=live&size=50", headers=m).json()["items"]}
+    history = {x["id"] for x in client.get(f"{LOTS}?kind=received&status=history&size=50", headers=m).json()["items"]}
+    assert other["id"] in history and other["id"] not in live and lot["id"] in live and lot["id"] not in history
