@@ -412,3 +412,31 @@ def test_the_defrosted_view_lists_whole_lots_and_parts_with_their_times_and_the_
     assert [x["id"] for x in client.get(f"{LOTS}/defrosted?state=finished", headers=m).json()["items"]] == [whole["id"]]
     received = {x["id"]: x for x in client.get(f"{LOTS}?kind=received&size=50", headers=m).json()["items"]}
     assert received[big["id"]]["portion_count"] == 1 and received[big["id"]]["defrosted_parts"] == 1 and received[whole["id"]]["portion_count"] == 0
+
+
+def test_the_bulk_fix_script_extends_old_capped_freezing_portions_only_on_apply(client, login, db, clock):
+    from sqlalchemy import select
+    from app import timeutil
+    from app.models import Lot, LotEvent
+    from scripts.recalc_freezing_use_by import run
+    m, sup, cook, lot, child = setup(client, login, db)
+    rule(client, m, group="seafood", condition="frozen", hours=1440)
+    fish = food(client, m, name="Salmon", group="seafood")
+    chilled = receive(client, sup, db, fish, condition="chilled_raw", supplier_lot="BF1", temp_c=3, qty=10, unit="kg", expiry_on="2026-03-04").json()
+    made = client.post(f"{LOTS}/{chilled['id']}/split", headers=cook, json={"temp_c": 3, "parts": [part(condition="frozen", size=200, unit="g", count=1) for _ in range(3)]}).json()["lots"]
+    old, hand, shorter = (db.get(Lot, x["id"]) for x in made)
+    old.use_by = old.created_at + timedelta(days=2)                      # what the old rule gave: capped by the supplier's chilled date
+    hand.use_by = hand.created_at + timedelta(days=2)
+    db.add(LotEvent(lot_id=hand.id, kind="edit", detail="Corrected by hand", user_id=hand.created_by, at=timeutil.utc_now()))
+    shorter.use_by = shorter.created_at + timedelta(days=90)             # already longer than the rule: left alone
+    db.commit()
+    lines = []
+    changes, skipped = run(db, apply=False, out=lines.append)
+    assert [c[0].id for c in changes] == [old.id] and {s[0].id for s in skipped} == {hand.id, shorter.id}
+    assert db.get(Lot, old.id).use_by == old.created_at + timedelta(days=2) and "Dry run" in lines[-1]
+    run(db, apply=True, out=lines.append)
+    db.expire_all()
+    assert db.get(Lot, old.id).use_by == old.created_at + timedelta(hours=1440)
+    assert db.get(Lot, hand.id).use_by == hand.created_at + timedelta(days=2)
+    assert any("recalculated" in e.detail for e in db.scalars(select(LotEvent).where(LotEvent.lot_id == old.id)))
+    assert run(db, apply=False, out=lambda _: None)[0] == []             # a second run finds nothing left to fix
