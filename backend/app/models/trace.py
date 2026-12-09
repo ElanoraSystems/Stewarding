@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, true
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, false, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..db import Base
@@ -70,6 +70,7 @@ class Lot(Base):
     created_at: Mapped[datetime] = ts(index=True)
     thawed_at: Mapped[datetime | None] = mapped_column(DateTime)  # set once, when a frozen lot is thawed
     thawed_by: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    refrozen: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # a portion cut from a frozen lot and frozen again
 
 
 class LotLink(Base):

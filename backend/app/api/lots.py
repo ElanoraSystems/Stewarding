@@ -175,7 +175,7 @@ def _lot(lot: Lot, maps: dict, now: datetime) -> dict:
             "pack_count": lot.pack_count,
             "pack_description": lot.pack_description, "tag_number": lot.tag_number, "origin": lot.origin, "location_id": lot.location_id,
             "location": maps["location"].get(lot.location_id), "status": lot.status, "note": lot.note,
-            "created_by_name": maps["user"].get(lot.created_by), "created_at": iso(lot.created_at), "thawed_at": iso(lot.thawed_at)}
+            "created_by_name": maps["user"].get(lot.created_by), "created_at": iso(lot.created_at), "thawed_at": iso(lot.thawed_at), "refrozen": bool(lot.refrozen)}
 
 
 def _scoped(stmt, user: User, db: Session):
@@ -691,6 +691,7 @@ def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require(
     for key in changed:
         setattr(lot, key, new[key])
     lot.use_by = use_by
+    lot.refrozen = body.condition == "frozen" and bool(parent and parent.condition == "frozen")
     if late:
         lot.thawed_at, lot.thawed_by = late, user.id
         db.add(LotEvent(lot_id=lot.id, kind="thaw", detail=f"Late entry: thawed at {timeutil.local_text(late, tz)} before it was portioned, recorded by a manager; use by {timeutil.local_text(use_by, tz)}"[:300], user_id=user.id, at=late))
@@ -750,7 +751,8 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
         child = Lot(code=child_code(db, parent), kind="portion", food_item_id=parent.food_item_id, food_group=parent.food_group, condition=part.condition,
                     supplier_id=parent.supplier_id, supplier_lot=parent.supplier_lot, produced_on=parent.produced_on, expiry_on=parent.expiry_on,
                     use_by=use_by, qty=qty, unit=unit, waste_qty=part.waste, pack_count=part.count, pack_description=pack,
-                    tag_number=parent.tag_number, origin=parent.origin, location_id=parent.location_id, created_by=user.id, created_at=now, temp_c=body.temp_c)
+                    tag_number=parent.tag_number, origin=parent.origin, location_id=parent.location_id, created_by=user.id, created_at=now, temp_c=body.temp_c,
+                    refrozen=parent.condition == "frozen" and part.condition == "frozen")
         why = []
         # the temperature is the food's own while it is being cut, so it is held to the limit for the state it is in
         # (the lot's), not the shelf the portion is going to: chilled fish cut at 3.8 C and then frozen is fine
@@ -771,6 +773,8 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
         measured = ", ".join(x for x in (f"{body.temp_c:g} C" if body.temp_c is not None else "", f"{body.minutes_out} min out of refrigeration" if body.minutes_out is not None else "") if x)
         if measured:
             db.add(LotEvent(lot_id=child.id, kind="portioning", detail=f"Portioned at {measured}"[:300], user_id=user.id, at=now))
+        if child.refrozen:
+            db.add(LotEvent(lot_id=child.id, kind="status", detail=f"Flag: possible refreezing. {parent.code} was frozen and this portion is frozen again"[:300], user_id=user.id, at=now))
         if why:
             held.append(child)
             db.add(LotEvent(lot_id=child.id, kind="status", detail=("Held when portioned: " + "; ".join(why))[:300], user_id=user.id, at=now))

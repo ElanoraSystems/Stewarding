@@ -102,6 +102,7 @@ export function LotDetailModal({ initialId, onClose, onChanged }: Props) {
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone={STATUS_TONE[lot.status]}>{STATUS_LABEL[lot.status]}</Badge>
             {lot.past_use_by && lot.status === 'active' && <Badge tone="critical">Past use-by</Badge>}
+            {lot.refrozen && <Badge tone="warn">Possible refreeze</Badge>}
             <span className="text-lg font-semibold">{lot.item}</span>
           </div>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-4">

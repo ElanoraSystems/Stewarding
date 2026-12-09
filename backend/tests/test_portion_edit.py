@@ -173,3 +173,14 @@ def test_portioning_temperature_is_judged_against_the_lot_being_cut_not_the_shel
     assert made.status_code == 201 and made.json()["lots"][0]["status"] == "active"               # cut at 3.8 C, then frozen: fine
     warm = client.post(f"{LOTS}/{chilled['id']}/split", headers=cook, json={"temp_c": 9, "parts": [part(condition="frozen", size=200, unit="g", count=1)]})
     assert warm.json()["lots"][0]["status"] == "on_hold"                                          # too warm for chilled food while cut
+
+
+def test_a_frozen_portion_cut_from_a_frozen_lot_is_flagged_as_possible_refreezing(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="RF1", temp_c=-19, qty=12, unit="kg", expiry_on="2026-12-30").json()
+    again = client.post(f"{LOTS}/{frozen['id']}/split", headers=cook, json={"parts": [part(condition="frozen", size=200, unit="g", count=2)]}).json()["lots"][0]
+    assert again["refrozen"] is True and frozen["refrozen"] is False
+    assert any("possible refreezing" in e["detail"] for e in client.get(f"{LOTS}/{again['id']}", headers=m).json()["timeline"])
+    chilled = receive(client, sup, db, lot["food_item_id"], condition="chilled_raw", supplier_lot="RF2", temp_c=3, expiry_on="2026-03-10").json()
+    fresh = client.post(f"{LOTS}/{chilled['id']}/split", headers=cook, json={"temp_c": 3, "parts": [part(condition="frozen", size=200, unit="g", count=1)]}).json()["lots"][0]
+    assert fresh["refrozen"] is False                                                             # chilled then frozen once is normal
