@@ -500,9 +500,7 @@ def list_lots(q: str | None = None, lot_status: str | None = Query(None, alias="
         stmt = stmt.where(Lot.kind == kind)
     if grouped:
         return _families(db, user, stmt, page, size, now)
-    # deliveries are listed together by food group (then newest first); portions newest first
-    order = (Lot.food_group, Lot.id.desc()) if kind == "received" else (Lot.id.desc(),)
-    total, rows = paginate(db, stmt.order_by(*order), page, size)
+    total, rows = paginate(db, stmt.order_by(Lot.id.desc()), page, size)
     maps = _maps(db)
     items = [_lot(r[0], maps, now) for r in rows]
     if kind == "received":
@@ -918,7 +916,8 @@ def _timeline(db: Session, family: list[Lot], uses: list[dict], maps: dict) -> l
     for u in uses:
         items.append({"at": u["at"], "kind": "check", "title": u["stage"], "detail": f"{u['equipment']}: {u['display']}" + (" (rejected)" if u["rejected"] else ""),
                       "lot_code": u["lot_code"], "by": u["by"], "tone": "neutral" if u["rejected"] else "ok" if u["passed"] else "critical"})
-    return sorted(items, key=lambda i: (_moment(i["at"]), i["kind"] != "split"))
+    order = {"received": 0, "thaw": 1, "defrost_check": 2, "defrosted": 2, "split": 3, "portion": 4}  # when two things share a moment, they run in the order the food went through them
+    return sorted(items, key=lambda i: (_moment(i["at"]), order.get(i["kind"], 5)))
 
 
 def edit_block(db: Session, lot: Lot) -> str | None:
@@ -958,6 +957,34 @@ def _moment(text: str | None) -> datetime | None:
     return datetime.fromisoformat(text.rstrip("Z")) if text else None
 
 
+def _chain(traced: dict, tz_of: dict[int, str], default_tz: str) -> list[dict]:
+    """The main steps of a lot's life in order, for the flow chart at the head of the trace report: bought, received, thawed, portioned, checked, held."""
+    codes = {x["code"]: tz_of.get(x["location_id"], default_tz) for x in [traced["lot"], *traced["back"], *traced["forward"]]}
+    root = next((x for x in [*reversed(traced["back"]), traced["lot"]] if x["kind"] == "received"), traced["lot"])
+    steps = []
+    if root.get("supplier"):
+        dates = ", ".join(x for x in (f"produced {_day(date.fromisoformat(root['produced_on']))}" if root.get("produced_on") else "",
+                                      f"expiry {_day(date.fromisoformat(root['expiry_on']))}" if root.get("expiry_on") else "") if x)
+        steps.append({"name": f"Bought from {root['supplier']}" + (f" ({dates})" if dates else "")})
+    for item in traced["timeline"]:
+        when = timeutil.local_text(_moment(item["at"]), codes.get(item["lot_code"], default_tz))
+        kind = item["kind"]
+        if kind == "received":
+            steps.append({"name": f"Received {item['lot_code']}, {when}"})
+        elif kind == "thaw":
+            steps.append({"name": f"Thawed {item['lot_code']}, {when}"})
+        elif kind == "defrosted":
+            steps.append({"name": f"Defrosting finished {item['lot_code']}, {when}"})
+        elif kind == "split":
+            made = item["detail"].removeprefix("Split into ").split(", ")
+            steps.append({"name": f"Portioned {item['lot_code']} into {len(made)} lot{'s' if len(made) != 1 else ''}, {when}"})
+        elif kind == "check":
+            steps.append({"name": f"{item['title']} on {item['lot_code']}, {when}", **({"control": "FAIL"} if item["tone"] == "critical" else {})})
+        elif kind == "status" and item["detail"].startswith("Held"):
+            steps.append({"name": f"Put on hold {item['lot_code']}, {when}"})
+    return steps[:60]
+
+
 @router.get("/{lot_id}/trace/export")
 def export_trace(lot_id: int, user: User = Depends(require("lot.view")), db: Session = Depends(get_db)):
     """A printable trace of one lot, back to the supplier and forward to every cooking record."""
@@ -984,7 +1011,14 @@ def export_trace(lot_id: int, user: User = Depends(require("lot.view")), db: Ses
         return {"when": timeutil.local_text(_moment(u["at"]), u["tz"] or tz), "lot": u["lot_code"], "equipment": u["equipment"], "stage": u["stage"],
                 "value": u["display"], "result": "PASS" if u["passed"] else "FAIL", "by": u["by"] or ""}
 
-    groups = [{"title": f"Lot {lot.code}", "meta": [], "columns": lot_columns, "rows": [lot_row(traced["lot"])], "totals": []},
+    chain = _chain(traced, {i: z for i, z in zones.items()}, tz)
+    steps_table = [{"when": timeutil.local_text(_moment(t["at"]), zones.get(next((x["location_id"] for x in [traced["lot"], *traced["back"], *traced["forward"]] if x["code"] == t["lot_code"]), 0), tz)),
+                    "step": t["title"], "lot": t["lot_code"], "what": t["detail"], "by": t["by"] or ""} for t in traced["timeline"]]
+    groups = [{"title": "Chain of events: from the supplier to the plate", "meta": [], "columns": [("name", "Step")], "rows": [], "totals": [], "flow": chain,
+               "flow_note": "Each box is one step in the order it happened. A red FAIL marks a check that did not pass.", "empty": "Nothing recorded yet"},
+              {"title": "Every event in order", "meta": [], "columns": [("when", "When"), ("step", "Step"), ("lot", "Lot"), ("what", "What happened"), ("by", "By")],
+               "rows": steps_table, "totals": [("Events", str(len(steps_table)))]},
+              {"title": f"Lot {lot.code}", "meta": [], "columns": lot_columns, "rows": [lot_row(traced["lot"])], "totals": []},
               {"title": "Came from (back to the supplier)", "meta": [], "columns": lot_columns, "rows": [lot_row(x) for x in traced["back"]], "totals": [],
                "empty": "Nothing before it: this lot came straight from the supplier"},
               {"title": "Checks recorded on the lots it came from", "meta": [], "columns": use_columns, "rows": [use_row(u) for u in traced["uses_back"]], "totals": [], "empty": "No checks were recorded on those lots"},

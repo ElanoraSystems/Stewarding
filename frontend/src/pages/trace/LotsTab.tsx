@@ -12,6 +12,13 @@ import { LotFamily } from '@/pages/trace/LotFamily'
 import { STATUS_LABEL, type Lot } from '@/pages/trace/types'
 
 const SIZE = 15
+const dayKey = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-CA') : '')
+const dayHeading = (iso: string) => {
+  const key = dayKey(iso)
+  if (key === dayKey(new Date().toISOString())) return 'Today'
+  if (key === dayKey(new Date(Date.now() - 86400000).toISOString())) return 'Yesterday'
+  return new Date(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+}
 
 /** Deliveries (listed together by food group) or the portion lots cut from them, each on its own tab. */
 export function LotsTab({ kind }: { kind: 'received' | 'portion' }) {
@@ -64,7 +71,7 @@ export function LotsTab({ kind }: { kind: 'received' | 'portion' }) {
       <div className="space-y-4">
         {data?.items.map((l, i) => (
           <div key={l.id} className="space-y-2">
-            {kind === 'received' && l.food_group !== data.items[i - 1]?.food_group && <h3 className="pt-2 text-sm font-semibold uppercase tracking-wide text-ink-muted">{l.group_label}</h3>}
+            {dayKey(l.created_at) !== dayKey(data.items[i - 1]?.created_at) && <h3 className="pt-2 text-sm font-semibold uppercase tracking-wide text-ink-muted">{dayHeading(l.created_at)}{kind === 'received' ? ' - received' : ' - portioned'}</h3>}
             <LotFamily lot={l} onOpen={setOpen} showPortions={false} />
           </div>
         ))}
