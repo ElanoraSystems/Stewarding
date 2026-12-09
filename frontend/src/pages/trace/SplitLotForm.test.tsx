@@ -26,6 +26,18 @@ describe('SplitLotForm temperature and time', () => {
     expect(mocks.api).toHaveBeenCalledWith('/lots/7/split', { body: expect.objectContaining({ temp_c: 9, minutes_out: 150 }) })
   })
 
+  it('shows the warning when defrosting of the lot is not finished yet', async () => {
+    const user = userEvent.setup()
+    mocks.api.mockClear()
+    mocks.api.mockResolvedValueOnce({ lots: [], warnings: ['Defrosting of B1 is not finished yet. Record the time out in the Defrosting log or on the lot'] } as never)
+    render(<SplitLotForm onSaved={() => {}} />)
+    await user.click(screen.getByText('pick lot'))
+    await user.type(screen.getByLabelText(/Portion name/), 'Breast')
+    await user.type(screen.getByLabelText('Size of one portion'), '200')
+    await user.click(screen.getByRole('button', { name: /Create portion lots/ }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/not finished yet/)
+  })
+
   it('asks whether the portions keep the supplier date or the in-house shelf life, and sends the choice', async () => {
     const user = userEvent.setup()
     mocks.api.mockClear()

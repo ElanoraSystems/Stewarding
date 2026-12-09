@@ -440,3 +440,17 @@ def test_the_bulk_fix_script_extends_old_capped_freezing_portions_only_on_apply(
     assert db.get(Lot, hand.id).use_by == hand.created_at + timedelta(days=2)
     assert any("recalculated" in e.detail for e in db.scalars(select(LotEvent).where(LotEvent.lot_id == old.id)))
     assert run(db, apply=False, out=lambda _: None)[0] == []             # a second run finds nothing left to fix
+
+
+def test_a_frozen_lot_cannot_be_portioned_chilled_without_a_defrost_record_and_only_warns_while_defrosting(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="FB1", temp_c=-19, qty=10, unit="kg", expiry_on="2026-12-30").json()
+    cut = lambda cond: client.post(f"{LOTS}/{frozen['id']}/split", headers=cook, json={"temp_c": -18, "parts": [part(condition=cond, size=200, unit="g", count=5)]})
+    refused = cut("chilled_raw")
+    assert refused.status_code == 409 and "Record the defrosting time in and time out first" in refused.json()["detail"]
+    assert cut("frozen").status_code == 201                                              # still frozen: allowed (flagged as a possible refreeze)
+    client.post(f"{LOTS}/{frozen['id']}/thaw", headers=cook, json={"temp_c": -20})
+    during = cut("thawed").json()                                                          # defrosting has started but is not finished: allowed with a warning
+    assert during["warnings"] and "not finished" in during["warnings"][0]
+    client.post(f"{LOTS}/{frozen['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3})
+    assert cut("thawed").json()["warnings"] == []
