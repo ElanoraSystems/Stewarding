@@ -17,7 +17,7 @@ import { RECEIVED_CONDITIONS, type Lot, type Trace } from '@/pages/trace/types'
 
 const SIZE_UNITS = ['g', 'kg', 'ml', 'l', 'pcs']
 
-const blank = () => ({ name: '', size: '', unit: 'g', count: '1', condition: 'vacuum_chilled', waste: '', keep: false })
+const blank = () => ({ name: '', size: '', unit: 'g', count: '1', condition: 'vacuum_chilled', waste: '', keep: false, vacuum: false })
 
 function Stat({ label, value, tone }: { label: string; value: string; tone?: string }) {
   return (
@@ -63,6 +63,7 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
           description: p.name, count: Number(p.count), condition: thawed ? 'thawed' : p.condition,
           size: Number(p.size), unit: p.unit, waste: p.waste !== '' ? Number(p.waste) : null,
           keep_supplier_date: !thawed && !!parent?.expiry_on && p.keep,
+          vacuum_packed: !thawed && p.condition === 'frozen' && p.vacuum,
         })),
       } })
       lots = result.lots
@@ -143,6 +144,9 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
                   </Select>
                 </Field>
               </div>
+              {!thawed && p.condition === 'frozen' && (
+                <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={p.vacuum} onChange={(e) => patch(i, { vacuum: e.target.checked })} /> Vacuum packed (keeps longer when frozen)</label>
+              )}
               {!thawed && parent?.expiry_on && (
                 <Field label="Use-by date for these portions">
                   <Select value={p.keep ? 'supplier' : 'inhouse'} onChange={(e) => patch(i, { keep: e.target.value === 'supplier' })}>

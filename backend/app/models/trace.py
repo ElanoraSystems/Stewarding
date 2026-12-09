@@ -70,6 +70,7 @@ class Lot(Base):
     created_at: Mapped[datetime] = ts(index=True)
     thawed_at: Mapped[datetime | None] = mapped_column(DateTime)  # set once, when a frozen lot is thawed
     thawed_by: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
+    vacuum_packed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # a frozen portion packed under vacuum: it keeps longer
     refrozen: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # a portion cut from a frozen lot and frozen again
 
 

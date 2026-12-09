@@ -15,15 +15,15 @@ const QTY_UNITS = ['kg', 'g', 'l', 'ml', 'pcs']
 export function EditPortionModal({ lot, onClose, onSaved }: { lot: Lot; onClose: () => void; onSaved: () => void }) {
   const run = useRun()
   const thawed = lot.condition === 'thawed'
-  const [form, setForm] = useState({ condition: lot.condition, qty: lot.qty != null ? String(lot.qty) : '', unit: lot.unit ?? '', count: lot.pack_count != null ? String(lot.pack_count) : '', note: lot.note ?? '', reason: '', thawedAt: '', thawTemp: '', finishedAt: '', coreTemp: '' })
+  const [form, setForm] = useState({ condition: lot.condition, qty: lot.qty != null ? String(lot.qty) : '', unit: lot.unit ?? '', count: lot.pack_count != null ? String(lot.pack_count) : '', note: lot.note ?? '', reason: '', thawedAt: '', thawTemp: '', finishedAt: '', coreTemp: '', vacuum: lot.vacuum_packed ?? false })
   const late = !thawed && form.condition === 'thawed'
-  const set = (key: keyof typeof form, value: string) => setForm((f) => ({ ...f, [key]: value }))
+  const set = (key: keyof typeof form, value: string | boolean) => setForm((f) => ({ ...f, [key]: value }))
 
   async function save(event: FormEvent) {
     event.preventDefault()
     const ok = await run(() => api(`/lots/${lot.id}/portion`, { method: 'PUT', body: {
       condition: form.condition, qty: form.qty !== '' ? Number(form.qty) : null, unit: form.unit || null,
-      pack_count: form.count !== '' ? Number(form.count) : null, note: form.note || null, reason: form.reason,
+      pack_count: form.count !== '' ? Number(form.count) : null, note: form.note || null, reason: form.reason, vacuum_packed: form.condition === 'frozen' && form.vacuum,
       ...(late ? { thawed_at: new Date(form.thawedAt).toISOString(), ...(form.thawTemp !== '' ? { thaw_temp_c: Number(form.thawTemp) } : {}),
         ...(form.finishedAt ? { defrost_finished_at: new Date(form.finishedAt).toISOString(), defrost_core_temp_c: Number(form.coreTemp) } : {}) } : {}),
     } }), 'Portion corrected. Reprint its label')
@@ -56,6 +56,9 @@ export function EditPortionModal({ lot, onClose, onSaved }: { lot: Lot; onClose:
             <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-hidden />
             <span><strong className="text-danger">Keep it frozen only if it was never defrosted.</strong> Defrosted food cannot be frozen again. If it was defrosted, close this window and put the portion on hold for a manager.{lot.condition !== 'frozen' && ' You are changing a chilled portion to frozen, which is refreezing.'}</span>
           </p>
+        )}
+        {form.condition === 'frozen' && (
+          <label className="flex items-center gap-2 text-sm font-medium sm:col-span-2"><input type="checkbox" checked={form.vacuum} onChange={(e) => set('vacuum', e.target.checked)} /> Vacuum packed (keeps longer when frozen)</label>
         )}
         <Field label="Number of portions"><Input type="number" min={1} step={1} value={form.count} onChange={(e) => set('count', e.target.value)} /></Field>
         <Field label="Total quantity"><Input type="number" min={0} step="any" value={form.qty} onChange={(e) => set('qty', e.target.value)} /></Field>

@@ -23,13 +23,13 @@ from ..services import exporters, labels
 from ..services.monitoring import describe
 from ..services.organization import report_identity, stamp
 from ..services.recall import lot_groups
-from ..services.traceability import (COLD_CHAIN_KEY, CONDITIONS, GROUPS, STATUSES, LotError, ancestors, balance, child_code, cold_chain_limits,
-                                     descendants, expiry_end, lot_code, received_code, received_use_by, usable, use_by_for)
+from ..services.traceability import (COLD_CHAIN_KEY, CONDITIONS, RULE_CONDITIONS, GROUPS, STATUSES, LotError, ancestors, balance, child_code, cold_chain_limits,
+                                     descendants, expiry_end, lot_code, received_code, received_use_by, shelf_hours, usable, use_by_for)
 
 router = APIRouter(prefix="/api/lots", tags=["food traceability"])
 
 Received = Literal["chilled_raw", "vacuum_chilled", "frozen"]
-Group = Literal["poultry", "red_meat", "seafood", "dairy", "eggs", "other"]
+Group = Literal["poultry", "red_meat", "seafood", "mince", "offal", "game", "dairy", "eggs", "other"]
 
 
 def any_of(*needed: str):
@@ -92,6 +92,7 @@ class PartIn(BaseModel):
     waste: Decimal | None = Field(default=None, ge=0, le=1000000)
     use_by: datetime | None = None
     keep_supplier_date: bool = False  # the portion keeps the supplier's expiry instead of the in-house shelf life
+    vacuum_packed: bool = False  # a frozen portion packed under vacuum keeps longer
 
     @model_validator(mode="after")
     def _measured(self):
@@ -122,7 +123,7 @@ class StatusIn(BaseModel):
 
 class RuleIn(BaseModel):
     food_group: Group
-    condition: Literal["chilled_raw", "vacuum_chilled", "frozen", "thawed", "cooked_chilled"]
+    condition: Literal["chilled_raw", "vacuum_chilled", "frozen", "frozen_vacuum", "thawed", "cooked_chilled"]
     hours: int = Field(ge=1, le=8760)
     note: str | None = Field(default=None, max_length=300)
 
@@ -167,7 +168,7 @@ def _day(value: date | None) -> str:
 def _lot(lot: Lot, maps: dict, now: datetime) -> dict:
     return {"id": lot.id, "code": lot.code, "kind": lot.kind, "food_item_id": lot.food_item_id, "item": maps["item"].get(lot.food_item_id),
             "food_group": lot.food_group, "group_label": GROUPS[lot.food_group][0], "condition": lot.condition,
-            "condition_label": CONDITIONS[lot.condition], "supplier_id": lot.supplier_id, "supplier": maps["supplier"].get(lot.supplier_id),
+            "condition_label": CONDITIONS[lot.condition] + (", vacuum packed" if lot.vacuum_packed and lot.condition == "frozen" else ""), "vacuum_packed": bool(lot.vacuum_packed), "supplier_id": lot.supplier_id, "supplier": maps["supplier"].get(lot.supplier_id),
             "supplier_lot": lot.supplier_lot, "produced_on": lot.produced_on.isoformat() if lot.produced_on else None,
             "expiry_on": lot.expiry_on.isoformat() if lot.expiry_on else None, "use_by": iso(lot.use_by),
             "past_use_by": bool(lot.use_by and lot.use_by < now), "temp_c": float(lot.temp_c) if lot.temp_c is not None else None,
@@ -231,7 +232,7 @@ def _label(lot: Lot, maps: dict, style: str = "container") -> dict:
 @router.get("/rules")
 def list_rules(user: User = Depends(any_of("lot.view", "lot.receive", "lot.split", "lot.manage")), db: Session = Depends(get_db)):
     rules = db.scalars(select(ShelfLifeRule).order_by(ShelfLifeRule.food_group, ShelfLifeRule.condition))
-    return {"groups": [{"key": k, "label": v[0]} for k, v in GROUPS.items()], "conditions": [{"key": k, "label": v} for k, v in CONDITIONS.items()],
+    return {"groups": [{"key": k, "label": v[0]} for k, v in GROUPS.items()], "conditions": [{"key": k, "label": v} for k, v in RULE_CONDITIONS.items()],
             "rules": [{"id": r.id, "food_group": r.food_group, "condition": r.condition, "hours": r.hours, "note": r.note} for r in rules],
             "cold_chain": cold_chain_limits(db)}
 
@@ -676,6 +677,7 @@ class PortionEditIn(BaseModel):
     pack_count: int | None = Field(default=None, ge=1, le=10000)
     note: str | None = Field(default=None, max_length=500)
     reason: str = Field(min_length=3, max_length=200)
+    vacuum_packed: bool = False
     thawed_at: datetime | None = None  # late entry: when the portion was really thawed, if that was never recorded before it was cut
     thaw_temp_c: Decimal | None = Field(default=None, ge=-60, le=80)  # its temperature then, if known
     defrost_finished_at: datetime | None = None  # when defrosting finished, if known
@@ -722,7 +724,7 @@ def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require(
     tz = db.get(Location, lot.location_id).timezone
     now = timeutil.utc_now()
     try:
-        use_by = use_by_for(db, lot.food_group, body.condition, late or lot.created_at, lot.expiry_on, tz, rule_required=True)
+        use_by = use_by_for(db, lot.food_group, body.condition, late or lot.created_at, lot.expiry_on, tz, rule_required=True, vacuum=body.vacuum_packed)
     except LotError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     if parent and parent.use_by and (use_by is None or parent.use_by < use_by):
@@ -737,6 +739,7 @@ def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require(
         setattr(lot, key, new[key])
     lot.use_by = use_by
     lot.refrozen = body.condition == "frozen" and bool(parent and parent.condition == "frozen")
+    lot.vacuum_packed = body.condition == "frozen" and body.vacuum_packed
     notes: list[str] = []
     if late:
         lot.thawed_at, lot.thawed_by = late, user.id
@@ -753,6 +756,31 @@ def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require(
           {**{k: str(new[k]) if new[k] is not None else None for k in changed}, "use_by": iso(use_by), "reason": body.reason})
     db.commit()
     return {**_lot(lot, _maps(db), now), "notes": notes}
+
+
+@router.post("/{lot_id}/open-pack")
+def open_vacuum_pack(lot_id: int, user: User = Depends(require("lot.split")), db: Session = Depends(get_db)):
+    """The vacuum seal is broken: from now the open-product limit applies, never later than the use-by it already had."""
+    lot = _get(db, user, lot_id)
+    now = timeutil.utc_now()
+    reason = usable(lot, now)
+    if reason:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"{reason}, so its pack cannot be opened here")
+    if lot.condition != "vacuum_chilled":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only a chilled vacuum-packed lot has a seal to open")
+    hours = shelf_hours(db, lot.food_group, "chilled_raw")
+    if hours is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"No open-product shelf-life rule for {GROUPS[lot.food_group][0]} (Chilled, raw). A manager sets it under Food Traceability > Shelf life")
+    tz = db.get(Location, lot.location_id).timezone
+    was = lot.use_by
+    use_by = now + timedelta(hours=hours)
+    if was and was < use_by:
+        use_by = was
+    lot.condition, lot.use_by = "chilled_raw", use_by
+    db.add(LotEvent(lot_id=lot.id, kind="edit", detail=f"Vacuum pack opened: the open-product limit applies, use by {timeutil.local_text(use_by, tz)}"[:300], user_id=user.id, at=now))
+    audit(db, user, "lot.open_pack", "lot", lot.id, {"condition": "vacuum_chilled", "use_by": iso(was)}, {"condition": "chilled_raw", "use_by": iso(use_by)})
+    db.commit()
+    return _lot(lot, _maps(db), now)
 
 
 def _naive_utc(moment: datetime) -> datetime:
@@ -778,7 +806,7 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
         if part.condition == "thawed" and parent.condition != "thawed":
             raise HTTPException(status.HTTP_409_CONFLICT, "Defrost the lot first, then portion it")
         try:
-            use_by = use_by_for(db, parent.food_group, part.condition, now, parent.expiry_on, tz, rule_required=True)
+            use_by = use_by_for(db, parent.food_group, part.condition, now, parent.expiry_on, tz, rule_required=True, vacuum=part.vacuum_packed)
         except LotError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
         if part.keep_supplier_date:
@@ -803,7 +831,7 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
                     supplier_id=parent.supplier_id, supplier_lot=parent.supplier_lot, produced_on=parent.produced_on, expiry_on=parent.expiry_on,
                     use_by=use_by, qty=qty, unit=unit, waste_qty=part.waste, pack_count=part.count, pack_description=pack,
                     tag_number=parent.tag_number, origin=parent.origin, location_id=parent.location_id, created_by=user.id, created_at=now, temp_c=body.temp_c,
-                    refrozen=parent.condition == "frozen" and part.condition == "frozen")
+                    refrozen=parent.condition == "frozen" and part.condition == "frozen", vacuum_packed=part.condition == "frozen" and part.vacuum_packed)
         why = []
         # the temperature is the food's own while it is being cut, so it is held to the limit for the state it is in
         # (the lot's), not the shelf the portion is going to: chilled fish cut at 3.8 C and then frozen is fine

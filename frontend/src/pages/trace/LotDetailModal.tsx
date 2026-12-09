@@ -91,6 +91,13 @@ export function LotDetailModal({ initialId, onClose, onChanged }: Props) {
     }
   }
 
+  async function openPack() {
+    if (await run(() => api(`/lots/${id}/open-pack`, { method: 'POST' }), 'Vacuum pack opened: the open-product limit now applies. Reprint its label')) {
+      reload()
+      onChanged()
+    }
+  }
+
   async function exportTrace() {
     if (!(await openPdf(`/api/lots/${id}/trace/export`))) toast('error', 'Could not make the trace')
   }
@@ -148,6 +155,7 @@ export function LotDetailModal({ initialId, onClose, onChanged }: Props) {
               <Input aria-label="Reason" placeholder="Reason (needed to discard or hold)" className="max-w-xs" value={note} onChange={(e) => setNote(e.target.value)} />
               {can('lot.split') && lot.status === 'active' && lot.condition === 'frozen' && <Button type="button" onClick={() => setThawing('start')}>Defrost this lot</Button>}
               {can('lot.split') && lot.status === 'active' && lot.thawed_at && !data.defrost?.finished_at && <Button type="button" onClick={() => setThawing('finish')}>Defrosting finished</Button>}
+              {can('lot.split') && lot.status === 'active' && lot.condition === 'vacuum_chilled' && <Button type="button" variant="outline" onClick={() => openPack()}>Open the vacuum pack</Button>}
               {lot.status === 'active' && <Button type="button" variant="outline" onClick={() => change('used_up')}>Mark used up</Button>}
               {lot.status === 'active' && <Button type="button" variant="outline" onClick={() => change('discarded')}>Discard</Button>}
               {can('lot.manage') && lot.status === 'active' && <Button type="button" variant="outline" onClick={() => change('on_hold')}>Put on hold</Button>}
