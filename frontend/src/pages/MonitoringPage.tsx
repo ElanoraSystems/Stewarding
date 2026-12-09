@@ -31,7 +31,7 @@ function PendingClock({ entry, now }: { entry: Pending; now: number }) {
   const left = minutesLeft(entry, now)
   return (
     <span className="mt-0.5 block text-xs tabular-nums">
-      <span className="text-ink-muted">Open {hm(minutesOpen(entry, now))}</span>
+      <span className="text-ink-muted">{entry.limit_minutes ? `Open ${hm(minutesOpen(entry, now))}` : `${hm(minutesOpen(entry, now))} so far, waiting for the time out`}</span>
       {left !== null && <span className={left <= 0 ? ' font-semibold text-danger' : left <= 60 ? ' font-semibold text-warn' : ' text-ink-muted'}> - {left <= 0 ? `overdue by ${hm(left)}` : `time out due in ${hm(left)}`}</span>}
     </span>
   )
@@ -177,7 +177,7 @@ export function MonitoringPage() {
                       <span className="text-ink-muted">{p.equipment}, in at {fmtTime(p.started_at, timezone)}{p.stage ? `, next: ${p.stage}` : ''}</span>
                       <PendingClock entry={p} now={now} />
                     </span>
-                    <Badge tone={clockState(p, now) === 'overdue' ? 'critical' : clockState(p, now) === 'soon' ? 'warn' : 'neutral'}>{clockState(p, now) === 'overdue' ? 'Time out overdue' : clockState(p, now) === 'soon' ? 'Time out soon' : 'Pending'}</Badge>
+                    <Badge tone={clockState(p, now) === 'overdue' ? 'critical' : clockState(p, now) === 'soon' ? 'warn' : 'neutral'}>{clockState(p, now) === 'overdue' ? 'Time out overdue' : clockState(p, now) === 'soon' ? 'Time out soon' : p.limit_minutes ? 'Pending' : 'Waiting for time out'}</Badge>
                   </button>
                 </li>
               ))}

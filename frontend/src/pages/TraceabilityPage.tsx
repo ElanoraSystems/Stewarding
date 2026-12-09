@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { SectionTabs } from '@/components/SectionTabs'
 import { useAuth } from '@/lib/auth'
 import { FoodItemsTab } from '@/pages/trace/FoodItemsTab'
+import { DefrostedTab } from '@/pages/trace/DefrostedTab'
 import { LotsTab } from '@/pages/trace/LotsTab'
 import { PortionNamesTab } from '@/pages/trace/PortionNamesTab'
 import { RecallTab } from '@/pages/trace/RecallTab'
@@ -14,6 +15,7 @@ import { SplitLotForm } from '@/pages/trace/SplitLotForm'
 const TABS = [
   ['lots', 'Received lots', 'lot.view'],
   ['portioned', 'Portioned lots', 'lot.view'],
+  ['defrosted', 'Defrosting and defrosted', 'lot.view'],
   ['recall', 'Recall trace', 'lot.view'],
   ['receive', 'Receive food', 'lot.receive'],
   ['split', 'Split a lot', 'lot.split'],
@@ -26,7 +28,7 @@ const TABS = [
 type Tab = (typeof TABS)[number][0]
 
 const GROUPS: { title: string; keys: Tab[] }[] = [
-  { title: 'Lots', keys: ['lots', 'portioned', 'recall', 'receive', 'split'] },
+  { title: 'Lots', keys: ['lots', 'portioned', 'defrosted', 'recall', 'receive', 'split'] },
   { title: 'Setup', keys: ['rules', 'items', 'portions', 'printers'] },
 ]
 
@@ -48,6 +50,7 @@ export function TraceabilityPage() {
       <SectionTabs label="Traceability" groups={groups} active={tab} onSelect={(key) => setParams({ tab: key })} />
       {tab === 'lots' && <LotsTab key={`lots-${version}`} kind="received" />}
       {tab === 'portioned' && <LotsTab key={`portioned-${version}`} kind="portion" />}
+      {tab === 'defrosted' && <DefrostedTab key={`defrosted-${version}`} />}
       {tab === 'recall' && <RecallTab initialCode={params.get('lot') ?? ''} />}
       {tab === 'receive' && <ReceiveLotForm onSaved={refresh} />}
       {tab === 'split' && <SplitLotForm onSaved={refresh} />}

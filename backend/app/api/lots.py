@@ -515,6 +515,37 @@ def defrosting_now(location_id: int | None = None, user: User = Depends(require(
     return {"total": len(items) + len(entries), "items": items, "entries": entries}
 
 
+@router.get("/defrosted")
+def defrosted_lots(q: str | None = None, state: Literal["all", "progress", "finished"] = "all", location_id: int | None = None, page: int = 1, size: int = 25,
+                   user: User = Depends(require("lot.view")), db: Session = Depends(get_db)):
+    """Every lot that was defrosted, whole lots and parts taken out of a frozen lot together: when defrosting started, when it finished, and what it is now."""
+    done = select(LotEvent.id).where(LotEvent.lot_id == Lot.id, LotEvent.kind == "defrosted").exists()
+    stmt = _scoped(select(Lot).join(FoodItem, FoodItem.id == Lot.food_item_id), user, db).where(Lot.thawed_at.is_not(None))
+    if q:
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(or_(Lot.code.ilike(like), FoodItem.name.ilike(like), Lot.supplier_lot.ilike(like)))
+    if state == "progress":
+        stmt = stmt.where(~done)
+    elif state == "finished":
+        stmt = stmt.where(done)
+    if location_id is not None:
+        check_location(user, db, location_id)
+        stmt = stmt.where(Lot.location_id == location_id)
+    total, rows = paginate(db, stmt.order_by(Lot.thawed_at.desc(), Lot.id.desc()), page, size)
+    now = timeutil.utc_now()
+    maps = _maps(db)
+    lots = [r[0] for r in rows]
+    ids = [x.id for x in lots]
+    finish = {e.lot_id: e for e in db.scalars(select(LotEvent).where(LotEvent.lot_id.in_(ids), LotEvent.kind == "defrosted"))} if ids else {}
+    parents = dict(db.execute(select(LotLink.child_id, Lot.code).join(Lot, Lot.id == LotLink.parent_id).where(LotLink.child_id.in_(ids))).all()) if ids else {}
+    items = []
+    for x in lots:
+        end = finish.get(x.id)
+        items.append({**_lot(x, maps, now), "finished_at": iso(end.at) if end else None, "finish_note": end.detail if end else None, "from_lot": parents.get(x.id),
+                      "minutes": None if end else max(0, int((now - x.thawed_at).total_seconds() // 60))})
+    return {"total": total, "items": items}
+
+
 @router.get("")
 def list_lots(q: str | None = None, lot_status: str | None = Query(None, alias="status"), food_group: str | None = None,
               location_id: int | None = None, supplier_id: int | None = None, expiring_hours: int | None = Query(None, ge=1, le=8760), page: int = 1,
@@ -550,8 +581,14 @@ def list_lots(q: str | None = None, lot_status: str | None = Query(None, alias="
     maps = _maps(db)
     items = [_lot(r[0], maps, now) for r in rows]
     if kind == "received":
+        ids = [r[0].id for r in rows]
+        made = dict(db.execute(select(LotLink.parent_id, func.count()).where(LotLink.parent_id.in_(ids)).group_by(LotLink.parent_id)).all()) if ids else {}
+        parts = dict(db.execute(select(LotLink.parent_id, func.count()).join(Lot, Lot.id == LotLink.child_id).where(
+            LotLink.parent_id.in_(ids), Lot.thawed_at.is_not(None)).group_by(LotLink.parent_id)).all()) if ids else {}
         for item, row in zip(items, rows):
-            item["balance"] = balance(db, row[0]) if db.scalar(select(func.count()).select_from(LotLink).where(LotLink.parent_id == row[0].id)) else None
+            item["portion_count"] = made.get(row[0].id, 0)  # lots made from it
+            item["defrosted_parts"] = parts.get(row[0].id, 0)  # of those, how many were defrosted (a part taken out of a frozen lot)
+            item["balance"] = balance(db, row[0]) if made.get(row[0].id) else None
     return {"total": total, "items": items}
 
 
@@ -736,16 +773,17 @@ def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require(
     produced = body.produced_on or lot.produced_on
     if produced and expiry and expiry < produced:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The expiry date cannot be before the production date")
+    freezing = body.condition == "frozen" and bool(parent and parent.condition in ("chilled_raw", "vacuum_chilled"))  # chilled food frozen in-house: the in-house frozen shelf life, not the supplier's chilled date
     try:
-        use_by = use_by_for(db, lot.food_group, body.condition, late or lot.created_at, expiry, tz, rule_required=True, vacuum=body.vacuum_packed)
+        use_by = use_by_for(db, lot.food_group, body.condition, late or lot.created_at, None if freezing else expiry, tz, rule_required=True, vacuum=body.vacuum_packed)
     except LotError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
-    if parent and parent.use_by and (use_by is None or parent.use_by < use_by):
+    if parent and parent.use_by and (use_by is None or parent.use_by < use_by) and not freezing:
         use_by = parent.use_by
     by_hand = body.use_by is not None
     if by_hand:  # a manager sets the date: it may shorten it, never reach past the supplier's date or the parent's use-by
         use_by_hand = _naive_utc(body.use_by)
-        candidates = [x for x in (parent.use_by if parent else None, expiry_end(expiry, tz) if expiry else None) if x]
+        candidates = [use_by] if freezing else [x for x in (parent.use_by if parent else None, expiry_end(expiry, tz) if expiry else None) if x]  # frozen from chilled: the frozen shelf life is the ceiling
         ceiling = min(candidates) if candidates else None
         if ceiling is not None and use_by_hand > ceiling:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, f"The use-by cannot be later than {timeutil.local_text(ceiling, tz)}, the earlier of the supplier's date and the lot it was cut from")
@@ -826,8 +864,10 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
             raise HTTPException(status.HTTP_409_CONFLICT, "Defrosted food keeps only on its defrosted shelf life and cannot be frozen or re-stored; portion it as defrosted")
         if part.condition == "thawed" and parent.condition != "thawed":
             raise HTTPException(status.HTTP_409_CONFLICT, "Defrost the lot first, then portion it")
+        # chilled food frozen in-house starts again on the in-house frozen shelf life: the supplier's chilled date no longer limits it (unless the supplier's date is asked for)
+        freezing = part.condition == "frozen" and parent.condition in ("chilled_raw", "vacuum_chilled") and not part.keep_supplier_date
         try:
-            use_by = use_by_for(db, parent.food_group, part.condition, now, parent.expiry_on, tz, rule_required=True, vacuum=part.vacuum_packed)
+            use_by = use_by_for(db, parent.food_group, part.condition, now, None if freezing else parent.expiry_on, tz, rule_required=True, vacuum=part.vacuum_packed)
         except LotError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
         if part.keep_supplier_date:
@@ -836,7 +876,7 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
             if part.condition == "thawed":
                 raise HTTPException(status.HTTP_409_CONFLICT, "Defrosted food keeps only on its defrosted shelf life, not the supplier's date")
             use_by = expiry_end(parent.expiry_on, tz)
-        if parent.use_by and (use_by is None or parent.use_by < use_by):
+        if parent.use_by and (use_by is None or parent.use_by < use_by) and not freezing:
             use_by = parent.use_by
         if part.use_by:
             chosen = _naive_utc(part.use_by)
