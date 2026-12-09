@@ -1,3 +1,4 @@
+import pytest
 from datetime import timedelta
 from .helpers import MGR, SUP
 from .test_traceability import LOTS, butcher, food, part, receive, rule
@@ -105,7 +106,10 @@ def test_a_good_defrost_finishes_without_warnings_and_the_limits_follow_the_defr
 
 
 def test_the_trace_report_opens_with_the_chain_of_events_in_order(client, login, db, clock, tmp_path):
+    import shutil
     import subprocess
+    if not shutil.which("pdftotext"):
+        pytest.skip("poppler-utils (pdftotext) is not installed")
     m, sup, cook, lot, child = setup(client, login, db)
     pdf = client.get(f"{LOTS}/{child['id']}/trace/export", headers=m)
     assert pdf.status_code == 200
