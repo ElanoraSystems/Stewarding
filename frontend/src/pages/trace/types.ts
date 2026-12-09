@@ -19,6 +19,7 @@ export interface Lot {
   past_use_by: boolean
   refrozen?: boolean
   vacuum_packed?: boolean
+  use_by_limited?: boolean
   temp_c: number | null
   qty: number | null
   waste_qty: number | null

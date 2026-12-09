@@ -165,10 +165,16 @@ def _day(value: date | None) -> str:
     return value.strftime("%d %b %Y") if value else ""
 
 
+def _limited_by_supplier(lot: Lot, maps: dict) -> bool:
+    """A portion whose use-by is the supplier's expiry rather than its own in-house shelf life, so the label can say why the date is that one."""
+    tz = maps["tz"].get(lot.location_id)
+    return bool(lot.kind == "portion" and lot.expiry_on and lot.use_by and tz and lot.use_by == expiry_end(lot.expiry_on, tz))
+
+
 def _lot(lot: Lot, maps: dict, now: datetime) -> dict:
     return {"id": lot.id, "code": lot.code, "kind": lot.kind, "food_item_id": lot.food_item_id, "item": maps["item"].get(lot.food_item_id),
             "food_group": lot.food_group, "group_label": GROUPS[lot.food_group][0], "condition": lot.condition,
-            "condition_label": CONDITIONS[lot.condition] + (", vacuum packed" if lot.vacuum_packed and lot.condition == "frozen" else ""), "vacuum_packed": bool(lot.vacuum_packed), "supplier_id": lot.supplier_id, "supplier": maps["supplier"].get(lot.supplier_id),
+            "condition_label": CONDITIONS[lot.condition] + (", vacuum packed" if lot.vacuum_packed and lot.condition == "frozen" else ""), "vacuum_packed": bool(lot.vacuum_packed), "use_by_limited": _limited_by_supplier(lot, maps), "supplier_id": lot.supplier_id, "supplier": maps["supplier"].get(lot.supplier_id),
             "supplier_lot": lot.supplier_lot, "produced_on": lot.produced_on.isoformat() if lot.produced_on else None,
             "expiry_on": lot.expiry_on.isoformat() if lot.expiry_on else None, "use_by": iso(lot.use_by),
             "past_use_by": bool(lot.use_by and lot.use_by < now), "temp_c": float(lot.temp_c) if lot.temp_c is not None else None,
@@ -225,7 +231,7 @@ def _label(lot: Lot, maps: dict, style: str = "container") -> dict:
         detail = ", ".join(part for part in (amount, f"tag {lot.tag_number}" if lot.tag_number else "") if part)
     return {"code": lot.code, "item": maps["item"].get(lot.food_item_id) or "", "detail": detail, "condition": CONDITIONS[lot.condition],
             "supplier": maps["supplier"].get(lot.supplier_id) or "", "supplier_lot": lot.supplier_lot or "", "produced": _day(lot.produced_on),
-            "expiry": _day(lot.expiry_on), "stamp_label": "Defrosted" if lot.thawed_at else "Portioned" if portion else "Received",
+            "expiry": _day(lot.expiry_on), "expiry_limits": _limited_by_supplier(lot, maps), "stamp_label": "Defrosted" if lot.thawed_at else "Portioned" if portion else "Received",
             "stamped": timeutil.local_text(lot.thawed_at or lot.created_at, tz), "by": _initials(maps["user"].get(lot.thawed_by or lot.created_by)), "use_by": timeutil.local_text(lot.use_by, tz), "location": maps["location"].get(lot.location_id) or "", "origin": lot.origin or ""}
 
 
@@ -678,6 +684,9 @@ class PortionEditIn(BaseModel):
     note: str | None = Field(default=None, max_length=500)
     reason: str = Field(min_length=3, max_length=200)
     vacuum_packed: bool = False
+    produced_on: date | None = None  # dates: none means unchanged
+    expiry_on: date | None = None
+    use_by: datetime | None = None  # set by hand; otherwise worked out from the shelf life
     thawed_at: datetime | None = None  # late entry: when the portion was really thawed, if that was never recorded before it was cut
     thaw_temp_c: Decimal | None = Field(default=None, ge=-60, le=80)  # its temperature then, if known
     defrost_finished_at: datetime | None = None  # when defrosting finished, if known
@@ -723,15 +732,27 @@ def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require(
         raise HTTPException(status.HTTP_409_CONFLICT, "Defrosted food cannot be frozen or re-stored")
     tz = db.get(Location, lot.location_id).timezone
     now = timeutil.utc_now()
+    expiry = body.expiry_on or lot.expiry_on
+    produced = body.produced_on or lot.produced_on
+    if produced and expiry and expiry < produced:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The expiry date cannot be before the production date")
     try:
-        use_by = use_by_for(db, lot.food_group, body.condition, late or lot.created_at, lot.expiry_on, tz, rule_required=True, vacuum=body.vacuum_packed)
+        use_by = use_by_for(db, lot.food_group, body.condition, late or lot.created_at, expiry, tz, rule_required=True, vacuum=body.vacuum_packed)
     except LotError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     if parent and parent.use_by and (use_by is None or parent.use_by < use_by):
         use_by = parent.use_by
+    by_hand = body.use_by is not None
+    if by_hand:  # a manager sets the date: it may shorten it, never reach past the supplier's date or the parent's use-by
+        use_by_hand = _naive_utc(body.use_by)
+        candidates = [x for x in (parent.use_by if parent else None, expiry_end(expiry, tz) if expiry else None) if x]
+        ceiling = min(candidates) if candidates else None
+        if ceiling is not None and use_by_hand > ceiling:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"The use-by cannot be later than {timeutil.local_text(ceiling, tz)}, the earlier of the supplier's date and the lot it was cut from")
+        use_by = use_by_hand
     if use_by is not None and use_by <= now:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "With that storage the portion would already be past its use-by date")
-    new = {"condition": body.condition, "qty": body.qty, "unit": _clean(body.unit), "pack_count": body.pack_count, "note": _clean(body.note)}
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The portion would already be past its use-by date" if by_hand else "With that storage the portion would already be past its use-by date")
+    new = {"condition": body.condition, "qty": body.qty, "unit": _clean(body.unit), "pack_count": body.pack_count, "note": _clean(body.note), "produced_on": produced, "expiry_on": expiry}
     before = {k: getattr(lot, k) for k in new}
     changed = [k for k in new if before[k] != new[k]]
     was_use_by = lot.use_by
@@ -749,8 +770,8 @@ def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require(
         if body.defrost_finished_at is not None:
             done = _finish(db, user, lot, True, body.defrost_core_temp_c, _naive_utc(body.defrost_finished_at), now)
             notes += [*done["warnings"], *([done["monitoring"]["note"]] if done["monitoring"] else [])]
-    names = {"condition": "storage", "qty": "quantity", "pack_count": "pack count"}
-    said = ", ".join(names.get(k, k) for k in changed) or "nothing changed"
+    names = {"condition": "storage", "qty": "quantity", "pack_count": "pack count", "produced_on": "production date", "expiry_on": "expiry date"}
+    said = ", ".join([names.get(k, k) for k in changed] + (["use-by set by hand"] if by_hand else [])) or "nothing changed"
     db.add(LotEvent(lot_id=lot.id, kind="edit", detail=f"Corrected ({said}): {_clean(body.reason)}; use by {timeutil.local_text(use_by, tz)}"[:300], user_id=user.id, at=now))
     audit(db, user, "lot.edit_portion", "lot", lot.id, {**{k: str(before[k]) if before[k] is not None else None for k in changed}, "use_by": iso(was_use_by)},
           {**{k: str(new[k]) if new[k] is not None else None for k in changed}, "use_by": iso(use_by), "reason": body.reason})

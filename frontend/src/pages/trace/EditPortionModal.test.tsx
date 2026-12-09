@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { EditPortionModal } from '@/pages/trace/EditPortionModal'
@@ -39,6 +39,18 @@ describe('EditPortionModal', () => {
     await user.type(screen.getByLabelText('Time in: when did defrosting start?'), '2026-03-02T08:30')
     await user.click(save)
     expect(mocks.api).toHaveBeenCalledWith('/lots/12/portion', { method: 'PUT', body: expect.objectContaining({ condition: 'thawed', thawed_at: expect.stringContaining('2026-03-02') }) })
+  })
+
+  it('sends corrected dates, and a use-by only when it was set by hand', async () => {
+    const user = userEvent.setup()
+    render(<EditPortionModal lot={{ ...lot, expiry_on: '2026-03-10', produced_on: '2026-03-01' } as Lot} onClose={() => {}} onSaved={() => {}} />)
+    fireEvent.change(screen.getByLabelText('Supplier expiry date'), { target: { value: '2026-03-08' } })
+    await user.type(screen.getByLabelText('What is being corrected and why'), 'Wrong date typed')
+    await user.click(screen.getByRole('button', { name: 'Save correction' }))
+    const body = (mocks.api.mock.calls[0] as unknown as [string, { body: Record<string, unknown> }])[1].body
+    expect(body.expiry_on).toBe('2026-03-08')
+    expect(body.produced_on).toBeUndefined()
+    expect(body.use_by).toBeUndefined()
   })
 
   it('keeps defrosted portions defrosted', () => {

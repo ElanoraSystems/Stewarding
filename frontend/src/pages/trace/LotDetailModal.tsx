@@ -119,7 +119,7 @@ export function LotDetailModal({ initialId, onClose, onChanged }: Props) {
             <Fact label="Supplier lot">{lot.supplier_lot}</Fact>
             <Fact label="Produced">{lot.produced_on ? fmtDate(lot.produced_on) : ''}</Fact>
             <Fact label="Expiry (supplier)">{lot.expiry_on ? fmtDate(lot.expiry_on) : ''}</Fact>
-            <Fact label="Use by">{lot.use_by ? fmtDateTime(lot.use_by) : ''}</Fact>
+            <Fact label="Use by">{lot.use_by ? fmtDateTime(lot.use_by) : ''}{lot.use_by_limited ? ' (the supplier\'s date limits it)' : ''}</Fact>
             <Fact label={lot.kind === 'portion' ? 'Portioned' : 'Received'}>{`${fmtDateTime(lot.created_at)}${lot.created_by_name ? ` by ${lot.created_by_name}` : ''}`}</Fact>
             <Fact label="Temperature on arrival">{lot.temp_c != null ? `${lot.temp_c} C` : ''}</Fact>
             <Fact label="Quantity">{lot.qty != null ? `${lot.qty} ${lot.unit ?? ''}` : ''}</Fact>
