@@ -353,10 +353,10 @@ def test_thawed_food_can_only_be_portioned_as_thawed_and_frozen_food_must_be_tha
     rule(client, m, condition="vacuum_chilled", hours=96)
     lot = receive(client, sup, db, item, condition="frozen", temp_c=-18, expiry_on="2026-04-30").json()
     too_soon = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(condition="thawed")]})
-    assert too_soon.status_code == 409 and "Defrost the lot first" in too_soon.json()["detail"]
+    assert too_soon.status_code == 409 and "Defrost it first" in too_soon.json()["detail"]
     client.post(f"{LOTS}/{lot['id']}/thaw", headers=cook, json={"temp_c": -20})
     refrozen = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(condition="vacuum_chilled")]})
-    assert refrozen.status_code == 409 and "cannot be frozen or re-stored" in refrozen.json()["detail"]
+    assert refrozen.status_code == 409 and "cannot be kept chilled again" in refrozen.json()["detail"]
     made = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(condition="thawed")]})
     assert made.status_code == 201
     child = made.json()["lots"][0]

@@ -749,8 +749,8 @@ def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require(
     if blocked:
         raise HTTPException(status.HTTP_409_CONFLICT, blocked)
     parent = db.scalar(select(Lot).join(LotLink, LotLink.parent_id == Lot.id).where(LotLink.child_id == lot.id))
-    if parent and parent.condition == "thawed" and body.condition != "thawed":
-        raise HTTPException(status.HTTP_409_CONFLICT, "Defrosted food keeps only on its defrosted shelf life and cannot be frozen or re-stored")
+    if parent and parent.condition == "thawed" and body.condition not in ("thawed", "frozen"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Defrosted food cannot be kept chilled again; it stays defrosted, or is frozen and flagged as possibly refrozen")
     if parent and parent.condition == "frozen" and body.condition not in ("frozen", "thawed"):
         raise HTTPException(status.HTTP_409_CONFLICT, f"{parent.code} is frozen and has no defrosting record, so this portion cannot be chilled. Record the defrosting time in and time out on {parent.code} first")
     late = None
@@ -799,7 +799,7 @@ def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require(
     for key in changed:
         setattr(lot, key, new[key])
     lot.use_by = use_by
-    lot.refrozen = body.condition == "frozen" and bool(parent and parent.condition == "frozen")
+    lot.refrozen = body.condition == "frozen" and bool(parent and parent.condition in ("frozen", "thawed"))
     lot.vacuum_packed = body.condition == "frozen" and body.vacuum_packed
     notes: list[str] = []
     if late:
@@ -862,12 +862,12 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
     made = []
     held = []  # (child, why): portions cut too warm or after too long out of refrigeration are kept apart
     for part in body.parts:
-        if parent.condition == "thawed" and part.condition != "thawed":
-            raise HTTPException(status.HTTP_409_CONFLICT, "Defrosted food keeps only on its defrosted shelf life and cannot be frozen or re-stored; portion it as defrosted")
+        if parent.condition == "frozen":
+            raise HTTPException(status.HTTP_409_CONFLICT, "This lot is frozen. Defrost it first: record the defrosting time in and time out (open the lot and press Defrost this lot), then portion it")
+        if parent.condition == "thawed" and part.condition not in ("thawed", "frozen"):
+            raise HTTPException(status.HTTP_409_CONFLICT, "Defrosted food cannot be kept chilled again; portion it as defrosted, or freeze it (it is then flagged as possibly refrozen)")
         if part.condition == "thawed" and parent.condition != "thawed":
             raise HTTPException(status.HTTP_409_CONFLICT, "Defrost the lot first, then portion it")
-        if parent.condition == "frozen" and part.condition != "frozen":
-            raise HTTPException(status.HTTP_409_CONFLICT, "This lot is frozen. Record the defrosting time in and time out first (open the lot and press Defrost this lot), or store these portions as frozen")
         # chilled food frozen in-house starts again on the in-house frozen shelf life: the supplier's chilled date no longer limits it (unless the supplier's date is asked for)
         freezing = part.condition == "frozen" and parent.condition in ("chilled_raw", "vacuum_chilled") and not part.keep_supplier_date
         try:
@@ -896,7 +896,7 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
                     supplier_id=parent.supplier_id, supplier_lot=parent.supplier_lot, produced_on=parent.produced_on, expiry_on=parent.expiry_on,
                     use_by=use_by, qty=qty, unit=unit, waste_qty=part.waste, pack_count=part.count, pack_description=pack,
                     tag_number=parent.tag_number, origin=parent.origin, location_id=parent.location_id, created_by=user.id, created_at=now, temp_c=body.temp_c,
-                    refrozen=parent.condition == "frozen" and part.condition == "frozen", vacuum_packed=part.condition == "frozen" and part.vacuum_packed)
+                    refrozen=parent.condition in ("frozen", "thawed") and part.condition == "frozen", vacuum_packed=part.condition == "frozen" and part.vacuum_packed)
         why = []
         # the temperature is the food's own while it is being cut, so it is held to the limit for the state it is in
         # (the lot's), not the shelf the portion is going to: chilled fish cut at 3.8 C and then frozen is fine
@@ -918,7 +918,7 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
         if measured:
             db.add(LotEvent(lot_id=child.id, kind="portioning", detail=f"Portioned at {measured}"[:300], user_id=user.id, at=now))
         if child.refrozen:
-            db.add(LotEvent(lot_id=child.id, kind="status", detail=f"Flag: possible refreezing. {parent.code} was frozen and this portion is frozen again"[:300], user_id=user.id, at=now))
+            db.add(LotEvent(lot_id=child.id, kind="status", detail=f"Flag: possible refreezing. {parent.code} was {"defrosted" if parent.condition == "thawed" else "frozen"} and this portion is frozen again"[:300], user_id=user.id, at=now))
         if why:
             held.append(child)
             db.add(LotEvent(lot_id=child.id, kind="status", detail=("Held when portioned: " + "; ".join(why))[:300], user_id=user.id, at=now))

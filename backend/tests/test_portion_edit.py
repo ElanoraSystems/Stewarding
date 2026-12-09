@@ -51,7 +51,8 @@ def test_a_delivery_is_not_corrected_here_and_thawed_food_cannot_be_stored_again
 
 def test_a_portion_cut_into_further_portions_or_used_up_can_no_longer_be_corrected(client, login, db, clock):
     m, sup, cook, lot, child = setup(client, login, db)
-    assert client.post(f"{LOTS}/{child['id']}/split", headers=cook, json={"parts": [part(condition="frozen")]}).status_code == 201
+    client.post(f"{LOTS}/{child['id']}/thaw", headers=cook, json={"temp_c": -20})                       # a portion is defrosted before it is cut again
+    assert client.post(f"{LOTS}/{child['id']}/split", headers=cook, json={"parts": [part(condition="thawed")]}).status_code == 201
     assert fix(client, m, child).status_code == 409
     other = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(condition="frozen", size=200, unit="g", count=2)]}).json()["lots"][0]
     assert client.post(f"{LOTS}/{other['id']}/status", headers=m, json={"status": "used_up"}).status_code == 200
@@ -150,7 +151,7 @@ def test_thawing_part_of_a_lot_splits_that_amount_off_as_its_own_thawed_lot_and_
 
 def test_manager_can_late_enter_that_a_portion_was_thawed_before_it_was_cut(client, login, db, clock):
     m, sup, cook, lot, child = setup(client, login, db)
-    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="PR9", temp_c=-19, qty=12, unit="kg", expiry_on="2026-12-30").json()
+    frozen = lot  # chilled delivery, frozen in-house
     portion = client.post(f"{LOTS}/{frozen['id']}/split", headers=cook, json={"parts": [part(condition="frozen", size=200, unit="g", count=2)]}).json()["lots"][0]
     clock.advance(hours=3)
     url = f"{LOTS}/{portion['id']}/portion"
@@ -162,7 +163,7 @@ def test_manager_can_late_enter_that_a_portion_was_thawed_before_it_was_cut(clie
     got = client.get(f"{LOTS}/{portion['id']}", headers=m).json()
     assert got["lot"]["condition"] == "thawed" and got["lot"]["thawed_at"]
     assert any("Late entry" in e["detail"] for e in got["timeline"])
-    assert client.get(f"{LOTS}/{frozen['id']}", headers=m).json()["lot"]["condition"] == "frozen"
+    assert client.get(f"{LOTS}/{frozen['id']}", headers=m).json()["lot"]["condition"] == "chilled_raw"
 
 
 def timeutil_now_iso():
@@ -179,9 +180,11 @@ def test_portioning_temperature_is_judged_against_the_lot_being_cut_not_the_shel
     assert warm.json()["lots"][0]["status"] == "on_hold"                                          # too warm for chilled food while cut
 
 
-def test_a_frozen_portion_cut_from_a_frozen_lot_is_flagged_as_possible_refreezing(client, login, db, clock):
+def test_a_portion_frozen_again_after_defrosting_is_flagged_as_possible_refreezing(client, login, db, clock):
     m, sup, cook, lot, child = setup(client, login, db)
     frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="RF1", temp_c=-19, qty=12, unit="kg", expiry_on="2026-12-30").json()
+    client.post(f"{LOTS}/{frozen['id']}/thaw", headers=cook, json={"temp_c": -20})
+    client.post(f"{LOTS}/{frozen['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3})
     again = client.post(f"{LOTS}/{frozen['id']}/split", headers=cook, json={"parts": [part(condition="frozen", size=200, unit="g", count=2)]}).json()["lots"][0]
     assert again["refrozen"] is True and frozen["refrozen"] is False
     assert any("possible refreezing" in e["detail"] for e in client.get(f"{LOTS}/{again['id']}", headers=m).json()["timeline"])
@@ -233,7 +236,7 @@ def test_thaw_can_be_entered_late_with_an_optional_time_out_and_a_missed_defrost
     assert body["thawed_at"].startswith(iso(now - timedelta(minutes=40))[:16]) and body["finish"]["completed"] is True and body["monitoring"]["recorded"] is True
     assert client.get(f"{LOTS}/{frozen['id']}", headers=m).json()["defrost"]["finished_at"]
     assert client.post(f"{LOTS}/{frozen['id']}/thaw", headers=cook, json={"temp_c": -20, "finished_at": iso(now)}).status_code == 422     # a time out needs its temperature
-    other = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="LT2", temp_c=-19, qty=12, unit="kg", expiry_on="2026-12-10").json()
+    other = lot
     portion = client.post(f"{LOTS}/{other['id']}/split", headers=cook, json={"parts": [part(condition="frozen", size=200, unit="g", count=2)]}).json()["lots"][0]
     clock.advance(hours=1)
     now = timeutil.utc_now()
@@ -442,15 +445,18 @@ def test_the_bulk_fix_script_extends_old_capped_freezing_portions_only_on_apply(
     assert run(db, apply=False, out=lambda _: None)[0] == []             # a second run finds nothing left to fix
 
 
-def test_a_frozen_lot_cannot_be_portioned_chilled_without_a_defrost_record_and_only_warns_while_defrosting(client, login, db, clock):
+def test_a_frozen_lot_must_be_defrosted_before_any_portioning_and_only_warns_while_defrosting(client, login, db, clock):
     m, sup, cook, lot, child = setup(client, login, db)
     frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="FB1", temp_c=-19, qty=10, unit="kg", expiry_on="2026-12-30").json()
     cut = lambda cond: client.post(f"{LOTS}/{frozen['id']}/split", headers=cook, json={"temp_c": -18, "parts": [part(condition=cond, size=200, unit="g", count=5)]})
-    refused = cut("chilled_raw")
-    assert refused.status_code == 409 and "Record the defrosting time in and time out first" in refused.json()["detail"]
-    assert cut("frozen").status_code == 201                                              # still frozen: allowed (flagged as a possible refreeze)
+    for cond in ("chilled_raw", "frozen"):                                                 # nothing is portioned from a frozen lot until it has been defrosted
+        refused = cut(cond)
+        assert refused.status_code == 409 and "Defrost it first" in refused.json()["detail"]
     client.post(f"{LOTS}/{frozen['id']}/thaw", headers=cook, json={"temp_c": -20})
     during = cut("thawed").json()                                                          # defrosting has started but is not finished: allowed with a warning
     assert during["warnings"] and "not finished" in during["warnings"][0]
+    again = cut("frozen").json()                                                           # frozen again: allowed, flagged
+    assert again["lots"][0]["refrozen"] is True
+    assert cut("chilled_raw").status_code == 409                                           # but never kept chilled
     client.post(f"{LOTS}/{frozen['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3})
     assert cut("thawed").json()["warnings"] == []
