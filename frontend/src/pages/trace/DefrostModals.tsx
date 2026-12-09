@@ -27,9 +27,11 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
   const run = useRun()
   const toast = useToast()
   const [temp, setTemp] = useState('')
-  const [startedAt, setStartedAt] = useState('')
+  const [startedAt, setStartedAt] = useState('')  // empty is now; the field shows the time of opening and is sent only if it was changed
+  const [changed, setChanged] = useState(false)
   const [finishedAt, setFinishedAt] = useState('')
   const [core, setCore] = useState('')
+  const nowLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)
   const measured = left != null && left > 0 && !!unit
   const [amount, setAmount] = useState(measured ? String(left) : '')
   const qty = Number(amount)
@@ -42,7 +44,7 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
     event.preventDefault()
     let note = ''
     const ok = await run(async () => {
-      note = (await api<{ monitoring?: { note: string } | null }>(`/lots/${lot.id}/thaw`, { method: 'POST', body: { temp_c: value, ...(partial ? { qty } : {}), ...(startedAt ? { started_at: new Date(startedAt).toISOString() } : {}), ...(finishedAt ? { finished_at: new Date(finishedAt).toISOString(), core_temp_c: Number(core) } : {}) } }))?.monitoring?.note ?? ''
+      note = (await api<{ monitoring?: { note: string } | null }>(`/lots/${lot.id}/thaw`, { method: 'POST', body: { temp_c: value, ...(partial ? { qty } : {}), ...(startedAt && changed ? { started_at: new Date(startedAt).toISOString() } : {}), ...(finishedAt ? { finished_at: new Date(finishedAt).toISOString(), core_temp_c: Number(core) } : {}) } }))?.monitoring?.note ?? ''
     }, partial ? 'Defrosted part split off as its own lot: print its label' : 'Lot defrosted: reprint its label')
     if (ok) {
       toast('ok', `${note ? `${note}. ` : ''}Press "Defrosting finished" on the lot when it is fully defrosted`)
@@ -67,8 +69,8 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
           <SignedNumberInput value={temp} onChange={setTemp} required />
         </Field>
         {outside && <p role="alert" className="text-sm text-danger">This is outside {limits.in_min} to {limits.in_max} C. It will be recorded with a warning.</p>}
-        <Field label="Time in (leave empty for now)"><Input type="datetime-local" value={startedAt} onChange={(e) => setStartedAt(e.target.value)} /></Field>
-        <Field label="Time out, only if it has already finished (optional)"><Input type="datetime-local" value={finishedAt} onChange={(e) => setFinishedAt(e.target.value)} /></Field>
+        <Field label="Time in (date and time)"><Input type="datetime-local" value={startedAt || nowLocal} max={nowLocal} onChange={(e) => { setStartedAt(e.target.value); setChanged(true) }} /></Field>
+        <Field label="Time out (optional, only if it has already finished)"><Input type="datetime-local" max={nowLocal} value={finishedAt} onChange={(e) => setFinishedAt(e.target.value)} /></Field>
         {finishedAt && <Field label="Core temperature at the time out (C)"><SignedNumberInput value={core} onChange={setCore} required /></Field>}
       </form>
     </Modal>

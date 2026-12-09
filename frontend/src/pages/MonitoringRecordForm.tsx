@@ -87,6 +87,8 @@ interface RecordFormProps {
 const num = (v: number | string | null) => (v === null ? null : Number(v))
 
 /** The answer in the form the server expects: a number for measurements and yes or no, words for text and choices. */
+const nowLocal = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+
 function answerOf(s: Schedule | undefined, raw: string | undefined) {
   return s && ['text', 'choice', 'date', 'time'].includes(s.value_type) ? { answer: raw ?? '' } : { value: Number(raw) }
 }
@@ -125,7 +127,10 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
   const [foodType, setFoodType] = useState('')
   const [lots, setLots] = useState<LotChoice[]>([])
   const [readyHours, setReadyHours] = useState('')  // a time in: how long this item takes, empty for the check's standard
-  const [doneAt, setDoneAt] = useState('')  // defrosting and cooling: when it was really done, empty for now
+  const [doneAt, setDoneAt] = useState('')  // defrosting and cooling: the time in (or out) as shown; sent only when it was changed from now
+  const [doneAtChanged, setDoneAtChanged] = useState(false)
+  const [outAt, setOutAt] = useState('')  // defrosting: an optional time out entered together with the time in
+  const [outTemp, setOutTemp] = useState('')
   const [comment, setComment] = useState('')
   const [action, setAction] = useState('')
   const [file, setFile] = useState<File | null>(null)
@@ -166,6 +171,9 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
   const found = useApi<{ id: number; code: string; name: string; status: string }[]>(usesProbe && selected ? `/calibration/probes${qs({ location_id: selected.location_id })}` : null).data
   const probes = Array.isArray(found) ? found : []
   const untimed = selected?.kind === 'Defrosting' || selected?.kind === 'Cooling'
+  useEffect(() => {
+    if (untimed && !doneAtChanged) setDoneAt(nowLocal())
+  }, [untimed, doneAtChanged, equipmentId, scheduleId])
   const picksBatch = needsLots && !!selected && (selected.kind === 'Reheating' || selected.kind === 'Defrosting')  // food cooked in the kitchen is chosen from the cooling log, not typed again
   const cooked = useApi<Batch[]>(picksBatch && selected ? `/monitoring/batches${qs({ location_id: selected.location_id, days: selected.kind === 'Defrosting' ? 90 : 5 })}` : null).data
   const batches = Array.isArray(cooked) ? cooked : []
@@ -212,7 +220,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
     const ok = await run(async () => {
       const evidence = file ? await uploadFile(file) : null
       const where = me?.geofence_monitoring ? await currentPosition() : {}  // logs are made inside the organization's work area, so the server needs the position
-      const common = { ...where, comment: comment || null, evidence_path: evidence, corrective_action: action || null, reference: reference || null, food_type: foods ? foodType : null, lot_ids: lots.map((l) => l.id), ...(doneAt && untimed ? { recorded_at: new Date(doneAt).toISOString() } : {}) }
+      const common = { ...where, comment: comment || null, evidence_path: evidence, corrective_action: action || null, reference: reference || null, food_type: foods ? foodType : null, lot_ids: lots.map((l) => l.id), ...(doneAt && doneAtChanged && untimed ? { recorded_at: new Date(doneAt).toISOString() } : {}) }
       const body = { equipment_id: Number(equipmentId), start_reading_id: prefill?.startReadingId ?? null, probe_id: chosenProbe?.id ?? null }
       if (prefill?.retestOf) {
         await api('/monitoring/readings', { body: { equipment_id: Number(equipmentId), schedule_id: Number(scheduleId), ...answerOf(schedule, values[Number(scheduleId)]), retest_of_id: prefill.retestOf, probe_id: chosenProbe?.id ?? null, ...common } })
@@ -222,7 +230,12 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
           const answer = s.value_type === 'signature' || s.value_type === 'image' ? { answer: await uploadFile(blobs[s.id] instanceof File ? (blobs[s.id] as File) : new File([blobs[s.id]], 'signature.png', { type: 'image/png' })) } : answerOf(s, values[s.id])
           readings.push({ schedule_id: s.id, ...answer, ...common, ...(s.phase === 'start' && readyHours ? { ready_after_minutes: Number(readyHours) * 60 } : {}) })
         }
-        await api('/monitoring/readings/batch', { body: { ...body, ...where, readings } })
+        const made = await api<{ id: number }[]>('/monitoring/readings/batch', { body: { ...body, ...where, readings } })
+        const finish = schedules.filter((c) => c.phase === 'finish' && (c.value_type === 'number' || c.value_type === 'yes_no'))
+        if (outAt && outTemp !== '' && timeInCheck && !prefill?.startReadingId && made?.[0] && finish.length > 0) {  // a time out given together with the time in
+          const outs = finish.map((c) => ({ schedule_id: c.id, ...(c.value_type === 'yes_no' ? { value: 1 } : { value: Number(outTemp) }), recorded_at: new Date(outAt).toISOString() }))
+          await api('/monitoring/readings/batch', { body: { equipment_id: Number(equipmentId), start_reading_id: made[0].id, probe_id: chosenProbe?.id ?? null, ...where, readings: outs } })
+        }
       }
     }, anyFail ? 'Failed check recorded - supervisor notified' : cycle.length > 1 ? 'Checks recorded' : 'Check recorded')
     setBusy(false)
@@ -231,6 +244,9 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
       setReference('')
       setLots([])
       setReadyHours('')
+      setDoneAtChanged(false)
+      setOutAt('')
+      setOutTemp('')
       setComment('')
       setAction('')
       setFile(null)
@@ -265,7 +281,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
             </Select>
           </Field>
         )}
-        {schedule && !prefill?.retestOf && !prefill?.startReadingId && !(cycles.length > 1 && cycles.some((c) => !c.time_of_day)) && (
+        {schedule && !untimed && !prefill?.retestOf && !prefill?.startReadingId && !(cycles.length > 1 && cycles.some((c) => !c.time_of_day)) && (
           <div>
             <p className="mb-1 text-sm font-medium">Check</p>
             <p className="flex min-h-10 items-center rounded-md border border-border bg-surface-muted px-3 text-sm font-semibold">{nameOf(schedule)}</p>
@@ -276,7 +292,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
         )}
       </div>
       {selected && !prefill?.retestOf && cycles.length === 0 && <p className="rounded-md bg-surface-muted px-3 py-2 text-sm">Nothing is open for this point right now. Checks open shortly before they are due.</p>}
-      {prefill?.startReadingId && <p className="rounded-md bg-surface-muted px-3 py-2 text-sm">Time out for <span className="font-medium">{prefill.item ?? 'this entry'}</span>. The time out is stamped when you save.</p>}
+      {prefill?.startReadingId && <p className="rounded-md bg-surface-muted px-3 py-2 text-sm">Time out for <span className="font-medium">{prefill.item ?? 'this entry'}</span>. {untimed ? 'Enter the time out below.' : 'The time out is stamped when you save.'}</p>}
       {alreadyDone && <p role="alert" className="rounded-md bg-ok-soft px-3 py-2 text-sm text-ok">This check is already recorded for this time. It is due again at the next scheduled time.</p>}
       <div className="space-y-3">
         {foods && (
@@ -341,12 +357,20 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
           </div>
         )}
         {untimed && (
-          <Field label="Time of this check (leave empty for now)">
-            <Input type="datetime-local" max={new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)} value={doneAt} onChange={(e) => setDoneAt(e.target.value)} />
-            <p className="mt-1 text-xs text-ink-muted">It is recorded at the time you press save. If it was done earlier, because it was busy, enter the real time here.</p>
+          <Field label={prefill?.startReadingId ? 'Time out (date and time)' : 'Time in (date and time)'}>
+            <Input type="datetime-local" required max={nowLocal()} value={doneAt} onChange={(e) => { setDoneAt(e.target.value); setDoneAtChanged(true) }} />
+            <p className="mt-1 text-xs text-ink-muted">Filled with now. Change it if it was done earlier, because it was busy.</p>
           </Field>
         )}
-        {timeInCheck && !prefill?.startReadingId && (
+        {untimed && selected?.kind === 'Defrosting' && timeInCheck && !prefill?.startReadingId && (
+          <div className="space-y-2 rounded-md border border-border p-3">
+            <p className="text-sm font-medium">Time out (optional)</p>
+            <p className="text-xs text-ink-muted">Leave empty while it is still defrosting: it shows as defrosting with the time so far, and you record the time out when it is done.</p>
+            <Field label="Time out (date and time)"><Input type="datetime-local" max={nowLocal()} value={outAt} onChange={(e) => setOutAt(e.target.value)} /></Field>
+            {outAt && <Field label="Core temperature at the time out (C)"><SignedNumberInput required value={outTemp} onChange={setOutTemp} /></Field>}
+          </div>
+        )}
+        {timeInCheck && !untimed && !prefill?.startReadingId && (
           <Field label="Ready after (when its time out is due)">
             <Select value={readyHours} onChange={(e) => setReadyHours(e.target.value)}>
               <option value="">{timeInCheck.max_open_minutes ? `Standard: ${timeInCheck.max_open_minutes / 60} hours` : 'Standard'}</option>

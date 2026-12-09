@@ -485,9 +485,27 @@ def defrosting_now(location_id: int | None = None, user: User = Depends(require(
         stmt = stmt.where(Lot.location_id == location_id)
     lots = list(db.scalars(stmt.limit(100)))
     maps = _maps(db)
-    return {"total": len(lots), "items": [{"id": x.id, "code": x.code, "item": maps["item"].get(x.food_item_id), "location": maps["location"].get(x.location_id),
-                                           "qty": float(x.qty) if x.qty is not None else None, "unit": x.unit, "started_at": iso(x.thawed_at),
-                                           "minutes": max(0, int((now - x.thawed_at).total_seconds() // 60))} for x in lots]}
+    limits: dict[int, dict] = {}
+    items = [{"id": x.id, "code": x.code, "item": maps["item"].get(x.food_item_id), "location": maps["location"].get(x.location_id),
+              "qty": float(x.qty) if x.qty is not None else None, "unit": x.unit, "started_at": iso(x.thawed_at),
+              "minutes": max(0, int((now - x.thawed_at).total_seconds() // 60)),
+              "limits": limits.setdefault(x.location_id, defrost_limits(db, x.location_id))} for x in lots]
+    # time ins typed straight into the Defrosting log for food that is not a lot that is listed above: shown by name
+    from ..services.monitoring import pending_entries
+    allowed = scoped_locations(user, db)
+    points = select(Equipment).where(Equipment.kind == "Defrosting", Equipment.active.is_(True))
+    if allowed is not None:
+        points = points.where(Equipment.location_id.in_(allowed))
+    if location_id is not None:
+        points = points.where(Equipment.location_id == location_id)
+    listed = {x.id for x in lots}
+    entries = []
+    for e in pending_entries(db, list(db.scalars(points)), now):
+        linked = set(db.scalars(select(ReadingLot.lot_id).where(ReadingLot.reading_id == e["start_reading_id"])))
+        if linked & listed:
+            continue
+        entries.append({"start_reading_id": e["start_reading_id"], "item": e["item"], "equipment": e["equipment"], "started_at": e["started_at"], "minutes": e["minutes_open"]})
+    return {"total": len(items) + len(entries), "items": items, "entries": entries}
 
 
 @router.get("")
@@ -957,7 +975,7 @@ def thaw_lot(lot_id: int, body: ThawIn, user: User = Depends(require("lot.split"
     return {**_lot(lot, _maps(db), now), "warnings": warnings, "partial": False, "monitoring": log, "finish": fin}
 
 
-def _finish(db: Session, user: User, lot: Lot, fully: bool, temp_c: Decimal, at: datetime | None, now: datetime) -> dict:
+def _finish(db: Session, user: User, lot: Lot, fully: bool, temp_c: Decimal, at: datetime | None, now: datetime, log: bool = True) -> dict:
     """The time out: fully defrosted and the core temperature, on the lot and in the Defrosting log. `at` is when it really finished, if entered late."""
     when = at or now
     limits = defrost_limits(db, lot.location_id)
@@ -977,8 +995,39 @@ def _finish(db: Session, user: User, lot: Lot, fully: bool, temp_c: Decimal, at:
     detail = f"{said}: core {temp:g} C" + (f". Warning: {'; '.join(warnings)}" if warnings else "")
     db.add(LotEvent(lot_id=lot.id, kind=kind, detail=detail[:300], user_id=user.id, at=when))
     audit(db, user, "lot.defrosted", "lot", lot.id, None, {"temp_c": temp, "fully_defrosted": fully, "complete": complete, "warnings": warnings})
-    log = _log_defrost(db, user, lot, "finish", temp_c, "Defrosting finished, recorded from the lot", at=at) if complete else None
-    return {"warnings": warnings, "completed": complete, "monitoring": log}
+    entry = _log_defrost(db, user, lot, "finish", temp_c, "Defrosting finished, recorded from the lot", at=at) if complete and log else None
+    return {"warnings": warnings, "completed": complete, "monitoring": entry}
+
+
+def defrost_from_log(db: Session, user: User, lots: list[Lot], temp_c: Decimal | None, at: datetime | None) -> None:
+    """A time in recorded in the Defrosting log for a frozen lot also starts that lot's defrosting, so the log and the lot never disagree. A lot that cannot be defrosted (no shelf-life rule, on hold) is left as it is."""
+    now = timeutil.utc_now()
+    when = at or now
+    for lot in lots:
+        if lot.condition != "frozen" or lot.thawed_at is not None or usable(lot, now) or when < lot.created_at:
+            continue
+        tz = db.get(Location, lot.location_id).timezone
+        try:
+            use_by = use_by_for(db, lot.food_group, "thawed", when, lot.expiry_on, tz, rule_required=True)
+        except LotError:
+            continue
+        if use_by is not None and use_by <= now:
+            continue
+        lot.condition, lot.thawed_at, lot.thawed_by, lot.use_by = "thawed", when, user.id, use_by
+        said = f" at {float(temp_c):g} C" if temp_c is not None else ""
+        db.add(LotEvent(lot_id=lot.id, kind="thaw", detail=f"Defrosting started{said} (Defrosting log); use by {timeutil.local_text(use_by, tz)}"[:300], user_id=user.id, at=when))
+        audit(db, user, "lot.thaw", "lot", lot.id, None, {"use_by": iso(use_by), "temp_c": float(temp_c) if temp_c is not None else None, "from": "defrosting log"})
+
+
+def finish_from_log(db: Session, user: User, lots: list[Lot], temp_c: Decimal | None, at: datetime | None) -> None:
+    """A time out recorded in the Defrosting log finishes the defrosting of the lots it names."""
+    if temp_c is None:
+        return
+    now = timeutil.utc_now()
+    for lot in lots:
+        if lot.thawed_at is None or db.scalar(select(LotEvent.id).where(LotEvent.lot_id == lot.id, LotEvent.kind == "defrosted")):
+            continue
+        _finish(db, user, lot, True, temp_c, at, now, log=False)
 
 
 @router.post("/{lot_id}/defrosted")

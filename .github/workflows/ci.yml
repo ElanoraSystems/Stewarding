@@ -18,6 +18,7 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: backend/requirements.txt
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils  # a test reads the exported PDF's text
       - run: pip install -r requirements.txt
       - run: python -m pytest -q
 
@@ -44,6 +45,7 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: backend/requirements.txt
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils  # a test reads the exported PDF's text
       - run: pip install -r requirements.txt
       - run: python -m pytest -q
       - name: Migrations apply cleanly and match the models

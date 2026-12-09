@@ -1,3 +1,4 @@
+import pytest
 from datetime import timedelta
 from .helpers import MGR, SUP
 from .test_traceability import LOTS, butcher, food, part, receive, rule
@@ -105,7 +106,10 @@ def test_a_good_defrost_finishes_without_warnings_and_the_limits_follow_the_defr
 
 
 def test_the_trace_report_opens_with_the_chain_of_events_in_order(client, login, db, clock, tmp_path):
+    import shutil
     import subprocess
+    if not shutil.which("pdftotext"):
+        pytest.skip("poppler-utils (pdftotext) is not installed")
     m, sup, cook, lot, child = setup(client, login, db)
     pdf = client.get(f"{LOTS}/{child['id']}/trace/export", headers=m)
     assert pdf.status_code == 200
@@ -260,3 +264,31 @@ def test_live_and_history_views_keep_used_up_and_discarded_lots_apart(client, lo
     live = {x["id"] for x in client.get(f"{LOTS}?kind=received&status=live&size=50", headers=m).json()["items"]}
     history = {x["id"] for x in client.get(f"{LOTS}?kind=received&status=history&size=50", headers=m).json()["items"]}
     assert other["id"] in history and other["id"] not in live and lot["id"] in live and lot["id"] not in history
+
+
+def test_recording_the_defrosting_log_directly_defrosts_and_finishes_the_lot_too(client, login, db, clock):
+    from .test_two_step_logs import make, checks
+    m, sup, cook, lot, child = setup(client, login, db)
+    point = make(client, m, db, "defrosting")
+    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="LG1", temp_c=-19, qty=12, unit="kg", expiry_on="2026-12-10").json()
+    start = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": point["id"], "readings": [{"schedule_id": c["id"], "value": -20, "lot_ids": [frozen["id"]]} for c in checks(point, "start")]})
+    assert start.status_code == 201, start.text
+    got = client.get(f"{LOTS}/{frozen['id']}", headers=m).json()
+    assert got["lot"]["condition"] == "thawed" and got["lot"]["thawed_at"] and not got["defrost"]["finished_at"]          # the lot follows its log
+    from .test_two_step_logs import finish
+    end = finish(client, m, point, start.json()[0]["id"])
+    assert end.status_code == 201, end.text
+    assert client.get(f"{LOTS}/{frozen['id']}", headers=m).json()["defrost"]["finished_at"]
+
+
+def test_defrosting_now_also_lists_open_log_entries_that_are_not_a_listed_lot(client, login, db, clock):
+    from .test_two_step_logs import make, checks
+    m, sup, cook, lot, child = setup(client, login, db)
+    point = make(client, m, db, "defrosting")
+    named = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": point["id"], "readings": [{"schedule_id": c["id"], "value": -20, "reference": "Prawns, shop-bought"} for c in checks(point, "start")]})
+    assert named.status_code == 201, named.text
+    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="EN1", temp_c=-19, qty=12, unit="kg", expiry_on="2026-12-10").json()
+    client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": point["id"], "readings": [{"schedule_id": c["id"], "value": -20, "lot_ids": [frozen["id"]]} for c in checks(point, "start")]})
+    got = client.get(f"{LOTS}/defrosting", headers=m).json()
+    assert [e["item"] for e in got["entries"]] == ["Prawns, shop-bought"]                           # the lot is listed once, as a lot
+    assert [x["id"] for x in got["items"]] == [frozen["id"]] and "out_max" in got["items"][0]["limits"] and got["total"] == 2

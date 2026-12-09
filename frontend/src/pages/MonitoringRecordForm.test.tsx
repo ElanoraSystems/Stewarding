@@ -73,7 +73,12 @@ describe('MonitoringRecordForm check choice', () => {
     render(<MonitoringRecordForm equipment={[{ ...chiller([timeIn as unknown as ReturnType<typeof check>]), kind: 'Defrosting' }]} prefill={null} onSaved={() => {}} onClearRetest={() => {}} />)
     await user.selectOptions(screen.getByLabelText('Monitoring point'), '1')
     await user.type(screen.getByLabelText('Temperature'), '-20')
-    await user.type(screen.getByLabelText(/Time of this check/), '2026-03-02T08:00')
+    expect(screen.queryByText('Ready after (when its time out is due)')).toBeNull()               // no running clock for defrosting
+    expect(screen.queryByText('Check')).toBeNull()                                                 // the greyed check name is gone
+    const timeField = screen.getByLabelText(/Time in \(date and time\)/) as HTMLInputElement
+    expect(timeField.value).not.toBe('')                                                              // filled with now
+    await user.clear(timeField)
+    await user.type(timeField, '2026-03-02T08:00')
     await user.click(screen.getByRole('button', { name: 'Record check' }))
     const call = mocks.api.mock.calls.find((c) => String(c[0]).includes('/readings/batch')) as unknown as [string, { body: { readings: { recorded_at: string }[] } }]
     expect(call[1].body.readings[0].recorded_at).toContain('2026-03-02')

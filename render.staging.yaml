@@ -1,0 +1,55 @@
+# A second, separate copy of the stack for trying changes before production (see docs/DEPLOYMENT.md, "Staging").
+# Apply it in Render with New > Blueprint, choosing this file: it does not touch the production blueprint (render.yaml).
+# Everything has its own name, its own database and its own disk. It follows the `staging` branch, so a change reaches
+# staging first and production only after the same commit is merged to main.
+databases:
+  - name: plato-staging-db
+    databaseName: plato_staging
+    user: plato_staging
+    plan: 0.1c-256mb
+    postgresMajorVersion: "16"
+    region: frankfurt
+
+services:
+  - type: pserv
+    name: plato-staging-api
+    runtime: docker
+    region: frankfurt
+    branch: staging
+    plan: 0.5c-512mb
+    dockerfilePath: ./backend/Dockerfile.render
+    dockerContext: ./backend
+    disk:
+      name: uploads
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: STW_DATABASE_URL
+        fromDatabase:
+          name: plato-staging-db
+          property: connectionString
+      - key: STW_SECRET_KEY
+        generateValue: true
+      - key: STW_UPLOAD_DIR
+        value: /data/uploads
+      # push alerts stay off in staging: the keys are left empty so a copy of production data never notifies real phones
+      - key: STW_VAPID_PUBLIC_KEY
+        value: ""
+      - key: STW_VAPID_PRIVATE_KEY
+        value: ""
+
+  - type: web
+    name: plato-staging
+    runtime: docker
+    region: frankfurt
+    branch: staging
+    plan: 0.5c-512mb
+    dockerfilePath: ./frontend/Dockerfile.render
+    dockerContext: ./frontend
+    healthCheckPath: /
+    envVars:
+      - key: BACKEND_ADDR
+        fromService:
+          type: pserv
+          name: plato-staging-api
+          property: hostport
