@@ -69,7 +69,7 @@ export function LotsTab({ kind }: { kind: 'received' | 'portion' }) {
         </label>
       </div>
       <div role="group" aria-label="Storage" className="flex flex-wrap gap-2">
-        {[['', 'All'], ['chilled', 'Chilled'], ['frozen', 'Frozen'], ['thawed', 'Thawed']].map(([key, text]) => (
+        {[['', 'All'], ['chilled', 'Chilled'], ['frozen', 'Frozen'], ['thawed', 'Defrosted']].map(([key, text]) => (
           <button key={key} type="button" aria-pressed={storage === key} onClick={() => { setStorage(key); setPage(1) }}
             className={`min-h-10 rounded-full border px-4 text-sm font-medium ${storage === key ? 'border-brand bg-brand-soft text-brand-deep' : 'border-border bg-surface text-ink-muted hover:bg-surface-muted'}`}>{text}</button>
         ))}

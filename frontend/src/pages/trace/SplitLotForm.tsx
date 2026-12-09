@@ -139,7 +139,7 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
                 </Field>
                 <Field label="Stored as">
                   <Select value={thawed ? 'thawed' : p.condition} disabled={thawed} onChange={(e) => patch(i, { condition: e.target.value })}>
-                    {thawed ? <option value="thawed">Thawed</option> : RECEIVED_CONDITIONS.map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+                    {thawed ? <option value="thawed">Defrosted</option> : RECEIVED_CONDITIONS.map(([key, text]) => <option key={key} value={key}>{text}</option>)}
                   </Select>
                 </Field>
               </div>
@@ -188,8 +188,8 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
       {stillFrozen && (
         <div role="alert" className="space-y-2 rounded-lg border border-danger/40 bg-danger-soft p-3 text-sm">
           <p className="flex items-start gap-2 font-semibold text-danger"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> This lot is still recorded as frozen.</p>
-          <p>If it was taken out of the freezer to defrost, stop: open the lot in Received lots and press <strong>Thaw this lot</strong> first. Thawed food cannot be frozen again.</p>
-          {unthawedChilled && <p className="font-semibold text-danger">A frozen lot cannot be cut into chilled portions without being thawed. Thaw it first, or store these portions as frozen.</p>}
+          <p>If it was taken out of the freezer to defrost, stop: open the lot in Received lots and press <strong>Defrost this lot</strong> first. Defrosted food cannot be frozen again.</p>
+          {unthawedChilled && <p className="font-semibold text-danger">A frozen lot cannot be cut into chilled portions without being defrosted. Defrost it first, or store these portions as frozen.</p>}
           {!unthawedChilled && <label className="flex items-center gap-2 font-medium"><input type="checkbox" checked={notThawed} onChange={(e) => setNotThawed(e.target.checked)} /> It was never thawed: it is being cut while still frozen</label>}
         </div>
       )}

@@ -12,7 +12,7 @@ from ..models import Lot, LotLink, ReadingLot, Setting, ShelfLifeRule
 GROUPS = {"poultry": ("Poultry", "POU"), "red_meat": ("Red meat", "RED"), "seafood": ("Seafood", "SEA"),
           "dairy": ("Dairy", "DAI"), "eggs": ("Eggs", "EGG"), "other": ("Other", "OTH")}
 CONDITIONS = {"chilled_raw": "Chilled, raw", "vacuum_chilled": "Vacuum packed, chilled", "frozen": "Frozen",
-              "thawed": "Thawed", "cooked_chilled": "Cooked, chilled"}
+              "thawed": "Defrosted", "cooked_chilled": "Cooked, chilled"}
 STATUSES = ("active", "used_up", "discarded", "on_hold")
 COLD_CHAIN_KEY = "lot.cold_chain"
 COLD_CHAIN_DEFAULTS = {"chilled_raw": 5.0, "vacuum_chilled": 5.0, "frozen": -12.0}

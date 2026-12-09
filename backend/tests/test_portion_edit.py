@@ -150,7 +150,7 @@ def test_manager_can_late_enter_that_a_portion_was_thawed_before_it_was_cut(clie
     portion = client.post(f"{LOTS}/{frozen['id']}/split", headers=cook, json={"parts": [part(condition="frozen", size=200, unit="g", count=2)]}).json()["lots"][0]
     clock.advance(hours=3)
     url = f"{LOTS}/{portion['id']}/portion"
-    base = {"condition": "thawed", "reason": "prawns thawed but not logged"}
+    base = {"condition": "thawed", "reason": "prawns defrosted but not logged"}
     assert client.put(url, headers=m, json=base).status_code == 409                                  # needs the time
     assert client.put(url, headers=m, json={**base, "thawed_at": "2099-01-01T00:00:00Z"}).status_code == 400
     ok = client.put(url, headers=m, json={**base, "thawed_at": timeutil_now_iso()})
@@ -233,7 +233,7 @@ def test_thaw_can_be_entered_late_with_an_optional_time_out_and_a_missed_defrost
     portion = client.post(f"{LOTS}/{other['id']}/split", headers=cook, json={"parts": [part(condition="frozen", size=200, unit="g", count=2)]}).json()["lots"][0]
     clock.advance(hours=1)
     now = timeutil.utc_now()
-    fix = client.put(f"{LOTS}/{portion['id']}/portion", headers=m, json={"condition": "thawed", "reason": "prawns thawed, missed", "thawed_at": iso(now - timedelta(minutes=30)),
+    fix = client.put(f"{LOTS}/{portion['id']}/portion", headers=m, json={"condition": "thawed", "reason": "prawns defrosted, missed", "thawed_at": iso(now - timedelta(minutes=30)),
                                                                            "thaw_temp_c": -18, "defrost_finished_at": iso(now - timedelta(minutes=2)), "defrost_core_temp_c": 2})
     assert fix.status_code == 200, fix.text
     assert fix.json()["notes"] and any("log" in n for n in fix.json()["notes"])

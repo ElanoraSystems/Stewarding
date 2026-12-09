@@ -1,4 +1,4 @@
-"""The migration gives deliveries that came with a supplier expiry that date as their use-by, leaving portions and thawed lots alone."""
+"""The migration gives deliveries that came with a supplier expiry that date as their use-by, leaving portions and defrosted lots alone."""
 import importlib.util
 from datetime import date, datetime
 from pathlib import Path

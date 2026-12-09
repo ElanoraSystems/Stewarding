@@ -27,7 +27,7 @@ describe('defrosting', () => {
     expect(onDone).toHaveBeenCalled()
   })
 
-  it('asks how much is being thawed and sends the amount when it is part of the lot', async () => {
+  it('asks how much is being defrosted and sends the amount when it is part of the lot', async () => {
     const user = userEvent.setup()
     render(<ThawModal lot={lot} limits={limits} left={12} unit="kg" onClose={() => {}} onDone={() => {}} />)
     const boxes = screen.getAllByRole('textbox')

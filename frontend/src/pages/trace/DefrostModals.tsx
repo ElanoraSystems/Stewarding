@@ -43,7 +43,7 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
     let note = ''
     const ok = await run(async () => {
       note = (await api<{ monitoring?: { note: string } | null }>(`/lots/${lot.id}/thaw`, { method: 'POST', body: { temp_c: value, ...(partial ? { qty } : {}), ...(startedAt ? { started_at: new Date(startedAt).toISOString() } : {}), ...(finishedAt ? { finished_at: new Date(finishedAt).toISOString(), core_temp_c: Number(core) } : {}) } }))?.monitoring?.note ?? ''
-    }, partial ? 'Thawed part split off as its own lot: print its label' : 'Lot thawed: reprint its label')
+    }, partial ? 'Defrosted part split off as its own lot: print its label' : 'Lot defrosted: reprint its label')
     if (ok) {
       toast('ok', `${note ? `${note}. ` : ''}Press "Defrosting finished" on the lot when it is fully defrosted`)
       onDone()
@@ -53,16 +53,16 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
 
   return (
     <Modal open onClose={onClose} size="md" title={`Start defrosting ${lot.code}`}
-      description="Record the temperature as defrosting starts. The thawed use-by counts from now, and the lot cannot be frozen again."
+      description="Record the temperature as defrosting starts. The defrosted use-by counts from now, and the lot cannot be frozen again."
       footer={<><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" form="thaw-form" disabled={temp === '' || !Number.isFinite(value) || badAmount || (finishedAt !== '' && (core === '' || !Number.isFinite(Number(core))))}>Start defrosting</Button></>}>
       <form id="thaw-form" onSubmit={save} className="space-y-3">
         {measured && (
-          <Field label={`How much are you thawing? (${unit}), ${left} ${unit} left`}>
+          <Field label={`How much are you defrosting? (${unit}), ${left} ${unit} left`}>
             <input className="h-10 w-full rounded-md border border-border bg-surface px-3 text-sm" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required />
           </Field>
         )}
         {badAmount && <p role="alert" className="text-sm text-danger">Enter an amount above 0 and up to {left} {unit}.</p>}
-        {partial && <p className="text-sm text-muted-foreground">{qty} {unit} is split off as its own thawed lot. The other {Math.round((left! - qty) * 1000) / 1000} {unit} stays frozen.</p>}
+        {partial && <p className="text-sm text-muted-foreground">{qty} {unit} is split off as its own defrosted lot. The other {Math.round((left! - qty) * 1000) / 1000} {unit} stays frozen.</p>}
         <Field label={`Temperature going in (C), frozen is ${limits.in_min} to ${limits.in_max}`}>
           <SignedNumberInput value={temp} onChange={setTemp} required />
         </Field>

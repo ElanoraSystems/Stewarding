@@ -39,7 +39,7 @@ export function EditPortionModal({ lot, onClose, onSaved }: { lot: Lot; onClose:
       <form id="edit-portion-form" onSubmit={save} className="grid gap-3 sm:grid-cols-2">
         <Field label="Storage">
           <Select value={form.condition} disabled={thawed} onChange={(e) => set('condition', e.target.value)}>
-            {thawed ? <option value="thawed">Thawed</option> : ([...RECEIVED_CONDITIONS, ['thawed', 'Thawed earlier (late entry)']] as ReadonlyArray<readonly [string, string]>).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+            {thawed ? <option value="thawed">Defrosted</option> : ([...RECEIVED_CONDITIONS, ['thawed', 'Defrosted earlier (late entry)']] as ReadonlyArray<readonly [string, string]>).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
           </Select>
         </Field>
         {late && (
@@ -48,13 +48,13 @@ export function EditPortionModal({ lot, onClose, onSaved }: { lot: Lot; onClose:
             <Field label="Temperature then (C), if known"><Input type="number" step="any" value={form.thawTemp} onChange={(e) => set('thawTemp', e.target.value)} /></Field>
             <Field label="Time out: when did it finish? (optional)"><Input type="datetime-local" value={form.finishedAt} onChange={(e) => set('finishedAt', e.target.value)} /></Field>
             {form.finishedAt && <Field label="Core temperature at the time out (C)"><Input type="number" step="any" required value={form.coreTemp} onChange={(e) => set('coreTemp', e.target.value)} /></Field>}
-            <p className="text-sm text-muted-foreground">Use this when the portion was thawed but the thaw was never recorded before it was cut. The use-by counts from that time, the entry is marked as a late entry, and with a temperature it is also added to the Defrosting log.</p>
+            <p className="text-sm text-muted-foreground">Use this when the portion was defrosted but the defrosting was never recorded before it was cut. The use-by counts from that time, the entry is marked as a late entry, and with a temperature it is also added to the Defrosting log.</p>
           </div>
         )}
         {form.condition === 'frozen' && (
           <p role="alert" className="flex items-start gap-2 rounded-lg border border-danger/40 bg-danger-soft p-3 text-sm sm:col-span-2">
             <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-hidden />
-            <span><strong className="text-danger">Keep it frozen only if it was never thawed.</strong> Thawed food cannot be frozen again. If it was thawed, close this window and put the portion on hold for a manager.{lot.condition !== 'frozen' && ' You are changing a chilled portion to frozen, which is refreezing.'}</span>
+            <span><strong className="text-danger">Keep it frozen only if it was never defrosted.</strong> Defrosted food cannot be frozen again. If it was defrosted, close this window and put the portion on hold for a manager.{lot.condition !== 'frozen' && ' You are changing a chilled portion to frozen, which is refreezing.'}</span>
           </p>
         )}
         <Field label="Number of portions"><Input type="number" min={1} step={1} value={form.count} onChange={(e) => set('count', e.target.value)} /></Field>

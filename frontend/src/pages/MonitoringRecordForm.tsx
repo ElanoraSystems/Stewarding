@@ -125,6 +125,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
   const [foodType, setFoodType] = useState('')
   const [lots, setLots] = useState<LotChoice[]>([])
   const [readyHours, setReadyHours] = useState('')  // a time in: how long this item takes, empty for the check's standard
+  const [doneAt, setDoneAt] = useState('')  // defrosting and cooling: when it was really done, empty for now
   const [comment, setComment] = useState('')
   const [action, setAction] = useState('')
   const [file, setFile] = useState<File | null>(null)
@@ -164,6 +165,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
   const usesProbe = cycle.some((s) => s.source === 'independent_probe' && s.value_type === 'number')
   const found = useApi<{ id: number; code: string; name: string; status: string }[]>(usesProbe && selected ? `/calibration/probes${qs({ location_id: selected.location_id })}` : null).data
   const probes = Array.isArray(found) ? found : []
+  const untimed = selected?.kind === 'Defrosting' || selected?.kind === 'Cooling'
   const picksBatch = needsLots && !!selected && (selected.kind === 'Reheating' || selected.kind === 'Defrosting')  // food cooked in the kitchen is chosen from the cooling log, not typed again
   const cooked = useApi<Batch[]>(picksBatch && selected ? `/monitoring/batches${qs({ location_id: selected.location_id, days: selected.kind === 'Defrosting' ? 90 : 5 })}` : null).data
   const batches = Array.isArray(cooked) ? cooked : []
@@ -210,7 +212,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
     const ok = await run(async () => {
       const evidence = file ? await uploadFile(file) : null
       const where = me?.geofence_monitoring ? await currentPosition() : {}  // logs are made inside the organization's work area, so the server needs the position
-      const common = { ...where, comment: comment || null, evidence_path: evidence, corrective_action: action || null, reference: reference || null, food_type: foods ? foodType : null, lot_ids: lots.map((l) => l.id) }
+      const common = { ...where, comment: comment || null, evidence_path: evidence, corrective_action: action || null, reference: reference || null, food_type: foods ? foodType : null, lot_ids: lots.map((l) => l.id), ...(doneAt && untimed ? { recorded_at: new Date(doneAt).toISOString() } : {}) }
       const body = { equipment_id: Number(equipmentId), start_reading_id: prefill?.startReadingId ?? null, probe_id: chosenProbe?.id ?? null }
       if (prefill?.retestOf) {
         await api('/monitoring/readings', { body: { equipment_id: Number(equipmentId), schedule_id: Number(scheduleId), ...answerOf(schedule, values[Number(scheduleId)]), retest_of_id: prefill.retestOf, probe_id: chosenProbe?.id ?? null, ...common } })
@@ -337,6 +339,12 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
             <p className="text-sm font-medium">{cycle.find((s) => s.reference_label)?.reference_label ?? 'Batch, lot or product'}</p>
             <LotPicker value={lots} onChange={setLots} allowCustom={{ value: reference, onChange: setReference }} />
           </div>
+        )}
+        {untimed && (
+          <Field label="Time of this check (leave empty for now)">
+            <Input type="datetime-local" max={new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)} value={doneAt} onChange={(e) => setDoneAt(e.target.value)} />
+            <p className="mt-1 text-xs text-ink-muted">It is recorded at the time you press save. If it was done earlier, because it was busy, enter the real time here.</p>
+          </Field>
         )}
         {timeInCheck && !prefill?.startReadingId && (
           <Field label="Ready after (when its time out is due)">
