@@ -366,7 +366,7 @@ class FlowChart(Flowable):
     BOX_W, BOX_H, GAP, ROW_GAP, NO_H = 128, 36, 26, 56, 24  # the gap between rows also holds a decision's "no" box
     PLAIN = (BRAND_SOFT, BRAND)  # an ordinary step; a subclass restyles the chart by replacing PLAIN and TINT
     FONT = 7.5
-    TINT = {"CCP": (colors.HexColor("#fde8e8"), colors.HexColor("#c0392b")), "OPRP": (colors.HexColor("#fff4dc"), colors.HexColor("#b7791f"))}
+    TINT = {"CCP": (colors.HexColor("#fde8e8"), colors.HexColor("#c0392b")), "FAIL": (colors.HexColor("#fde8e8"), colors.HexColor("#c0392b")), "OPRP": (colors.HexColor("#fff4dc"), colors.HexColor("#b7791f"))}
 
     def __init__(self, steps: list[dict], first: int = 1):
         super().__init__()
@@ -605,7 +605,7 @@ def _render(*, title: str, subtitle: str, org: dict | None, meta: list, sections
                     story += [PageBreak(), Paragraph(_esc(f"{sec['title']} (continued)"), st["section"]), Spacer(1, 8), chart_piece]
                 else:
                     story.append(KeepTogether([*head, chart_piece]))  # the heading never sits alone at the foot of a page
-            story += [Spacer(1, 6), Paragraph(_esc("Shaded steps are control steps: red for critical control points (CCP), amber for operational prerequisite programmes (OPRP). A dashed box is a yes/no question: yes carries on to the next step, no follows the box under it."), st["small"])]
+            story += [Spacer(1, 6), Paragraph(_esc(sec.get("flow_note") or "Shaded steps are control steps: red for critical control points (CCP), amber for operational prerequisite programmes (OPRP). A dashed box is a yes/no question: yes carries on to the next step, no follows the box under it."), st["small"])]
             continue
         chart = sec.get("layout") == "chart"
         weights = [(8 if key == "task" else 1) if chart else w for (key, _), w in zip(sec["columns"], _weights(sec))]

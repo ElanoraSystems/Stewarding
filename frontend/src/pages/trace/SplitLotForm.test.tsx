@@ -7,9 +7,9 @@ const mocks = vi.hoisted(() => ({ api: vi.fn(async () => ({ lots: [] })) }))
 vi.mock('@/lib/api', () => ({ api: mocks.api }))
 vi.mock('@/lib/toast', () => ({ useRun: () => async (action: () => Promise<unknown>) => (await action(), true) }))
 vi.mock('@/pages/trace/LabelActions', () => ({ LabelActions: () => null }))
-vi.mock('@/components/LotPicker', () => ({ LotPicker: ({ onChange }: { onChange: (c: unknown[]) => void }) => <button type="button" onClick={() => onChange([{ id: 7 }])}>pick lot</button> }))
+vi.mock('@/components/LotPicker', () => ({ LotPicker: ({ onChange }: { onChange: (c: unknown[]) => void }) => <><button type="button" onClick={() => onChange([{ id: 7 }])}>pick lot</button><button type="button" onClick={() => onChange([{ id: 8 }])}>pick frozen lot</button></> }))
 vi.mock('@/lib/useApi', () => ({
-  useApi: (path: string | null) => ({ reload: vi.fn(), data: path === '/lots/7' ? { lot: { id: 7, item: 'Chicken', condition: 'chilled_raw', food_item_id: 1, expiry_on: '2026-03-10' }, balance: null } : path ? [] : undefined }),
+  useApi: (path: string | null) => ({ reload: vi.fn(), data: path === '/lots/7' ? { lot: { id: 7, item: 'Chicken', condition: 'chilled_raw', food_item_id: 1, expiry_on: '2026-03-10' }, balance: null } : path === '/lots/8' ? { lot: { id: 8, item: 'Prawns', condition: 'frozen', food_item_id: 2, expiry_on: null }, balance: null } : path ? [] : undefined }),
 }))
 
 describe('SplitLotForm temperature and time', () => {
@@ -36,5 +36,19 @@ describe('SplitLotForm temperature and time', () => {
     await user.selectOptions(screen.getByLabelText('Use-by date for these portions'), 'supplier')
     await user.click(screen.getByRole('button', { name: /Create portion lots/ }))
     expect(mocks.api).toHaveBeenCalledWith('/lots/7/split', { body: expect.objectContaining({ parts: [expect.objectContaining({ keep_supplier_date: true })] }) })
+  })
+
+  it('warns when a frozen lot is split, in case it was not thawed, and needs it said that it never was', async () => {
+    const user = userEvent.setup()
+    render(<SplitLotForm onSaved={() => {}} />)
+    await user.click(screen.getByText('pick frozen lot'))
+    expect(screen.getByRole('alert').textContent).toContain('still recorded as frozen')
+    expect(screen.getByRole('alert').textContent).toContain('cannot be cut into chilled portions')   // the default storage is chilled
+    const create = screen.getByRole('button', { name: /Create portion lots/ }) as HTMLButtonElement
+    expect(create.disabled).toBe(true)
+    await user.selectOptions(screen.getByLabelText('Stored as'), 'frozen')
+    expect(create.disabled).toBe(true)
+    await user.click(screen.getByLabelText(/never thawed/))
+    expect(create.disabled).toBe(false)
   })
 })

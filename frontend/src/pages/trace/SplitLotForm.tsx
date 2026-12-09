@@ -1,4 +1,4 @@
-import { Plus, Trash2 } from 'lucide-react'
+import { Plus, Trash2, TriangleAlert } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { LotPicker, type LotChoice } from '@/components/LotPicker'
 import { Button } from '@/components/ui/button'
@@ -36,6 +36,7 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
   const [temp, setTemp] = useState('')
   const [minutesOut, setMinutesOut] = useState('')
   const [made, setMade] = useState<Lot[] | null>(null)
+  const [notThawed, setNotThawed] = useState(false)
   const trace = useApi<Trace>(chosen[0] ? `/lots/${chosen[0].id}` : null).data
   const parent = trace?.lot
   const portionNames = useApi<PortionName[]>('/lots/portion-names').data ?? []
@@ -46,6 +47,8 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
   const over = balance && using ? using.portions + using.waste > balance.left : false
   const chilledPart = parts.some((p) => (thawed ? 'thawed' : p.condition) !== 'frozen')
   const tooWarm = temp !== '' && Number(temp) > 5 && chilledPart  // the usual chilled limit; the server applies the configured one
+  const stillFrozen = parent?.condition === 'frozen'  // recorded as frozen: if it was taken out to defrost, the thaw was missed
+  const unthawedChilled = stillFrozen && parts.some((p) => p.condition !== 'frozen')
   const tooLong = minutesOut !== '' && Number(minutesOut) > 120 && chilledPart
   const patch = (index: number, change: Partial<ReturnType<typeof blank>>) => setParts((all) => all.map((p, n) => (n === index ? { ...p, ...change } : p)))
 
@@ -182,8 +185,16 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
           {tooWarm && 'That is warmer than chilled food should be while portioning. '}{tooLong && 'More than 2 hours out of refrigeration. '}These portions may be put on hold when you save.
         </p>
       )}
+      {stillFrozen && (
+        <div role="alert" className="space-y-2 rounded-lg border border-danger/40 bg-danger-soft p-3 text-sm">
+          <p className="flex items-start gap-2 font-semibold text-danger"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> This lot is still recorded as frozen.</p>
+          <p>If it was taken out of the freezer to defrost, stop: open the lot in Received lots and press <strong>Thaw this lot</strong> first. Thawed food cannot be frozen again.</p>
+          {unthawedChilled && <p className="font-semibold text-danger">A frozen lot cannot be cut into chilled portions without being thawed. Thaw it first, or store these portions as frozen.</p>}
+          {!unthawedChilled && <label className="flex items-center gap-2 font-medium"><input type="checkbox" checked={notThawed} onChange={(e) => setNotThawed(e.target.checked)} /> It was never thawed: it is being cut while still frozen</label>}
+        </div>
+      )}
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={finish} onChange={(e) => setFinish(e.target.checked)} /> Nothing is left of the original pack (mark it used up)</label>
-      <Button type="submit" disabled={chosen.length === 0}>Create portion lots and labels</Button>
+      <Button type="submit" disabled={chosen.length === 0 || unthawedChilled || (stillFrozen && !notThawed)}>Create portion lots and labels</Button>
     </form>
   )
 }

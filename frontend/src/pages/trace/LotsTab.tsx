@@ -12,12 +12,20 @@ import { LotFamily } from '@/pages/trace/LotFamily'
 import { STATUS_LABEL, type Lot } from '@/pages/trace/types'
 
 const SIZE = 15
+const dayKey = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('en-CA') : '')
+const dayHeading = (iso: string) => {
+  const key = dayKey(iso)
+  if (key === dayKey(new Date().toISOString())) return 'Today'
+  if (key === dayKey(new Date(Date.now() - 86400000).toISOString())) return 'Yesterday'
+  return new Date(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+}
 
 /** Deliveries (listed together by food group) or the portion lots cut from them, each on its own tab. */
 export function LotsTab({ kind }: { kind: 'received' | 'portion' }) {
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('')
   const [group, setGroup] = useState('')
+  const [storage, setStorage] = useState('')
   const [supplier, setSupplier] = useState('')
   const [soon, setSoon] = useState(false)
   const [page, setPage] = useState(1)
@@ -33,7 +41,7 @@ export function LotsTab({ kind }: { kind: 'received' | 'portion' }) {
     }
   }, [linked.data, setParams])
   const suppliers = useApi<{ id: number; name: string }[]>('/lots/suppliers')
-  const { data, loading, reload } = useApi<{ total: number; items: Lot[] }>(`/lots${qs({ kind, q: search, status, food_group: group, supplier_id: supplier, expiring_hours: soon ? 48 : '', page, size: SIZE })}`)
+  const { data, loading, reload } = useApi<{ total: number; items: Lot[] }>(`/lots${qs({ kind, storage, q: search, status, food_group: group, supplier_id: supplier, expiring_hours: soon ? 48 : '', page, size: SIZE })}`)
 
   return (
     <div className="space-y-4">
@@ -60,11 +68,17 @@ export function LotsTab({ kind }: { kind: 'received' | 'portion' }) {
           <input type="checkbox" checked={soon} onChange={(e) => { setSoon(e.target.checked); setPage(1) }} /> Use-by within 48 hours
         </label>
       </div>
+      <div role="group" aria-label="Storage" className="flex flex-wrap gap-2">
+        {[['', 'All'], ['chilled', 'Chilled'], ['frozen', 'Frozen'], ['thawed', 'Thawed']].map(([key, text]) => (
+          <button key={key} type="button" aria-pressed={storage === key} onClick={() => { setStorage(key); setPage(1) }}
+            className={`min-h-10 rounded-full border px-4 text-sm font-medium ${storage === key ? 'border-brand bg-brand-soft text-brand-deep' : 'border-border bg-surface text-ink-muted hover:bg-surface-muted'}`}>{text}</button>
+        ))}
+      </div>
       {loading && !data && <Skeleton className="h-32 w-full" />}
       <div className="space-y-4">
         {data?.items.map((l, i) => (
           <div key={l.id} className="space-y-2">
-            {kind === 'received' && l.food_group !== data.items[i - 1]?.food_group && <h3 className="pt-2 text-sm font-semibold uppercase tracking-wide text-ink-muted">{l.group_label}</h3>}
+            {dayKey(l.created_at) !== dayKey(data.items[i - 1]?.created_at) && <h3 className="pt-2 text-sm font-semibold uppercase tracking-wide text-ink-muted">{dayHeading(l.created_at)}{kind === 'received' ? ' - received' : ' - portioned'}</h3>}
             <LotFamily lot={l} onOpen={setOpen} showPortions={false} />
           </div>
         ))}

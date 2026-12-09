@@ -1,3 +1,4 @@
+import { TriangleAlert } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
@@ -38,6 +39,12 @@ export function EditPortionModal({ lot, onClose, onSaved }: { lot: Lot; onClose:
             {thawed ? <option value="thawed">Thawed</option> : RECEIVED_CONDITIONS.map(([key, text]) => <option key={key} value={key}>{text}</option>)}
           </Select>
         </Field>
+        {form.condition === 'frozen' && (
+          <p role="alert" className="flex items-start gap-2 rounded-lg border border-danger/40 bg-danger-soft p-3 text-sm sm:col-span-2">
+            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-hidden />
+            <span><strong className="text-danger">Keep it frozen only if it was never thawed.</strong> Thawed food cannot be frozen again. If it was thawed, close this window and put the portion on hold for a manager.{lot.condition !== 'frozen' && ' You are changing a chilled portion to frozen, which is refreezing.'}</span>
+          </p>
+        )}
         <Field label="Number of portions"><Input type="number" min={1} step={1} value={form.count} onChange={(e) => set('count', e.target.value)} /></Field>
         <Field label="Total quantity"><Input type="number" min={0} step="any" value={form.qty} onChange={(e) => set('qty', e.target.value)} /></Field>
         <Field label="Unit">

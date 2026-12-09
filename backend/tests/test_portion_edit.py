@@ -56,15 +56,15 @@ def test_a_portion_cut_into_further_portions_or_used_up_can_no_longer_be_correct
     assert fix(client, m, other).status_code == 409
 
 
-def test_deliveries_and_portions_are_listed_apart_with_deliveries_together_by_food_group(client, login, db, clock):
+def test_deliveries_and_portions_are_listed_apart_newest_first(client, login, db, clock):
     m, sup, cook, lot, child = setup(client, login, db)
     fish = food(client, m, name="Sea bass", group="seafood")
     rule(client, m, group="seafood", condition="chilled_raw", hours=48)
     receive(client, sup, db, fish, supplier_lot="S1", origin=None)
     got = client.get(f"{LOTS}?kind=received&size=50", headers=m).json()
     assert {x["kind"] for x in got["items"]} == {"received"}
-    groups = [x["food_group"] for x in got["items"]]
-    assert groups == sorted(groups)
+    ids = [x["id"] for x in got["items"]]
+    assert ids == sorted(ids, reverse=True)
     parts = client.get(f"{LOTS}?kind=portion", headers=m).json()
     assert parts["total"] == 1 and parts["items"][0]["id"] == child["id"]
     assert next(x for x in got["items"] if x["id"] == lot["id"])["balance"] is not None
@@ -101,3 +101,25 @@ def test_a_good_defrost_finishes_without_warnings_and_the_limits_follow_the_defr
     assert ok["warnings"] == []
     end = client.post(f"{LOTS}/{frozen['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 4.5}).json()
     assert end["status"] == "on_hold"                                                          # 4.5 is over this point's own 4 degree limit
+
+
+def test_the_trace_report_opens_with_the_chain_of_events_in_order(client, login, db, clock, tmp_path):
+    import subprocess
+    m, sup, cook, lot, child = setup(client, login, db)
+    pdf = client.get(f"{LOTS}/{child['id']}/trace/export", headers=m)
+    assert pdf.status_code == 200
+    path = tmp_path / "t.pdf"
+    path.write_bytes(pdf.content)
+    text = subprocess.run(["pdftotext", "-layout", str(path), "-"], capture_output=True, text=True).stdout
+    assert "Chain of events" in text and "Every event in order" in text
+    assert text.index("Received B2610") < text.index("Portioned B2610")
+    assert text.index("Chain of events") < text.index("Came from")
+
+
+def test_lots_can_be_listed_by_storage_chilled_frozen_or_thawed(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="FZ9", temp_c=-19, expiry_on="2026-12-10").json()
+    assert {x["id"] for x in client.get(f"{LOTS}?kind=received&storage=frozen", headers=m).json()["items"]} == {frozen["id"]}
+    assert {x["id"] for x in client.get(f"{LOTS}?kind=received&storage=chilled", headers=m).json()["items"]} == {lot["id"]}
+    assert {x["id"] for x in client.get(f"{LOTS}?kind=portion&storage=frozen", headers=m).json()["items"]} == {child["id"]}
+    assert client.get(f"{LOTS}?storage=thawed", headers=m).json()["total"] == 0
