@@ -184,3 +184,25 @@ def test_a_frozen_portion_cut_from_a_frozen_lot_is_flagged_as_possible_refreezin
     chilled = receive(client, sup, db, lot["food_item_id"], condition="chilled_raw", supplier_lot="RF2", temp_c=3, expiry_on="2026-03-10").json()
     fresh = client.post(f"{LOTS}/{chilled['id']}/split", headers=cook, json={"temp_c": 3, "parts": [part(condition="frozen", size=200, unit="g", count=1)]}).json()["lots"][0]
     assert fresh["refrozen"] is False                                                             # chilled then frozen once is normal
+
+
+def test_thawing_and_finishing_from_the_lot_also_fill_the_defrosting_log(client, login, db, clock):
+    from app.models import ReadingLot, TemperatureReading
+    m, sup, cook, lot, child = setup(client, login, db)
+    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="DL1", temp_c=-19, qty=12, unit="kg", expiry_on="2026-12-10").json()
+    first = client.post(f"{LOTS}/{frozen['id']}/thaw", headers=cook, json={"temp_c": -20})
+    assert first.json()["monitoring"]["recorded"] is False and "No Defrosting" in first.json()["monitoring"]["note"]    # no point set up: the lot still thaws
+    from .test_two_step_logs import make
+    make(client, m, db, "defrosting")
+    other = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="DL2", temp_c=-19, qty=12, unit="kg", expiry_on="2026-12-10").json()
+    part = client.post(f"{LOTS}/{other['id']}/thaw", headers=cook, json={"temp_c": -20, "qty": 5}).json()
+    assert part["monitoring"]["recorded"] is True, part["monitoring"]
+    start = db.get(TemperatureReading, part["monitoring"]["reading_id"])
+    assert float(start.value) == -20 and start.reference == part["code"]
+    assert db.query(ReadingLot).filter_by(reading_id=start.id, lot_id=part["id"]).count() == 1
+    end = client.post(f"{LOTS}/{part['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3}).json()
+    assert end["monitoring"]["recorded"] is True, end["monitoring"]
+    finish = db.get(TemperatureReading, end["monitoring"]["reading_id"])
+    assert finish.start_reading_id == start.id and float(finish.value) == 3
+    unfinished = client.post(f"{LOTS}/{other['id']}/thaw", headers=cook, json={"temp_c": -20, "qty": 7}).json()
+    assert client.post(f"{LOTS}/{unfinished['id']}/defrosted", headers=cook, json={"fully_defrosted": False, "temp_c": 1}).json()["monitoring"] is None   # not finished: no time out yet

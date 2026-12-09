@@ -36,9 +36,12 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
 
   async function save(event: FormEvent) {
     event.preventDefault()
-    const ok = await run(() => api(`/lots/${lot.id}/thaw`, { method: 'POST', body: partial ? { temp_c: value, qty } : { temp_c: value } }), partial ? 'Thawed part split off as its own lot: print its label' : 'Lot thawed: reprint its label')
+    let note = ''
+    const ok = await run(async () => {
+      note = (await api<{ monitoring?: { note: string } | null }>(`/lots/${lot.id}/thaw`, { method: 'POST', body: partial ? { temp_c: value, qty } : { temp_c: value } }))?.monitoring?.note ?? ''
+    }, partial ? 'Thawed part split off as its own lot: print its label' : 'Lot thawed: reprint its label')
     if (ok) {
-      toast('ok', 'Press "Defrosting finished" on the lot when it is fully defrosted')
+      toast('ok', `${note ? `${note}. ` : ''}Press "Defrosting finished" on the lot when it is fully defrosted`)
       onDone()
       onClose()
     }
@@ -78,10 +81,14 @@ export function DefrostDoneModal({ lot, limits, onClose, onDone }: Props) {
   async function save(event: FormEvent) {
     event.preventDefault()
     let completed = true
+    let note = ''
     const ok = await run(async () => {
-      completed = (await api<{ completed: boolean }>(`/lots/${lot.id}/defrosted`, { method: 'POST', body: { fully_defrosted: full, temp_c: value } })).completed
+      const got = await api<{ completed: boolean; monitoring?: { note: string } | null }>(`/lots/${lot.id}/defrosted`, { method: 'POST', body: { fully_defrosted: full, temp_c: value } })
+      completed = got.completed
+      note = got.monitoring?.note ?? ''
     }, 'Defrost recorded')
     if (ok) {
+      if (note) toast('ok', note)
       if (!completed) toast('ok', 'Not finished yet: check it again when it is fully defrosted')
       onDone()
       onClose()

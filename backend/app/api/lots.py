@@ -810,6 +810,31 @@ def defrost_limits(db: Session, location_id: int) -> dict:
     return limits
 
 
+def _log_defrost(db: Session, user: User, lot: Lot, phase: str, value: Decimal, comment: str) -> dict:
+    """Also writes the matching entry in the location's Defrosting monitoring log (time in on thawing, time out when defrosting is finished), linked to the lot.
+    It never blocks the lot itself: when the log cannot take it (no point set up, a thermometer or scan needed, already recorded) the reason comes back instead."""
+    from .monitoring import ReadingIn, _record
+    point = db.scalar(select(Equipment).where(Equipment.kind == "Defrosting", Equipment.location_id == lot.location_id, Equipment.active.is_(True)).order_by(Equipment.id))
+    sched = point and db.scalar(select(EquipmentSchedule).where(EquipmentSchedule.equipment_id == point.id, EquipmentSchedule.active.is_(True), EquipmentSchedule.phase == phase,
+                                                              EquipmentSchedule.value_type == "number").order_by(EquipmentSchedule.id))
+    if not sched:
+        return {"recorded": False, "note": "No Defrosting monitoring point is set up here, so only the lot record was made"}
+    start_id = None
+    if phase == "finish":
+        start_id = db.scalar(select(TemperatureReading.id).join(ReadingLot, ReadingLot.reading_id == TemperatureReading.id).where(
+            ReadingLot.lot_id == lot.id, TemperatureReading.equipment_id == point.id, TemperatureReading.rejected_at.is_(None),
+            TemperatureReading.schedule_id.in_(select(EquipmentSchedule.id).where(EquipmentSchedule.equipment_id == point.id, EquipmentSchedule.phase == "start"))).order_by(TemperatureReading.id.desc()))
+        if start_id is None:
+            return {"recorded": False, "note": "This lot has no time in entry in the Defrosting log, so only the lot record was made"}
+    try:
+        with db.begin_nested():
+            body = ReadingIn(equipment_id=point.id, schedule_id=sched.id, value=value, lot_ids=[lot.id] if phase == "start" else [], start_reading_id=start_id, comment=comment[:1000])
+            reading = _record(db, user, body)
+        return {"recorded": True, "reading_id": reading.id, "note": f"Also recorded in the {point.name} log"}
+    except HTTPException as exc:
+        return {"recorded": False, "note": f"Not added to the {point.name} log: {exc.detail}"}
+
+
 class ThawIn(BaseModel):
     temp_c: Decimal = Field(ge=-60, le=80)  # the lot's temperature as defrosting starts, as the defrosting log's time in
     qty: Decimal | None = Field(default=None, gt=0, le=1000000)  # how much of the lot is being thawed, in the lot's unit; empty is the whole lot
@@ -863,15 +888,17 @@ def thaw_lot(lot_id: int, body: ThawIn, user: User = Depends(require("lot.split"
         detail = f"Defrosting started at {temp:g} C ({amount:g} {unit} taken from {lot.code}); use by {timeutil.local_text(use_by, tz)}" + (f". Warning: {warnings[0]}" if warnings else "")
         db.add(LotEvent(lot_id=child.id, kind="thaw", detail=detail[:300], user_id=user.id, at=now))
         audit(db, user, "lot.thaw", "lot", lot.id, None, {"child": child.code, "qty": float(amount), "unit": unit, "use_by": iso(use_by), "temp_c": temp, "warnings": warnings})
+        log = _log_defrost(db, user, child, "start", body.temp_c, f"Thawed from the lot: {amount:g} {unit} of {lot.code}")
         db.commit()
-        return {**_lot(child, _maps(db), now), "warnings": warnings, "partial": True, "parent_code": lot.code}
+        return {**_lot(child, _maps(db), now), "warnings": warnings, "partial": True, "parent_code": lot.code, "monitoring": log}
     was = lot.use_by
     lot.condition, lot.thawed_at, lot.thawed_by, lot.use_by = "thawed", now, user.id, use_by
     detail = f"Defrosting started at {temp:g} C; use by {timeutil.local_text(use_by, tz)}" + (f". Warning: {warnings[0]}" if warnings else "")
     db.add(LotEvent(lot_id=lot.id, kind="thaw", detail=detail[:300], user_id=user.id, at=now))
     audit(db, user, "lot.thaw", "lot", lot.id, {"use_by": iso(was)}, {"use_by": iso(use_by), "temp_c": temp, "warnings": warnings})
+    log = _log_defrost(db, user, lot, "start", body.temp_c, "Thawed from the lot")
     db.commit()
-    return {**_lot(lot, _maps(db), now), "warnings": warnings, "partial": False}
+    return {**_lot(lot, _maps(db), now), "warnings": warnings, "partial": False, "monitoring": log}
 
 
 @router.post("/{lot_id}/defrosted")
@@ -900,8 +927,9 @@ def finish_defrosting(lot_id: int, body: DefrostedIn, user: User = Depends(requi
     detail = f"{said}: core {temp:g} C" + (f". Warning: {'; '.join(warnings)}" if warnings else "")
     db.add(LotEvent(lot_id=lot.id, kind=kind, detail=detail[:300], user_id=user.id, at=now))
     audit(db, user, "lot.defrosted", "lot", lot.id, None, {"temp_c": temp, "fully_defrosted": body.fully_defrosted, "complete": complete, "warnings": warnings})
+    log = _log_defrost(db, user, lot, "finish", body.temp_c, "Defrosting finished, recorded from the lot") if complete else None
     db.commit()
-    return {**_lot(lot, _maps(db), now), "warnings": warnings, "completed": complete}
+    return {**_lot(lot, _maps(db), now), "warnings": warnings, "completed": complete, "monitoring": log}
 
 
 @router.post("/{lot_id}/status")
