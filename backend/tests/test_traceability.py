@@ -326,11 +326,11 @@ def test_a_frozen_lot_is_thawed_once_and_its_use_by_follows_the_thawed_rule(clie
     thawed = done.json()
     assert (thawed["condition"], thawed["use_by"], thawed["thawed_at"]) == ("thawed", "2026-03-04T02:05:00Z", "2026-03-02T02:05:00Z")
     again = client.post(thaw, headers=cook, json={"temp_c": -20})
-    assert again.status_code == 409 and "already thawed" in again.json()["detail"]
+    assert again.status_code == 409 and "already defrosted" in again.json()["detail"]
     chilled = receive(client, sup, db, item).json()
     assert "Only a frozen lot" in client.post(f"{LOTS}/{chilled['id']}/thaw", headers=cook, json={"temp_c": -20}).json()["detail"]
     zpl = client.get(f"{LOTS}/labels?ids={lot['id']}&fmt=zpl", headers=cook).text
-    assert "Thawed 02 Mar 2026 06:05" in zpl and "Thawed" in zpl and "USE BY 04 Mar 2026 06:05" in zpl
+    assert "Defrosted 02 Mar 2026 06:05" in zpl and "Defrosted" in zpl and "USE BY 04 Mar 2026 06:05" in zpl
     detail = client.get(f"{LOTS}/{lot['id']}", headers=m).json()
     assert any(e["kind"] == "thaw" and "Defrosting started at -20 C; use by" in e["detail"] for e in detail["events"])
     assert db.scalar(select(AuditLog).where(AuditLog.action == "lot.thaw")) is not None
@@ -353,7 +353,7 @@ def test_thawed_food_can_only_be_portioned_as_thawed_and_frozen_food_must_be_tha
     rule(client, m, condition="vacuum_chilled", hours=96)
     lot = receive(client, sup, db, item, condition="frozen", temp_c=-18, expiry_on="2026-04-30").json()
     too_soon = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(condition="thawed")]})
-    assert too_soon.status_code == 409 and "Thaw the lot first" in too_soon.json()["detail"]
+    assert too_soon.status_code == 409 and "Defrost the lot first" in too_soon.json()["detail"]
     client.post(f"{LOTS}/{lot['id']}/thaw", headers=cook, json={"temp_c": -20})
     refrozen = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(condition="vacuum_chilled")]})
     assert refrozen.status_code == 409 and "cannot be frozen or re-stored" in refrozen.json()["detail"]
@@ -481,14 +481,14 @@ def test_a_lot_timeline_follows_it_through_thaw_defrost_cooling_and_reheating(cl
         {"schedule_id": c["id"], "value": 80} for c in checks(reheating, "finish")]})
     assert done.status_code == 201
     line = client.get(f"{LOTS}/{lot['id']}", headers=m).json()["timeline"]
-    assert [i["title"] for i in line] == ["Received", "Thawed", "Time in", "Time out", "Time out", "Time in", "Within 2 hours", "In storage within 4 hours", "Out of refrigeration", "Core temperature after reheating"]
+    assert [i["title"] for i in line] == ["Received", "Defrosting started", "Time in", "Time out", "Time out", "Time in", "Within 2 hours", "In storage within 4 hours", "Out of refrigeration", "Core temperature after reheating"]
     assert [i["at"] for i in line] == sorted(i["at"] for i in line)
     assert {i["lot_code"] for i in line} == {lot["code"]} and {i["tone"] for i in line[2:]} == {"ok"}
     assert [i["detail"].split(":")[0] for i in line[2:]] == [defrost["name"]] * 3 + [cooling["name"]] * 3 + [reheating["name"]] * 2
     clock.advance(hours=1)
     child = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(condition="thawed")]}).json()["lots"][0]
     from_child = [i["title"] for i in client.get(f"{LOTS}/{child['id']}", headers=m).json()["timeline"]]
-    assert from_child[:2] == ["Received", "Thawed"] and from_child[-2:] == ["Split", "Portioned"] and len(from_child) == 12
+    assert from_child[:2] == ["Received", "Defrosting started"] and from_child[-2:] == ["Split", "Portioned"] and len(from_child) == 12
 
 
 def test_a_cut_takes_a_size_and_a_count_and_works_out_its_total_and_the_waste(client, login, db, clock):

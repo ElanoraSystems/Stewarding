@@ -102,11 +102,12 @@ export function LotDetailModal({ initialId, onClose, onChanged }: Props) {
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone={STATUS_TONE[lot.status]}>{STATUS_LABEL[lot.status]}</Badge>
             {lot.past_use_by && lot.status === 'active' && <Badge tone="critical">Past use-by</Badge>}
+            {lot.refrozen && <Badge tone="warn">Possible refreeze</Badge>}
             <span className="text-lg font-semibold">{lot.item}</span>
           </div>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-4">
             <Fact label="Type">{lot.kind === 'portion' ? 'Portions' : 'Delivery'}</Fact>
-            <Fact label="Storage">{lot.condition_label}{lot.thawed_at ? ` (thawed ${fmtDateTime(lot.thawed_at)})` : ''}</Fact>
+            <Fact label="Storage">{lot.condition_label}{lot.thawed_at ? ` (defrosted ${fmtDateTime(lot.thawed_at)})` : ''}</Fact>
             <Fact label="Supplier">{lot.supplier}</Fact>
             <Fact label="Supplier lot">{lot.supplier_lot}</Fact>
             <Fact label="Produced">{lot.produced_on ? fmtDate(lot.produced_on) : ''}</Fact>
@@ -145,7 +146,7 @@ export function LotDetailModal({ initialId, onClose, onChanged }: Props) {
           {(can('lot.split') || can('lot.manage')) && (
             <div className="flex flex-wrap items-end gap-2">
               <Input aria-label="Reason" placeholder="Reason (needed to discard or hold)" className="max-w-xs" value={note} onChange={(e) => setNote(e.target.value)} />
-              {can('lot.split') && lot.status === 'active' && lot.condition === 'frozen' && <Button type="button" onClick={() => setThawing('start')}>Thaw this lot</Button>}
+              {can('lot.split') && lot.status === 'active' && lot.condition === 'frozen' && <Button type="button" onClick={() => setThawing('start')}>Defrost this lot</Button>}
               {can('lot.split') && lot.status === 'active' && lot.thawed_at && !data.defrost?.finished_at && <Button type="button" onClick={() => setThawing('finish')}>Defrosting finished</Button>}
               {lot.status === 'active' && <Button type="button" variant="outline" onClick={() => change('used_up')}>Mark used up</Button>}
               {lot.status === 'active' && <Button type="button" variant="outline" onClick={() => change('discarded')}>Discard</Button>}

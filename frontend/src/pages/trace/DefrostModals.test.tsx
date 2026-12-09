@@ -27,7 +27,7 @@ describe('defrosting', () => {
     expect(onDone).toHaveBeenCalled()
   })
 
-  it('asks how much is being thawed and sends the amount when it is part of the lot', async () => {
+  it('asks how much is being defrosted and sends the amount when it is part of the lot', async () => {
     const user = userEvent.setup()
     render(<ThawModal lot={lot} limits={limits} left={12} unit="kg" onClose={() => {}} onDone={() => {}} />)
     const boxes = screen.getAllByRole('textbox')
@@ -36,6 +36,20 @@ describe('defrosting', () => {
     await user.type(boxes[1], '-20')
     await user.click(screen.getByRole('button', { name: 'Start defrosting' }))
     expect(mocks.api).toHaveBeenCalledWith('/lots/5/thaw', { method: 'POST', body: { temp_c: -20, qty: 6 } })
+  })
+
+  it('can enter an earlier time in and an already finished time out with its core temperature', async () => {
+    const user = userEvent.setup()
+    render(<ThawModal lot={lot} limits={limits} onClose={() => {}} onDone={() => {}} />)
+    await user.type(screen.getByRole('textbox'), '-20')
+    await user.type(screen.getByLabelText('Time in (leave empty for now)'), '2026-03-02T08:00')
+    await user.type(screen.getByLabelText('Time out, only if it has already finished (optional)'), '2026-03-02T09:00')
+    const start = screen.getByRole('button', { name: 'Start defrosting' }) as HTMLButtonElement
+    expect(start.disabled).toBe(true)
+    const boxes = screen.getAllByRole('textbox')
+    await user.type(boxes[boxes.length - 1], '3')
+    await user.click(start)
+    expect(mocks.api).toHaveBeenCalledWith('/lots/5/thaw', { method: 'POST', body: expect.objectContaining({ temp_c: -20, core_temp_c: 3, started_at: expect.any(String), finished_at: expect.any(String) }) })
   })
 
   it('records fully defrosted with the core temperature and warns when too warm', async () => {

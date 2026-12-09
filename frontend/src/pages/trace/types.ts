@@ -17,6 +17,7 @@ export interface Lot {
   expiry_on: string | null
   use_by: string | null
   past_use_by: boolean
+  refrozen?: boolean
   temp_c: number | null
   qty: number | null
   waste_qty: number | null

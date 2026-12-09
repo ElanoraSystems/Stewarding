@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -23,7 +23,7 @@ from ..services.approvals import record_decision
 from ..services.work_area import enforce_work_area
 from ..services.visibility import hidden_points
 from ..services.monitoring import (CLOSED_ACTIONS, LEVEL_LABEL, warns, may_record, already_recorded, late_minutes_for, closed_until, describe, due_checks, failure_count, food_limits_for, judge, pending_entries,
-                                  resolve_alerts, resolve_chain)
+                                  resolve_alerts, resolve_chain, UNTIMED_KINDS)
 from .equipment import serialize as serialize_equipment
 from .uploads import is_valid_evidence
 
@@ -51,6 +51,7 @@ class ReadingIn(BaseModel):
     start_reading_id: int | None = None
     probe_id: int | None = None  # the thermometer used; it must be in calibration
     ready_after_minutes: int | None = Field(default=None, ge=30, le=20160)  # a time in: this item's own time before the time out is due
+    recorded_at: datetime | None = None  # defrosting and cooling logs only: when it was really done, if it was entered later
     latitude: float | None = Field(default=None, ge=-90, le=90)  # where it was recorded; checked against the work area when one is set
     longitude: float | None = Field(default=None, ge=-180, le=180)
     accuracy: float | None = Field(default=None, ge=0, le=100000)
@@ -76,6 +77,7 @@ class BatchItem(BaseModel):
     evidence_path: str | None = None
     corrective_action: str | None = Field(default=None, max_length=1000)
     ready_after_minutes: int | None = Field(default=None, ge=30, le=20160)
+    recorded_at: datetime | None = None
 
 
 class BatchIn(BaseModel):
@@ -247,7 +249,8 @@ def _lots_used(db: Session, user: User, sched: EquipmentSchedule, body: ReadingI
     return [found[i] for i in dict.fromkeys(body.lot_ids)]
 
 
-def _record(db: Session, user: User, body: ReadingIn) -> TemperatureReading:
+def _record(db: Session, user: User, body: ReadingIn, at: datetime | None = None) -> TemperatureReading:
+    """`at` backdates the reading, only for entries made from a lot (a defrost logged late); the public endpoints always record now."""
     eq = _equipment_for(db, user, body.equipment_id)
     if not eq.active:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This monitoring point is inactive")
@@ -270,6 +273,16 @@ def _record(db: Session, user: User, body: ReadingIn) -> TemperatureReading:
     except ValueError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{sched.stage}: {exc}") from None
     start = _entry_started(db, eq, sched, body.start_reading_id)
+    if body.recorded_at is not None:  # entered later than it was done: only for logs with no running clock
+        if eq.kind not in UNTIMED_KINDS:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Only defrosting and cooling entries can be given an earlier time")
+        moment = body.recorded_at.astimezone(timezone.utc).replace(tzinfo=None) if body.recorded_at.tzinfo else body.recorded_at
+        now_utc = timeutil.utc_now()
+        if moment > now_utc + timedelta(minutes=2):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "The time cannot be in the future")
+        if moment < now_utc - timedelta(days=7) or (start is not None and moment < start.recorded_at):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "The time must be within the last 7 days and after the time in")
+        at = moment
     lots = _lots_used(db, user, sched, body, start)
     reference = ", ".join(lot.code for lot in lots)[:120] if lots else (start.reference if start else (body.reference or "").strip() or None)
     if reference and not lots and sched.phase == "start" and eq.kind == batches.BATCH_KIND and body.retest_of_id is None:
@@ -297,14 +310,14 @@ def _record(db: Session, user: User, body: ReadingIn) -> TemperatureReading:
         if not original_action or original_action.status != "retest_due":
             raise HTTPException(status.HTTP_409_CONFLICT, "Record the corrective action before retesting")
 
-    now = timeutil.utc_now()
+    now = at or timeutil.utc_now()
     reading = TemperatureReading(
         equipment_id=eq.id, schedule_id=sched.id, location_id=eq.location_id, recorded_at=now, stage=sched.stage,
         source=sched.source, parameter=sched.parameter, unit=sched.unit, value_type=sched.value_type, value=value,
         answer=answer, reference=reference, food_type=body.food_type if limits else None, min_limit=limits[0] if limits else sched.min_value, max_limit=limits[1] if limits else sched.max_value, passed=passed, warning=warns(sched, value, passed),
         recorded_by=user.id, comment=body.comment, evidence_path=body.evidence_path, probe_id=probe.id if probe else None, retest_of_id=body.retest_of_id,
         start_reading_id=start.id if start else None, expected_minutes=body.ready_after_minutes if sched.phase == "start" else None,
-        late_minutes=late_minutes_for(db, eq, sched, now) if body.retest_of_id is None else None)
+        late_minutes=late_minutes_for(db, eq, sched, now) if body.retest_of_id is None and at is None else None)
     db.add(reading)
     db.flush()
     db.add_all(ReadingLot(reading_id=reading.id, lot_id=lot.id) for lot in lots)

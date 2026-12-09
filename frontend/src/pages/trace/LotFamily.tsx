@@ -14,6 +14,7 @@ function Facts({ lot }: { lot: Lot }) {
       {lot.supplier && <span>{lot.supplier}{lot.supplier_lot ? `, batch ${lot.supplier_lot}` : ''}</span>}
       <span>Use by {lot.use_by ? fmtDateTime(lot.use_by) : '-'}</span>
       {lot.past_use_by && lot.status === 'active' && <Badge tone="critical">Past use-by</Badge>}
+      {lot.refrozen && <Badge tone="warn">Possible refreeze</Badge>}
       <span>{lot.location}</span>
     </span>
   )

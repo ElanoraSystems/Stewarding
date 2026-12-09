@@ -38,7 +38,7 @@ describe('SplitLotForm temperature and time', () => {
     expect(mocks.api).toHaveBeenCalledWith('/lots/7/split', { body: expect.objectContaining({ parts: [expect.objectContaining({ keep_supplier_date: true })] }) })
   })
 
-  it('warns when a frozen lot is split, in case it was not thawed, and needs it said that it never was', async () => {
+  it('warns when a frozen lot is split, in case it was not defrosted, and needs it said that it never was', async () => {
     const user = userEvent.setup()
     render(<SplitLotForm onSaved={() => {}} />)
     await user.click(screen.getByText('pick frozen lot'))

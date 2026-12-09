@@ -13,7 +13,7 @@ from .reference import user_names
 from .traceability import CONDITIONS, balance, descendants, ancestors
 
 MAX_LOTS = 100
-EVENT_TITLES = {"split": "Split", "thaw": "Thawed", "status": "Status changed"}
+EVENT_TITLES = {"split": "Split", "thaw": "Defrosted", "status": "Status changed"}
 
 
 def _amount(qty: Decimal | float | None, unit: str | None) -> str:
@@ -116,7 +116,7 @@ def lot_groups(db: Session, lot: Lot, scope: set[int] | None) -> tuple[list[dict
         history.append({"_at": e.at, "when": timeutil.local_text(e.at, zones[by_id[e.lot_id].location_id]), "lot": by_id[e.lot_id].code, "what": EVENT_TITLES.get(e.kind, e.kind.capitalize()),
                         "detail": e.detail, "by": names.get(e.user_id, "")})
     history.sort(key=lambda h: (h["_at"], h["what"] != "Received"))
-    groups.append({"title": "Where it went - portions, thawing, holds and discards", "meta": [], "columns": [("when", "When"), ("lot", "Lot"), ("what", "What happened"), ("detail", "Detail"), ("by", "By")],
+    groups.append({"title": "Where it went - portions, defrosting, holds and discards", "meta": [], "columns": [("when", "When"), ("lot", "Lot"), ("what", "What happened"), ("detail", "Detail"), ("by", "By")],
                    "rows": [{k: v for k, v in h.items() if k != "_at"} for h in history], "totals": [("Portion lots", len(forward))]})
     groups.append({"title": "Stock movements", "meta": [], "columns": [("note", "Note")], "totals": [],
                    "rows": [{"note": "Stock transfers and issues are recorded by inventory item, not by lot, so they cannot be traced to this lot. See the Stock Issues and Movements record for the same dates."}]})

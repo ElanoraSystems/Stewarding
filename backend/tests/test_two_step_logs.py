@@ -286,3 +286,22 @@ def test_a_time_in_can_name_the_food_in_words_when_it_was_not_received_as_a_lot(
     assert typed.status_code == 201 and typed.json()[0]["reference"] == "Chicken thighs, 2 trays"
     assert [p["item"] for p in client.get("/api/monitoring/pending", headers=m).json()] == ["Chicken thighs, 2 trays"]
     assert finish(client, m, point, typed.json()[0]["id"]).status_code == 201  # the time out follows it as usual
+
+
+def test_a_defrosting_entry_can_be_given_the_time_it_was_really_done(client, login, db, clock):
+    from datetime import timedelta
+    from app import timeutil
+    from app.models import TemperatureReading
+    m = login(MGR)
+    point = make(client, m, db, "defrosting")
+    lot = make_lot(point["location_id"])
+    clock.advance(hours=3)
+    now = timeutil.utc_now()
+    iso = lambda t: t.isoformat() + "Z"
+    sched = checks(point, "start")[0]
+    body = {"equipment_id": point["id"], "schedule_id": sched["id"], "value": -20, "lot_ids": [lot]}
+    assert client.post("/api/monitoring/readings", headers=m, json={**body, "recorded_at": iso(now + timedelta(hours=1))}).status_code == 400   # not the future
+    assert client.post("/api/monitoring/readings", headers=m, json={**body, "recorded_at": iso(now - timedelta(days=9))}).status_code == 400    # not long ago
+    ok = client.post("/api/monitoring/readings", headers=m, json={**body, "recorded_at": iso(now - timedelta(hours=2))})
+    assert ok.status_code == 201, ok.text
+    assert db.get(TemperatureReading, ok.json()["id"]).recorded_at == now - timedelta(hours=2)

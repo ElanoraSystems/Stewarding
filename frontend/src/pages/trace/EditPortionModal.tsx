@@ -15,7 +15,7 @@ const QTY_UNITS = ['kg', 'g', 'l', 'ml', 'pcs']
 export function EditPortionModal({ lot, onClose, onSaved }: { lot: Lot; onClose: () => void; onSaved: () => void }) {
   const run = useRun()
   const thawed = lot.condition === 'thawed'
-  const [form, setForm] = useState({ condition: lot.condition, qty: lot.qty != null ? String(lot.qty) : '', unit: lot.unit ?? '', count: lot.pack_count != null ? String(lot.pack_count) : '', note: lot.note ?? '', reason: '', thawedAt: '' })
+  const [form, setForm] = useState({ condition: lot.condition, qty: lot.qty != null ? String(lot.qty) : '', unit: lot.unit ?? '', count: lot.pack_count != null ? String(lot.pack_count) : '', note: lot.note ?? '', reason: '', thawedAt: '', thawTemp: '', finishedAt: '', coreTemp: '' })
   const late = !thawed && form.condition === 'thawed'
   const set = (key: keyof typeof form, value: string) => setForm((f) => ({ ...f, [key]: value }))
 
@@ -24,7 +24,8 @@ export function EditPortionModal({ lot, onClose, onSaved }: { lot: Lot; onClose:
     const ok = await run(() => api(`/lots/${lot.id}/portion`, { method: 'PUT', body: {
       condition: form.condition, qty: form.qty !== '' ? Number(form.qty) : null, unit: form.unit || null,
       pack_count: form.count !== '' ? Number(form.count) : null, note: form.note || null, reason: form.reason,
-      ...(late ? { thawed_at: new Date(form.thawedAt).toISOString() } : {}),
+      ...(late ? { thawed_at: new Date(form.thawedAt).toISOString(), ...(form.thawTemp !== '' ? { thaw_temp_c: Number(form.thawTemp) } : {}),
+        ...(form.finishedAt ? { defrost_finished_at: new Date(form.finishedAt).toISOString(), defrost_core_temp_c: Number(form.coreTemp) } : {}) } : {}),
     } }), 'Portion corrected. Reprint its label')
     if (ok) {
       onSaved()
@@ -34,23 +35,26 @@ export function EditPortionModal({ lot, onClose, onSaved }: { lot: Lot; onClose:
 
   return (
     <Modal open onClose={onClose} size="lg" title={`Correct portion ${lot.code}`} description="Fix a mistake made when the lot was portioned. The use-by date is worked out again from the shelf life for the new storage, and never goes past the delivery's."
-      footer={<><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" form="edit-portion-form" disabled={form.reason.trim().length < 3 || (late && !form.thawedAt)}>Save correction</Button></>}>
+      footer={<><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" form="edit-portion-form" disabled={form.reason.trim().length < 3 || (late && (!form.thawedAt || (form.finishedAt !== '' && form.coreTemp === '')))}>Save correction</Button></>}>
       <form id="edit-portion-form" onSubmit={save} className="grid gap-3 sm:grid-cols-2">
         <Field label="Storage">
           <Select value={form.condition} disabled={thawed} onChange={(e) => set('condition', e.target.value)}>
-            {thawed ? <option value="thawed">Thawed</option> : ([...RECEIVED_CONDITIONS, ['thawed', 'Thawed earlier (late entry)']] as ReadonlyArray<readonly [string, string]>).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+            {thawed ? <option value="thawed">Defrosted</option> : ([...RECEIVED_CONDITIONS, ['thawed', 'Defrosted earlier (late entry)']] as ReadonlyArray<readonly [string, string]>).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
           </Select>
         </Field>
         {late && (
           <div className="sm:col-span-2 space-y-2">
-            <Field label="When was it thawed?"><Input type="datetime-local" required value={form.thawedAt} onChange={(e) => set('thawedAt', e.target.value)} /></Field>
-            <p className="text-sm text-muted-foreground">Use this when the portion was thawed but the thaw was never recorded before it was cut. The use-by counts from that time and the entry is marked as a late entry.</p>
+            <Field label="Time in: when did defrosting start?"><Input type="datetime-local" required value={form.thawedAt} onChange={(e) => set('thawedAt', e.target.value)} /></Field>
+            <Field label="Temperature then (C), if known"><Input type="number" step="any" value={form.thawTemp} onChange={(e) => set('thawTemp', e.target.value)} /></Field>
+            <Field label="Time out: when did it finish? (optional)"><Input type="datetime-local" value={form.finishedAt} onChange={(e) => set('finishedAt', e.target.value)} /></Field>
+            {form.finishedAt && <Field label="Core temperature at the time out (C)"><Input type="number" step="any" required value={form.coreTemp} onChange={(e) => set('coreTemp', e.target.value)} /></Field>}
+            <p className="text-sm text-muted-foreground">Use this when the portion was defrosted but the defrosting was never recorded before it was cut. The use-by counts from that time, the entry is marked as a late entry, and with a temperature it is also added to the Defrosting log.</p>
           </div>
         )}
         {form.condition === 'frozen' && (
           <p role="alert" className="flex items-start gap-2 rounded-lg border border-danger/40 bg-danger-soft p-3 text-sm sm:col-span-2">
             <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-hidden />
-            <span><strong className="text-danger">Keep it frozen only if it was never thawed.</strong> Thawed food cannot be frozen again. If it was thawed, close this window and put the portion on hold for a manager.{lot.condition !== 'frozen' && ' You are changing a chilled portion to frozen, which is refreezing.'}</span>
+            <span><strong className="text-danger">Keep it frozen only if it was never defrosted.</strong> Defrosted food cannot be frozen again. If it was defrosted, close this window and put the portion on hold for a manager.{lot.condition !== 'frozen' && ' You are changing a chilled portion to frozen, which is refreezing.'}</span>
           </p>
         )}
         <Field label="Number of portions"><Input type="number" min={1} step={1} value={form.count} onChange={(e) => set('count', e.target.value)} /></Field>
