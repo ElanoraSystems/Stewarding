@@ -379,3 +379,17 @@ def test_chilled_food_frozen_in_house_follows_the_frozen_shelf_life_not_the_supp
     assert delta(kept) < 1440 and kept["use_by_limited"] is True                                   # unless the supplier's date is asked for
     later = client.put(f"{LOTS}/{frozen['id']}/portion", headers=m, json={"condition": "frozen", "reason": "check"})
     assert later.status_code == 200 and delta(later.json()) == 1440                                # a correction keeps the frozen shelf life
+
+
+def test_a_hand_set_use_by_on_a_freshly_frozen_portion_cannot_pass_the_frozen_shelf_life(client, login, db, clock):
+    from datetime import timedelta
+    from app import timeutil
+    m, sup, cook, lot, child = setup(client, login, db)
+    rule(client, m, group="seafood", condition="frozen", hours=1440)
+    fish = food(client, m, name="Salmon 2", group="seafood")
+    chilled = receive(client, sup, db, fish, condition="chilled_raw", supplier_lot="SA2", temp_c=3, qty=10, unit="kg", expiry_on="2026-03-04").json()
+    frozen = client.post(f"{LOTS}/{chilled['id']}/split", headers=cook, json={"temp_c": 3, "parts": [part(condition="frozen", size=200, unit="g", count=1)]}).json()["lots"][0]
+    url = f"{LOTS}/{frozen['id']}/portion"
+    base = {"condition": "frozen", "reason": "checking"}
+    assert client.put(url, headers=m, json={**base, "use_by": (timeutil.utc_now() + timedelta(days=90)).isoformat() + "Z"}).status_code == 400   # past the frozen shelf life
+    assert client.put(url, headers=m, json={**base, "use_by": (timeutil.utc_now() + timedelta(days=30)).isoformat() + "Z"}).status_code == 200

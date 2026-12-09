@@ -746,7 +746,7 @@ def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require(
     by_hand = body.use_by is not None
     if by_hand:  # a manager sets the date: it may shorten it, never reach past the supplier's date or the parent's use-by
         use_by_hand = _naive_utc(body.use_by)
-        candidates = [] if freezing else [x for x in (parent.use_by if parent else None, expiry_end(expiry, tz) if expiry else None) if x]
+        candidates = [use_by] if freezing else [x for x in (parent.use_by if parent else None, expiry_end(expiry, tz) if expiry else None) if x]  # frozen from chilled: the frozen shelf life is the ceiling
         ceiling = min(candidates) if candidates else None
         if ceiling is not None and use_by_hand > ceiling:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, f"The use-by cannot be later than {timeutil.local_text(ceiling, tz)}, the earlier of the supplier's date and the lot it was cut from")
