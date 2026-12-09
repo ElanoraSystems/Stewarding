@@ -36,6 +36,7 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
   const [temp, setTemp] = useState('')
   const [minutesOut, setMinutesOut] = useState('')
   const [made, setMade] = useState<Lot[] | null>(null)
+  const [warnings, setWarnings] = useState<string[]>([])  // for example: defrosting of this lot is not finished yet
   const [notThawed, setNotThawed] = useState(false)
   const trace = useApi<Trace>(chosen[0] ? `/lots/${chosen[0].id}` : null).data
   const parent = trace?.lot
@@ -55,8 +56,9 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
   async function save(event: FormEvent) {
     event.preventDefault()
     let lots: Lot[] = []
+    let notes: string[] = []
     const ok = await run(async () => {
-      const result = await api<{ lots: Lot[] }>(`/lots/${chosen[0].id}/split`, { body: {
+      const result = await api<{ lots: Lot[]; warnings?: string[] }>(`/lots/${chosen[0].id}/split`, { body: {
         finish_parent: finish,
         temp_c: temp !== '' ? Number(temp) : null, minutes_out: minutesOut !== '' ? Number(minutesOut) : null,
         parts: parts.map((p) => ({
@@ -67,9 +69,11 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
         })),
       } })
       lots = result.lots
+      notes = result.warnings ?? []
     }, 'Portion lots created')
     if (ok) {
       setMade(lots)
+      setWarnings(notes)
       onSaved()
     }
   }
@@ -77,6 +81,7 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
   if (made) {
     return (
       <div className="space-y-4 rounded-xl border border-border bg-surface p-5">
+        {warnings.map((w) => <p key={w} role="alert" className="rounded-lg border border-warn/30 bg-warn/10 p-3 text-sm font-medium text-warn">{w}</p>)}
         {made.some((l) => l.status === 'on_hold') && (
           <p role="alert" className="rounded-lg bg-danger-soft p-3 text-sm font-semibold text-danger">
             Some portions were cut too warm or after too long out of refrigeration and are on hold. Keep them apart and do not use them until a manager releases them.
@@ -91,7 +96,7 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
           ))}
         </ul>
         <LabelActions ids={made.map((l) => l.id)} packs={made.reduce((n, l) => n + (l.pack_count ?? 0), 0)} />
-        <Button type="button" variant="outline" onClick={() => { setMade(null); setChosen([]); setParts([blank()]); setFinish(false); setTemp(''); setMinutesOut('') }}>Split another lot</Button>
+        <Button type="button" variant="outline" onClick={() => { setMade(null); setWarnings([]); setChosen([]); setParts([blank()]); setFinish(false); setTemp(''); setMinutesOut('') }}>Split another lot</Button>
       </div>
     )
   }

@@ -751,6 +751,8 @@ def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require(
     parent = db.scalar(select(Lot).join(LotLink, LotLink.parent_id == Lot.id).where(LotLink.child_id == lot.id))
     if parent and parent.condition == "thawed" and body.condition != "thawed":
         raise HTTPException(status.HTTP_409_CONFLICT, "Defrosted food keeps only on its defrosted shelf life and cannot be frozen or re-stored")
+    if parent and parent.condition == "frozen" and body.condition not in ("frozen", "thawed"):
+        raise HTTPException(status.HTTP_409_CONFLICT, f"{parent.code} is frozen and has no defrosting record, so this portion cannot be chilled. Record the defrosting time in and time out on {parent.code} first")
     late = None
     if body.condition == "thawed" and not (parent and parent.condition == "thawed") and lot.condition != "thawed":
         if body.thawed_at is None:
@@ -864,6 +866,8 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
             raise HTTPException(status.HTTP_409_CONFLICT, "Defrosted food keeps only on its defrosted shelf life and cannot be frozen or re-stored; portion it as defrosted")
         if part.condition == "thawed" and parent.condition != "thawed":
             raise HTTPException(status.HTTP_409_CONFLICT, "Defrost the lot first, then portion it")
+        if parent.condition == "frozen" and part.condition != "frozen":
+            raise HTTPException(status.HTTP_409_CONFLICT, "This lot is frozen. Record the defrosting time in and time out first (open the lot and press Defrost this lot), or store these portions as frozen")
         # chilled food frozen in-house starts again on the in-house frozen shelf life: the supplier's chilled date no longer limits it (unless the supplier's date is asked for)
         freezing = part.condition == "frozen" and parent.condition in ("chilled_raw", "vacuum_chilled") and not part.keep_supplier_date
         try:
@@ -931,7 +935,10 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
                                                           "held": [c.code for c in held]})
     db.commit()
     maps = _maps(db)
-    return {"parent": _lot(parent, maps, now), "lots": [_lot(c, maps, now) for c in made]}
+    warnings = []
+    if parent.condition == "thawed" and parent.thawed_at and not db.scalar(select(LotEvent.id).where(LotEvent.lot_id == parent.id, LotEvent.kind == "defrosted")):
+        warnings.append(f"Defrosting of {parent.code} is not finished yet. Record the time out in the Defrosting log or on the lot")
+    return {"parent": _lot(parent, maps, now), "lots": [_lot(c, maps, now) for c in made], "warnings": warnings}
 
 
 DEFROST_DEFAULTS = {"in_min": -40.0, "in_max": -18.0, "out_min": 0.0, "out_max": 5.0}  # the Defrosting log template's own limits
