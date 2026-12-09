@@ -76,7 +76,7 @@ Notes:
 1. Create the branch once: `git push origin main:staging`. After that, push or merge the change you want to try to `staging`, test it, then merge the same change to `main`.
 2. In Render choose **New > Blueprint**, pick the repository, and set the **Blueprint file path** to `render.staging.yaml`.
 3. Staging must have **its own database**. Do not point it at production's: a new version runs its migrations on startup, and a test (or a half-finished migration) would change or damage the live data.
-4. To test with real data, copy production into the staging database. Get the external connection strings of both databases from the Render dashboard (the staging one is only reachable from your computer if its access list allows your address), then:
+4. To test with real data, copy production into the staging database with `scripts/copy_prod_to_staging.sh` (set `PROD_DATABASE_URL` and `STAGING_DATABASE_URL` to the two External Database URLs, suspend `plato-staging-api` first). It refuses to run if the two addresses are the same or the staging database name does not contain `staging`, asks you to type `replace staging`, and only reads production. The manual commands it runs are: Get the external connection strings of both databases from the Render dashboard (the staging one is only reachable from your computer if its access list allows your address), then:
    ```bash
    pg_dump --format=custom --no-owner --no-acl "$PROD_DATABASE_URL" -f plato-prod.dump
    pg_restore --clean --if-exists --no-owner --no-acl -d "$STAGING_DATABASE_URL" plato-prod.dump

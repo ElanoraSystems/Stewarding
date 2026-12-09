@@ -8,3 +8,6 @@ node_modules/
 dist/
 .DS_Store
 uploads/
+
+# database backups made by scripts/copy_prod_to_staging.sh hold real data
+*.dump
