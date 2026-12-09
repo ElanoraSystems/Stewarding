@@ -5,6 +5,7 @@ import { greeting, HeroCard } from '@/components/HeroCard'
 import { LocationSelect } from '@/components/LocationSelect'
 import { BarList, ColumnChart, TrendLine } from '@/components/charts'
 import { KpiCard } from '@/components/KpiCard'
+import { DefrostingNow } from '@/pages/DefrostingNow'
 import { CompliancePanel } from '@/pages/CompliancePanel'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -257,6 +258,8 @@ export function ManagerDashboard() {
           </Card>)}
           </section>
       )}
+
+      <DefrostingNow />
 
       {data?.supervisor && (
         <section aria-label="Supervisor actions" className="grid gap-4 lg:grid-cols-2">

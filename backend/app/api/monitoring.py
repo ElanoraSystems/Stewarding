@@ -247,7 +247,8 @@ def _lots_used(db: Session, user: User, sched: EquipmentSchedule, body: ReadingI
     return [found[i] for i in dict.fromkeys(body.lot_ids)]
 
 
-def _record(db: Session, user: User, body: ReadingIn) -> TemperatureReading:
+def _record(db: Session, user: User, body: ReadingIn, at: datetime | None = None) -> TemperatureReading:
+    """`at` backdates the reading, only for entries made from a lot (a thaw logged late); the public endpoints always record now."""
     eq = _equipment_for(db, user, body.equipment_id)
     if not eq.active:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This monitoring point is inactive")
@@ -297,14 +298,14 @@ def _record(db: Session, user: User, body: ReadingIn) -> TemperatureReading:
         if not original_action or original_action.status != "retest_due":
             raise HTTPException(status.HTTP_409_CONFLICT, "Record the corrective action before retesting")
 
-    now = timeutil.utc_now()
+    now = at or timeutil.utc_now()
     reading = TemperatureReading(
         equipment_id=eq.id, schedule_id=sched.id, location_id=eq.location_id, recorded_at=now, stage=sched.stage,
         source=sched.source, parameter=sched.parameter, unit=sched.unit, value_type=sched.value_type, value=value,
         answer=answer, reference=reference, food_type=body.food_type if limits else None, min_limit=limits[0] if limits else sched.min_value, max_limit=limits[1] if limits else sched.max_value, passed=passed, warning=warns(sched, value, passed),
         recorded_by=user.id, comment=body.comment, evidence_path=body.evidence_path, probe_id=probe.id if probe else None, retest_of_id=body.retest_of_id,
         start_reading_id=start.id if start else None, expected_minutes=body.ready_after_minutes if sched.phase == "start" else None,
-        late_minutes=late_minutes_for(db, eq, sched, now) if body.retest_of_id is None else None)
+        late_minutes=late_minutes_for(db, eq, sched, now) if body.retest_of_id is None and at is None else None)
     db.add(reading)
     db.flush()
     db.add_all(ReadingLot(reading_id=reading.id, lot_id=lot.id) for lot in lots)

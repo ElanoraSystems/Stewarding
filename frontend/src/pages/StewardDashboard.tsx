@@ -2,6 +2,7 @@ import { AlertTriangle } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { greeting, HeroCard } from '@/components/HeroCard'
 import { Skeleton } from '@/components/ui/table'
+import { DefrostingNow } from '@/pages/DefrostingNow'
 import { useAuth } from '@/lib/auth'
 import { fmtTime } from '@/lib/format'
 import { useApi } from '@/lib/useApi'
@@ -42,6 +43,7 @@ export function StewardDashboard() {
       />
 
       {/* on duty: the list comes first, the card below it; not yet in: the big Check in button comes first */}
+      <DefrostingNow />
       {data?.checked_in ? <>{list}{shift}</> : <>{shift}{list}</>}
 
       {data && shows('monitoring') && data.unresolved_issues > 0 && (

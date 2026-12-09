@@ -36,7 +36,7 @@ describe('EditPortionModal', () => {
     await user.type(screen.getByLabelText('What is being corrected and why'), 'Thawed but not logged')
     const save = screen.getByRole('button', { name: 'Save correction' }) as HTMLButtonElement
     expect(save.disabled).toBe(true)
-    await user.type(screen.getByLabelText('When was it thawed?'), '2026-03-02T08:30')
+    await user.type(screen.getByLabelText('Time in: when did defrosting start?'), '2026-03-02T08:30')
     await user.click(save)
     expect(mocks.api).toHaveBeenCalledWith('/lots/12/portion', { method: 'PUT', body: expect.objectContaining({ condition: 'thawed', thawed_at: expect.stringContaining('2026-03-02') }) })
   })
