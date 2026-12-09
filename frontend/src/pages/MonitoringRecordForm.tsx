@@ -45,6 +45,7 @@ export interface Schedule {
   active: boolean
 }
 
+interface CookedItem { id: number; reference: string; value: number; unit: string | null; passed: boolean; point: string; recorded_at: string; cooling_started: boolean }
 interface Batch { label: string; point: string; location_id: number; cooked_at: string; cooled: boolean; reheated: boolean }
 
 export interface EquipmentItem {
@@ -124,6 +125,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
   const [scheduleId, setScheduleId] = useState('')
   const [values, setValues] = useState<Record<number, string>>({})
   const [reference, setReference] = useState('')
+  const [cookedFrom, setCookedFrom] = useState<number | null>(null)  // a cooling time in picked from the Cooking log
   const [foodType, setFoodType] = useState('')
   const [lots, setLots] = useState<LotChoice[]>([])
   const [readyHours, setReadyHours] = useState('')  // a time in: how long this item takes, empty for the check's standard
@@ -177,6 +179,10 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
   const picksBatch = needsLots && !!selected && (selected.kind === 'Reheating' || selected.kind === 'Defrosting')  // food cooked in the kitchen is chosen from the cooling log, not typed again
   const cooked = useApi<Batch[]>(picksBatch && selected ? `/monitoring/batches${qs({ location_id: selected.location_id, days: selected.kind === 'Defrosting' ? 90 : 5 })}` : null).data
   const batches = Array.isArray(cooked) ? cooked : []
+  const picksCooked = needsLots && !!selected && selected.kind === 'Cooling'  // a dish going into the cooling log is chosen from what was cooked today, so the two records stay joined
+  const cookedList = useApi<CookedItem[]>(picksCooked && selected ? `/monitoring/cooked${qs({ location_id: selected.location_id, days: 2 })}` : null).data
+  const cookedItems = Array.isArray(cookedList) ? cookedList : []
+  const chosenCooked = cookedItems.find((c) => c.id === cookedFrom && lots.length === 0 && c.reference === reference)  // typing something else afterwards drops the link
   const unmatched = picksBatch && Array.isArray(cooked) && lots.length === 0 && reference.trim() !== '' && !batches.some((b) => b.label.toLowerCase() === reference.trim().toLowerCase())  // a typed name that is no cooled batch: its history cannot follow it
   const inDate = (p: { status: string }) => p.status === 'ok' || p.status === 'due_soon'
   const chosenProbe = probes.find((p) => String(p.id) === probeId && inDate(p))  // only one that is in calibration is ever sent
@@ -221,7 +227,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
       const evidence = file ? await uploadFile(file) : null
       const where = me?.geofence_monitoring ? await currentPosition() : {}  // logs are made inside the organization's work area, so the server needs the position
       const common = { ...where, comment: comment || null, evidence_path: evidence, corrective_action: action || null, reference: reference || null, food_type: foods ? foodType : null, lot_ids: lots.map((l) => l.id), ...(doneAt && doneAtChanged && untimed ? { recorded_at: new Date(doneAt).toISOString() } : {}) }
-      const body = { equipment_id: Number(equipmentId), start_reading_id: prefill?.startReadingId ?? null, probe_id: chosenProbe?.id ?? null }
+      const body = { equipment_id: Number(equipmentId), start_reading_id: prefill?.startReadingId ?? null, cooked_from_id: chosenCooked?.id ?? null, probe_id: chosenProbe?.id ?? null }
       if (prefill?.retestOf) {
         await api('/monitoring/readings', { body: { equipment_id: Number(equipmentId), schedule_id: Number(scheduleId), ...answerOf(schedule, values[Number(scheduleId)]), retest_of_id: prefill.retestOf, probe_id: chosenProbe?.id ?? null, ...common } })
       } else {
@@ -392,6 +398,23 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
                         {b.label}
                         {!b.cooled && <Badge tone="warn">Still cooling</Badge>}
                         {b.reheated && <Badge tone="warn">Reheated already</Badge>}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {picksCooked && cookedItems.length > 0 && (
+              <div className="mt-2 space-y-1">
+                <p className="text-xs text-ink-muted">Recorded in the Cooking log (last 2 days). Tap one to use it, so the cooking and cooling records stay joined:</p>
+                <ul className="flex flex-wrap gap-2" aria-label="Recorded in the Cooking log">
+                  {cookedItems.map((c) => (
+                    <li key={c.id}>
+                      <button type="button" aria-pressed={chosenCooked?.id === c.id} onClick={() => { setLots([]); setReference(c.reference); setCookedFrom(c.id) }}
+                        className={`flex flex-wrap items-center gap-1.5 rounded-full border px-3 py-1 text-sm ${chosenCooked?.id === c.id ? 'border-brand bg-brand-soft font-medium text-brand' : 'border-border bg-surface hover:bg-surface-muted'}`}>
+                        {c.reference}
+                        <span className="text-xs text-ink-muted">{c.value} {c.unit ?? '°C'}, {new Date(c.recorded_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                        {c.cooling_started && <Badge tone="warn">Cooling started</Badge>}
                       </button>
                     </li>
                   ))}

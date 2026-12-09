@@ -182,6 +182,7 @@ class TemperatureReading(Base):
     probe_id: Mapped[int | None] = mapped_column(ForeignKey("probe.id"), index=True)  # the thermometer used, when the check is made with one
     retest_of_id: Mapped[int | None] = mapped_column(ForeignKey("temperature_reading.id"))
     start_reading_id: Mapped[int | None] = mapped_column(ForeignKey("temperature_reading.id"), index=True)  # the time-in reading a finish closes
+    cooked_from_id: Mapped[int | None] = mapped_column(ForeignKey("temperature_reading.id"), index=True)  # a cooling time in: the cooking reading of the same dish
     expected_minutes: Mapped[int | None] = mapped_column(Integer)  # a time in only: how long this item takes before its time out is due, set when it was logged
     reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime)
