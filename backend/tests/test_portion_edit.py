@@ -1,3 +1,4 @@
+from datetime import timedelta
 from .helpers import MGR, SUP
 from .test_traceability import LOTS, butcher, food, part, receive, rule
 
@@ -141,3 +142,25 @@ def test_thawing_part_of_a_lot_splits_that_amount_off_as_its_own_thawed_lot_and_
     assert rest.status_code == 200 and rest.json()["partial"] is False and rest.json()["condition"] == "thawed"
     plain = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="NQ1", temp_c=-19, expiry_on="2026-12-10").json()
     assert client.post(f"{LOTS}/{plain['id']}/thaw", headers=cook, json={"temp_c": -20, "qty": 2}).status_code == 409   # no recorded quantity: whole only
+
+
+def test_manager_can_late_enter_that_a_portion_was_thawed_before_it_was_cut(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="PR9", temp_c=-19, qty=12, unit="kg", expiry_on="2026-12-30").json()
+    portion = client.post(f"{LOTS}/{frozen['id']}/split", headers=cook, json={"parts": [part(condition="frozen", size=200, unit="g", count=2)]}).json()["lots"][0]
+    clock.advance(hours=3)
+    url = f"{LOTS}/{portion['id']}/portion"
+    base = {"condition": "thawed", "reason": "prawns thawed but not logged"}
+    assert client.put(url, headers=m, json=base).status_code == 409                                  # needs the time
+    assert client.put(url, headers=m, json={**base, "thawed_at": "2099-01-01T00:00:00Z"}).status_code == 400
+    ok = client.put(url, headers=m, json={**base, "thawed_at": timeutil_now_iso()})
+    assert ok.status_code == 200, ok.text
+    got = client.get(f"{LOTS}/{portion['id']}", headers=m).json()
+    assert got["lot"]["condition"] == "thawed" and got["lot"]["thawed_at"]
+    assert any("Late entry" in e["detail"] for e in got["timeline"])
+    assert client.get(f"{LOTS}/{frozen['id']}", headers=m).json()["lot"]["condition"] == "frozen"
+
+
+def timeutil_now_iso():
+    from app import timeutil
+    return (timeutil.utc_now() - timedelta(minutes=5)).isoformat() + "Z"

@@ -639,6 +639,7 @@ class PortionEditIn(BaseModel):
     pack_count: int | None = Field(default=None, ge=1, le=10000)
     note: str | None = Field(default=None, max_length=500)
     reason: str = Field(min_length=3, max_length=200)
+    thawed_at: datetime | None = None  # late entry: when the portion was really thawed, if that was never recorded before it was cut
 
 
 def portion_edit_block(db: Session, lot: Lot) -> str | None:
@@ -662,14 +663,21 @@ def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require(
     parent = db.scalar(select(Lot).join(LotLink, LotLink.parent_id == Lot.id).where(LotLink.child_id == lot.id))
     if parent and parent.condition == "thawed" and body.condition != "thawed":
         raise HTTPException(status.HTTP_409_CONFLICT, "Thawed food keeps only on its thawed shelf life and cannot be frozen or re-stored")
+    late = None
     if body.condition == "thawed" and not (parent and parent.condition == "thawed") and lot.condition != "thawed":
-        raise HTTPException(status.HTTP_409_CONFLICT, "Only portions of a thawed lot can be thawed. Thaw the lot first")
+        if body.thawed_at is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Only portions of a thawed lot can be thawed. Thaw the lot first, or enter when this portion was thawed")
+        late = _naive_utc(body.thawed_at)
+        if late > timeutil.utc_now():
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "The thaw time cannot be in the future")
+        if parent and late < parent.created_at:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "The thaw time cannot be before the lot was received")
     if lot.condition == "thawed" and body.condition != "thawed":
         raise HTTPException(status.HTTP_409_CONFLICT, "Thawed food cannot be frozen or re-stored")
     tz = db.get(Location, lot.location_id).timezone
     now = timeutil.utc_now()
     try:
-        use_by = use_by_for(db, lot.food_group, body.condition, lot.created_at, lot.expiry_on, tz, rule_required=True)
+        use_by = use_by_for(db, lot.food_group, body.condition, late or lot.created_at, lot.expiry_on, tz, rule_required=True)
     except LotError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     if parent and parent.use_by and (use_by is None or parent.use_by < use_by):
@@ -683,6 +691,9 @@ def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require(
     for key in changed:
         setattr(lot, key, new[key])
     lot.use_by = use_by
+    if late:
+        lot.thawed_at, lot.thawed_by = late, user.id
+        db.add(LotEvent(lot_id=lot.id, kind="thaw", detail=f"Late entry: thawed at {timeutil.local_text(late, tz)} before it was portioned, recorded by a manager; use by {timeutil.local_text(use_by, tz)}"[:300], user_id=user.id, at=late))
     names = {"condition": "storage", "qty": "quantity", "pack_count": "pack count"}
     said = ", ".join(names.get(k, k) for k in changed) or "nothing changed"
     db.add(LotEvent(lot_id=lot.id, kind="edit", detail=f"Corrected ({said}): {_clean(body.reason)}; use by {timeutil.local_text(use_by, tz)}"[:300], user_id=user.id, at=now))
