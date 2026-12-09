@@ -34,7 +34,7 @@ def _facts(info: dict) -> list[str]:
     lot_is_code = info.get("supplier_lot") and info["code"].startswith(lot_code(info["supplier_lot"]))
     supplier = " - ".join(part for part in (info.get("supplier"), f"lot {info['supplier_lot']}" if info.get("supplier_lot") and not lot_is_code else "") if part)
     dates = "   ".join(part for part in (f"Produced {info['produced']}" if info.get("produced") else "",
-                                         f"Expiry {info['expiry']}" if info.get("expiry") else "") if part)
+                                         (f"Expiry {info['expiry']}" + (" (limits use-by)" if info.get("expiry_limits") else "")) if info.get("expiry") else "") if part)
     stamped = f"{info.get('stamp_label', 'Received')} {info['stamped']}" + (f"  by {info['by']}" if info.get("by") else "") if info.get("stamped") else ""
     return [line for line in (f"Supplier: {supplier}" if supplier else "", dates, stamped) if line]
 

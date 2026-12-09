@@ -51,7 +51,7 @@ export const REPORTS: ReportDef[] = [
 ]
 
 export const FOOD_GROUPS = [
-  ['poultry', 'Poultry'], ['red_meat', 'Red meat'], ['seafood', 'Seafood'], ['dairy', 'Dairy'], ['eggs', 'Eggs'], ['other', 'Other'],
+  ['poultry', 'Poultry'], ['red_meat', 'Red meat'], ['seafood', 'Seafood'], ['mince', 'Mince and ground meat'], ['offal', 'Offal'], ['game', 'Game meat'], ['dairy', 'Dairy'], ['eggs', 'Eggs'], ['other', 'Other'],
 ]
 
 export const SECTIONS = ['People', 'Checklists', 'Food safety', 'Stock', 'Overview']

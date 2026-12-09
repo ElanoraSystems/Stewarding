@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
 import { Select } from '@/components/ui/select'
 import { api } from '@/lib/api'
+import { fmtDateTime } from '@/lib/format'
 import { useRun } from '@/lib/toast'
 import { RECEIVED_CONDITIONS, type Lot } from '@/pages/trace/types'
 
@@ -15,15 +16,18 @@ const QTY_UNITS = ['kg', 'g', 'l', 'ml', 'pcs']
 export function EditPortionModal({ lot, onClose, onSaved }: { lot: Lot; onClose: () => void; onSaved: () => void }) {
   const run = useRun()
   const thawed = lot.condition === 'thawed'
-  const [form, setForm] = useState({ condition: lot.condition, qty: lot.qty != null ? String(lot.qty) : '', unit: lot.unit ?? '', count: lot.pack_count != null ? String(lot.pack_count) : '', note: lot.note ?? '', reason: '', thawedAt: '', thawTemp: '', finishedAt: '', coreTemp: '' })
+  const [form, setForm] = useState({ condition: lot.condition, qty: lot.qty != null ? String(lot.qty) : '', unit: lot.unit ?? '', count: lot.pack_count != null ? String(lot.pack_count) : '', note: lot.note ?? '', reason: '', thawedAt: '', thawTemp: '', finishedAt: '', coreTemp: '', vacuum: lot.vacuum_packed ?? false, produced: lot.produced_on ?? '', expiry: lot.expiry_on ?? '', useBy: '' })
   const late = !thawed && form.condition === 'thawed'
-  const set = (key: keyof typeof form, value: string) => setForm((f) => ({ ...f, [key]: value }))
+  const set = (key: keyof typeof form, value: string | boolean) => setForm((f) => ({ ...f, [key]: value }))
 
   async function save(event: FormEvent) {
     event.preventDefault()
     const ok = await run(() => api(`/lots/${lot.id}/portion`, { method: 'PUT', body: {
       condition: form.condition, qty: form.qty !== '' ? Number(form.qty) : null, unit: form.unit || null,
-      pack_count: form.count !== '' ? Number(form.count) : null, note: form.note || null, reason: form.reason,
+      pack_count: form.count !== '' ? Number(form.count) : null, note: form.note || null, reason: form.reason, vacuum_packed: form.condition === 'frozen' && form.vacuum,
+      ...(form.produced && form.produced !== lot.produced_on ? { produced_on: form.produced } : {}),
+      ...(form.expiry && form.expiry !== lot.expiry_on ? { expiry_on: form.expiry } : {}),
+      ...(form.useBy ? { use_by: new Date(form.useBy).toISOString() } : {}),
       ...(late ? { thawed_at: new Date(form.thawedAt).toISOString(), ...(form.thawTemp !== '' ? { thaw_temp_c: Number(form.thawTemp) } : {}),
         ...(form.finishedAt ? { defrost_finished_at: new Date(form.finishedAt).toISOString(), defrost_core_temp_c: Number(form.coreTemp) } : {}) } : {}),
     } }), 'Portion corrected. Reprint its label')
@@ -57,6 +61,9 @@ export function EditPortionModal({ lot, onClose, onSaved }: { lot: Lot; onClose:
             <span><strong className="text-danger">Keep it frozen only if it was never defrosted.</strong> Defrosted food cannot be frozen again. If it was defrosted, close this window and put the portion on hold for a manager.{lot.condition !== 'frozen' && ' You are changing a chilled portion to frozen, which is refreezing.'}</span>
           </p>
         )}
+        {form.condition === 'frozen' && (
+          <label className="flex items-center gap-2 text-sm font-medium sm:col-span-2"><input type="checkbox" checked={form.vacuum} onChange={(e) => set('vacuum', e.target.checked)} /> Vacuum packed (keeps longer when frozen)</label>
+        )}
         <Field label="Number of portions"><Input type="number" min={1} step={1} value={form.count} onChange={(e) => set('count', e.target.value)} /></Field>
         <Field label="Total quantity"><Input type="number" min={0} step="any" value={form.qty} onChange={(e) => set('qty', e.target.value)} /></Field>
         <Field label="Unit">
@@ -65,6 +72,14 @@ export function EditPortionModal({ lot, onClose, onSaved }: { lot: Lot; onClose:
             {QTY_UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
           </Select>
         </Field>
+        <Field label="Production date"><Input type="date" value={form.produced} onChange={(e) => set('produced', e.target.value)} /></Field>
+        <Field label="Supplier expiry date"><Input type="date" value={form.expiry} onChange={(e) => set('expiry', e.target.value)} /></Field>
+        <div className="sm:col-span-2">
+          <Field label="Use-by (date and time), set by hand">
+            <Input type="datetime-local" value={form.useBy} onChange={(e) => set('useBy', e.target.value)} />
+          </Field>
+          <p className="mt-1 text-xs text-ink-muted">Leave empty to have it worked out from the storage and the dates above. Set by hand it can shorten the date, but never go past the supplier&apos;s date or the lot it was cut from. Now: {lot.use_by ? fmtDateTime(lot.use_by) : 'not set'}.</p>
+        </div>
         <div className="sm:col-span-2"><Field label="Note (optional)"><Input maxLength={500} value={form.note} onChange={(e) => set('note', e.target.value)} /></Field></div>
         <div className="sm:col-span-2"><Field label="What is being corrected and why"><Input required minLength={3} maxLength={200} value={form.reason} onChange={(e) => set('reason', e.target.value)} /></Field></div>
       </form>

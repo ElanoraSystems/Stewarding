@@ -292,3 +292,70 @@ def test_defrosting_now_also_lists_open_log_entries_that_are_not_a_listed_lot(cl
     got = client.get(f"{LOTS}/defrosting", headers=m).json()
     assert [e["item"] for e in got["entries"]] == ["Prawns, shop-bought"]                           # the lot is listed once, as a lot
     assert [x["id"] for x in got["items"]] == [frozen["id"]] and "out_max" in got["items"][0]["limits"] and got["total"] == 2
+
+
+def test_frozen_vacuum_packed_portions_keep_longer_and_opening_a_vacuum_pack_applies_the_open_limit(client, login, db, clock):
+    from datetime import timedelta
+    from app import timeutil
+    m, sup, cook, lot, child = setup(client, login, db)
+    rule(client, m, group="seafood", condition="frozen", hours=1440)
+    rule(client, m, group="seafood", condition="frozen_vacuum", hours=4320)
+    rule(client, m, group="seafood", condition="vacuum_chilled", hours=72)
+    rule(client, m, group="seafood", condition="chilled_raw", hours=48)
+    fish = food(client, m, name="Sea bass 2", group="seafood")
+    chilled = receive(client, sup, db, fish, condition="chilled_raw", supplier_lot="VP1", temp_c=3, qty=10, unit="kg", expiry_on="2027-12-31").json()
+    now = timeutil.utc_now()
+    plain, vac = (client.post(f"{LOTS}/{chilled['id']}/split", headers=cook, json={"temp_c": 3, "parts": [part(condition="frozen", size=200, unit="g", count=1, vacuum_packed=v)]}).json()["lots"][0] for v in (False, True))
+    from datetime import datetime
+    delta = lambda x: round((datetime.fromisoformat(x["use_by"].replace("Z", "")) - now).total_seconds() / 3600)
+    assert delta(plain) == 1440 and delta(vac) == 4320 and vac["vacuum_packed"] and vac["condition_label"] == "Frozen, vacuum packed" and not plain["vacuum_packed"]
+    sealed = client.post(f"{LOTS}/{chilled['id']}/split", headers=cook, json={"temp_c": 3, "parts": [part(condition="vacuum_chilled", size=200, unit="g", count=1)]}).json()["lots"][0]
+    assert delta(sealed) == 72
+    clock.advance(hours=30)
+    opened = client.post(f"{LOTS}/{sealed['id']}/open-pack", headers=cook)
+    assert opened.status_code == 200, opened.text
+    got = opened.json()
+    assert got["condition"] == "chilled_raw" and delta(got) == 72                     # opened 30 h in: the 48 h open limit would end at 78 h, later than the 72 h it had, so the earlier stands
+    rule(client, m, group="seafood", condition="chilled_raw", hours=12)
+    second = client.post(f"{LOTS}/{chilled['id']}/split", headers=cook, json={"temp_c": 3, "parts": [part(condition="vacuum_chilled", size=200, unit="g", count=1)]}).json()["lots"][0]
+    shorter = client.post(f"{LOTS}/{second['id']}/open-pack", headers=cook).json()
+    assert delta(shorter) == 30 + 12                                                  # a shorter open limit takes over from the moment it is opened
+    assert client.post(f"{LOTS}/{sealed['id']}/open-pack", headers=cook).status_code == 409   # nothing left to open
+
+
+def test_a_portion_limited_by_the_supplier_date_says_so_on_its_label_and_in_the_lot(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    rule(client, m, group="seafood", condition="frozen", hours=2160)
+    fish = food(client, m, name="Sea bass 3", group="seafood")
+    short = receive(client, sup, db, fish, condition="chilled_raw", supplier_lot="LM1", temp_c=3, qty=10, unit="kg", expiry_on="2026-03-05").json()
+    capped = client.post(f"{LOTS}/{short['id']}/split", headers=cook, json={"temp_c": 3, "parts": [part(condition="frozen", size=200, unit="g", count=1)]}).json()["lots"][0]
+    assert capped["use_by_limited"] is True and short["use_by_limited"] is False                   # only portions are limited by the supplier's date
+    long = receive(client, sup, db, fish, condition="chilled_raw", supplier_lot="LM2", temp_c=3, qty=10, unit="kg", expiry_on="2027-12-31").json()
+    free = client.post(f"{LOTS}/{long['id']}/split", headers=cook, json={"temp_c": 3, "parts": [part(condition="frozen", size=200, unit="g", count=1)]}).json()["lots"][0]
+    assert free["use_by_limited"] is False
+    from app.services.labels import _facts
+    assert any("(limits use-by)" in line for line in _facts({"code": "X", "expiry": "05 Mar 2026", "expiry_limits": True}))
+    assert not any("limits" in line for line in _facts({"code": "X", "expiry": "05 Mar 2026"}))
+
+
+def test_a_manager_can_correct_a_portions_dates_but_not_push_the_use_by_past_the_limits(client, login, db, clock):
+    from datetime import datetime, timedelta
+    from app import timeutil
+    m, sup, cook, lot, child = setup(client, login, db)
+    url = f"{LOTS}/{child['id']}/portion"
+    base = {"condition": "frozen", "reason": "dates were wrong"}
+    got = client.get(f"{LOTS}/{child['id']}", headers=m).json()["lot"]
+    assert client.put(url, headers=m, json={**base, "produced_on": "2026-03-10", "expiry_on": "2026-03-05"}).status_code == 400          # expiry before production
+    ok = client.put(url, headers=m, json={**base, "produced_on": "2026-03-01", "expiry_on": "2026-03-04"})
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["expiry_on"] == "2026-03-04" and ok.json()["produced_on"] == "2026-03-01"
+    cap = datetime.fromisoformat(ok.json()["use_by"].replace("Z", ""))
+    later = (cap + timedelta(days=2)).isoformat() + "Z"
+    assert client.put(url, headers=m, json={**base, "use_by": later}).status_code == 400                                                  # not past the supplier's date / parent
+    earlier = (timeutil.utc_now() + timedelta(hours=5)).isoformat() + "Z"
+    hand = client.put(url, headers=m, json={**base, "use_by": earlier})
+    assert hand.status_code == 200, hand.text
+    assert hand.json()["use_by"].startswith(earlier[:16])
+    assert client.put(url, headers=m, json={**base, "use_by": "2020-01-01T00:00:00Z"}).status_code == 400                                 # already past
+    events = [e["detail"] for e in client.get(f"{LOTS}/{child['id']}", headers=m).json()["timeline"]]
+    assert any("use-by set by hand" in e for e in events) and any("expiry date" in e for e in events)

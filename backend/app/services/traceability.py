@@ -9,10 +9,12 @@ from sqlalchemy.orm import Session
 from .. import timeutil
 from ..models import Lot, LotLink, ReadingLot, Setting, ShelfLifeRule
 
-GROUPS = {"poultry": ("Poultry", "POU"), "red_meat": ("Red meat", "RED"), "seafood": ("Seafood", "SEA"),
-          "dairy": ("Dairy", "DAI"), "eggs": ("Eggs", "EGG"), "other": ("Other", "OTH")}
+GROUPS = {"poultry": ("Poultry", "POU"), "red_meat": ("Red meat", "RED"), "seafood": ("Seafood", "SEA"), "mince": ("Mince and ground meat", "MIN"),
+          "offal": ("Offal", "OFF"), "game": ("Game meat", "GAM"), "dairy": ("Dairy", "DAI"), "eggs": ("Eggs", "EGG"), "other": ("Other", "OTH")}
 CONDITIONS = {"chilled_raw": "Chilled, raw", "vacuum_chilled": "Vacuum packed, chilled", "frozen": "Frozen",
               "thawed": "Defrosted", "cooked_chilled": "Cooked, chilled"}
+VACUUM_FROZEN = "frozen_vacuum"  # a shelf-life rule only, not a storage state: a frozen lot packed under vacuum uses it
+RULE_CONDITIONS = {**CONDITIONS, VACUUM_FROZEN: "Frozen, vacuum packed"}
 STATUSES = ("active", "used_up", "discarded", "on_hold")
 COLD_CHAIN_KEY = "lot.cold_chain"
 COLD_CHAIN_DEFAULTS = {"chilled_raw": 5.0, "vacuum_chilled": 5.0, "frozen": -12.0}
@@ -63,9 +65,10 @@ def cold_chain_limits(db: Session) -> dict[str, float]:
     return {**COLD_CHAIN_DEFAULTS, **(row.value["v"] if row else {})}
 
 
-def use_by_for(db: Session, group: str, condition: str, start: datetime, expiry_on: date | None, tz: str, rule_required: bool) -> datetime | None:
-    """The earlier of the supplier's expiry (end of that day) and the shelf-life rule counted from `start`."""
-    hours = shelf_hours(db, group, condition)
+def use_by_for(db: Session, group: str, condition: str, start: datetime, expiry_on: date | None, tz: str, rule_required: bool, vacuum: bool = False) -> datetime | None:
+    """The earlier of the supplier's expiry (end of that day) and the shelf-life rule counted from `start`, to the minute (72 hours is exactly 72 hours, not three calendar days).
+    A frozen portion packed under vacuum uses its own rule when one is set, else the plain frozen one."""
+    hours = (shelf_hours(db, group, VACUUM_FROZEN) if vacuum and condition == "frozen" else None) or shelf_hours(db, group, condition)
     if hours is None and rule_required:
         raise LotError(f"No shelf-life rule for {GROUPS[group][0]} ({CONDITIONS[condition]}). A manager sets it under Food Traceability > Shelf life")
     options = []

@@ -91,6 +91,13 @@ export function LotDetailModal({ initialId, onClose, onChanged }: Props) {
     }
   }
 
+  async function openPack() {
+    if (await run(() => api(`/lots/${id}/open-pack`, { method: 'POST' }), 'Vacuum pack opened: the open-product limit now applies. Reprint its label')) {
+      reload()
+      onChanged()
+    }
+  }
+
   async function exportTrace() {
     if (!(await openPdf(`/api/lots/${id}/trace/export`))) toast('error', 'Could not make the trace')
   }
@@ -112,7 +119,7 @@ export function LotDetailModal({ initialId, onClose, onChanged }: Props) {
             <Fact label="Supplier lot">{lot.supplier_lot}</Fact>
             <Fact label="Produced">{lot.produced_on ? fmtDate(lot.produced_on) : ''}</Fact>
             <Fact label="Expiry (supplier)">{lot.expiry_on ? fmtDate(lot.expiry_on) : ''}</Fact>
-            <Fact label="Use by">{lot.use_by ? fmtDateTime(lot.use_by) : ''}</Fact>
+            <Fact label="Use by">{lot.use_by ? fmtDateTime(lot.use_by) : ''}{lot.use_by_limited ? ' (the supplier\'s date limits it)' : ''}</Fact>
             <Fact label={lot.kind === 'portion' ? 'Portioned' : 'Received'}>{`${fmtDateTime(lot.created_at)}${lot.created_by_name ? ` by ${lot.created_by_name}` : ''}`}</Fact>
             <Fact label="Temperature on arrival">{lot.temp_c != null ? `${lot.temp_c} C` : ''}</Fact>
             <Fact label="Quantity">{lot.qty != null ? `${lot.qty} ${lot.unit ?? ''}` : ''}</Fact>
@@ -148,6 +155,7 @@ export function LotDetailModal({ initialId, onClose, onChanged }: Props) {
               <Input aria-label="Reason" placeholder="Reason (needed to discard or hold)" className="max-w-xs" value={note} onChange={(e) => setNote(e.target.value)} />
               {can('lot.split') && lot.status === 'active' && lot.condition === 'frozen' && <Button type="button" onClick={() => setThawing('start')}>Defrost this lot</Button>}
               {can('lot.split') && lot.status === 'active' && lot.thawed_at && !data.defrost?.finished_at && <Button type="button" onClick={() => setThawing('finish')}>Defrosting finished</Button>}
+              {can('lot.split') && lot.status === 'active' && lot.condition === 'vacuum_chilled' && <Button type="button" variant="outline" onClick={() => openPack()}>Open the vacuum pack</Button>}
               {lot.status === 'active' && <Button type="button" variant="outline" onClick={() => change('used_up')}>Mark used up</Button>}
               {lot.status === 'active' && <Button type="button" variant="outline" onClick={() => change('discarded')}>Discard</Button>}
               {can('lot.manage') && lot.status === 'active' && <Button type="button" variant="outline" onClick={() => change('on_hold')}>Put on hold</Button>}
