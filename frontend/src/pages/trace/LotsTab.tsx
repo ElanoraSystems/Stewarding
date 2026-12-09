@@ -25,6 +25,7 @@ export function LotsTab({ kind }: { kind: 'received' | 'portion' }) {
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('')
   const [group, setGroup] = useState('')
+  const [storage, setStorage] = useState('')
   const [supplier, setSupplier] = useState('')
   const [soon, setSoon] = useState(false)
   const [page, setPage] = useState(1)
@@ -40,7 +41,7 @@ export function LotsTab({ kind }: { kind: 'received' | 'portion' }) {
     }
   }, [linked.data, setParams])
   const suppliers = useApi<{ id: number; name: string }[]>('/lots/suppliers')
-  const { data, loading, reload } = useApi<{ total: number; items: Lot[] }>(`/lots${qs({ kind, q: search, status, food_group: group, supplier_id: supplier, expiring_hours: soon ? 48 : '', page, size: SIZE })}`)
+  const { data, loading, reload } = useApi<{ total: number; items: Lot[] }>(`/lots${qs({ kind, storage, q: search, status, food_group: group, supplier_id: supplier, expiring_hours: soon ? 48 : '', page, size: SIZE })}`)
 
   return (
     <div className="space-y-4">
@@ -66,6 +67,12 @@ export function LotsTab({ kind }: { kind: 'received' | 'portion' }) {
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={soon} onChange={(e) => { setSoon(e.target.checked); setPage(1) }} /> Use-by within 48 hours
         </label>
+      </div>
+      <div role="group" aria-label="Storage" className="flex flex-wrap gap-2">
+        {[['', 'All'], ['chilled', 'Chilled'], ['frozen', 'Frozen'], ['thawed', 'Thawed']].map(([key, text]) => (
+          <button key={key} type="button" aria-pressed={storage === key} onClick={() => { setStorage(key); setPage(1) }}
+            className={`min-h-10 rounded-full border px-4 text-sm font-medium ${storage === key ? 'border-brand bg-brand-soft text-brand-deep' : 'border-border bg-surface text-ink-muted hover:bg-surface-muted'}`}>{text}</button>
+        ))}
       </div>
       {loading && !data && <Skeleton className="h-32 w-full" />}
       <div className="space-y-4">

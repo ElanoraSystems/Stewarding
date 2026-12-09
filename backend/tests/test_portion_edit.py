@@ -114,3 +114,12 @@ def test_the_trace_report_opens_with_the_chain_of_events_in_order(client, login,
     assert "Chain of events" in text and "Every event in order" in text
     assert text.index("Received B2610") < text.index("Portioned B2610")
     assert text.index("Chain of events") < text.index("Came from")
+
+
+def test_lots_can_be_listed_by_storage_chilled_frozen_or_thawed(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="FZ9", temp_c=-19, expiry_on="2026-12-10").json()
+    assert {x["id"] for x in client.get(f"{LOTS}?kind=received&storage=frozen", headers=m).json()["items"]} == {frozen["id"]}
+    assert {x["id"] for x in client.get(f"{LOTS}?kind=received&storage=chilled", headers=m).json()["items"]} == {lot["id"]}
+    assert {x["id"] for x in client.get(f"{LOTS}?kind=portion&storage=frozen", headers=m).json()["items"]} == {child["id"]}
+    assert client.get(f"{LOTS}?storage=thawed", headers=m).json()["total"] == 0

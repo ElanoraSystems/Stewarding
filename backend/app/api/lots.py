@@ -479,7 +479,7 @@ def print_labels(ids: str = Query(max_length=600), copies: int = Query(1, ge=1, 
 def list_lots(q: str | None = None, lot_status: str | None = Query(None, alias="status"), food_group: str | None = None,
               location_id: int | None = None, supplier_id: int | None = None, expiring_hours: int | None = Query(None, ge=1, le=8760), page: int = 1,
               size: int = 25, grouped: bool = False, kind: Literal["received", "portion"] | None = None,
-              user: User = Depends(require("lot.view")), db: Session = Depends(get_db)):
+              storage: Literal["chilled", "frozen", "thawed"] | None = None, user: User = Depends(require("lot.view")), db: Session = Depends(get_db)):
     stmt = _scoped(select(Lot).join(FoodItem, FoodItem.id == Lot.food_item_id), user, db)
     if q:
         like = f"%{q.strip()}%"
@@ -498,6 +498,8 @@ def list_lots(q: str | None = None, lot_status: str | None = Query(None, alias="
         stmt = stmt.where(Lot.status == "active", Lot.use_by.is_not(None), Lot.use_by <= now + timedelta(hours=expiring_hours))
     if kind:
         stmt = stmt.where(Lot.kind == kind)
+    if storage:  # chilled covers raw and vacuum-packed chilled food
+        stmt = stmt.where(Lot.condition.in_(("chilled_raw", "vacuum_chilled") if storage == "chilled" else (storage,)))
     if grouped:
         return _families(db, user, stmt, page, size, now)
     total, rows = paginate(db, stmt.order_by(Lot.id.desc()), page, size)
