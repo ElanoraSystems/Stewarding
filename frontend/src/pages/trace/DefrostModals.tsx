@@ -22,16 +22,21 @@ interface Props {
 }
 
 /** Starting to defrost a frozen lot: the temperature going in, as the defrosting log's time in. */
-export function ThawModal({ lot, limits, onClose, onDone }: Props) {
+export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & { left?: number | null; unit?: string | null }) {
   const run = useRun()
   const toast = useToast()
   const [temp, setTemp] = useState('')
+  const measured = left != null && left > 0 && !!unit
+  const [amount, setAmount] = useState(measured ? String(left) : '')
+  const qty = Number(amount)
+  const badAmount = measured && (!Number.isFinite(qty) || qty <= 0 || qty > left!)
+  const partial = measured && !badAmount && qty < left!
   const value = Number(temp)
   const outside = temp !== '' && Number.isFinite(value) && (value < limits.in_min || value > limits.in_max)
 
   async function save(event: FormEvent) {
     event.preventDefault()
-    const ok = await run(() => api(`/lots/${lot.id}/thaw`, { method: 'POST', body: { temp_c: value } }), 'Lot thawed: reprint its label')
+    const ok = await run(() => api(`/lots/${lot.id}/thaw`, { method: 'POST', body: partial ? { temp_c: value, qty } : { temp_c: value } }), partial ? 'Thawed part split off as its own lot: print its label' : 'Lot thawed: reprint its label')
     if (ok) {
       toast('ok', 'Press "Defrosting finished" on the lot when it is fully defrosted')
       onDone()
@@ -42,8 +47,15 @@ export function ThawModal({ lot, limits, onClose, onDone }: Props) {
   return (
     <Modal open onClose={onClose} size="md" title={`Start defrosting ${lot.code}`}
       description="Record the temperature as defrosting starts. The thawed use-by counts from now, and the lot cannot be frozen again."
-      footer={<><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" form="thaw-form" disabled={temp === '' || !Number.isFinite(value)}>Start defrosting</Button></>}>
+      footer={<><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" form="thaw-form" disabled={temp === '' || !Number.isFinite(value) || badAmount}>Start defrosting</Button></>}>
       <form id="thaw-form" onSubmit={save} className="space-y-3">
+        {measured && (
+          <Field label={`How much are you thawing? (${unit}), ${left} ${unit} left`}>
+            <input className="h-10 w-full rounded-md border border-border bg-surface px-3 text-sm" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required />
+          </Field>
+        )}
+        {badAmount && <p role="alert" className="text-sm text-danger">Enter an amount above 0 and up to {left} {unit}.</p>}
+        {partial && <p className="text-sm text-muted-foreground">{qty} {unit} is split off as its own thawed lot. The other {Math.round((left! - qty) * 1000) / 1000} {unit} stays frozen.</p>}
         <Field label={`Temperature going in (C), frozen is ${limits.in_min} to ${limits.in_max}`}>
           <SignedNumberInput value={temp} onChange={setTemp} required />
         </Field>

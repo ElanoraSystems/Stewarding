@@ -794,6 +794,7 @@ def defrost_limits(db: Session, location_id: int) -> dict:
 
 class ThawIn(BaseModel):
     temp_c: Decimal = Field(ge=-60, le=80)  # the lot's temperature as defrosting starts, as the defrosting log's time in
+    qty: Decimal | None = Field(default=None, gt=0, le=1000000)  # how much of the lot is being thawed, in the lot's unit; empty is the whole lot
 
 
 class DefrostedIn(BaseModel):
@@ -821,13 +822,38 @@ def thaw_lot(lot_id: int, body: ThawIn, user: User = Depends(require("lot.split"
     temp = float(body.temp_c)
     if not limits["in_min"] <= temp <= limits["in_max"]:
         warnings.append(f"{temp:g} C is outside the {limits['in_min']:g} to {limits['in_max']:g} C a frozen lot should be at when defrosting starts")
+    left = balance(db, lot)
+    partial = False
+    if body.qty is not None:
+        if left is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "This lot has no recorded quantity, so it can only be thawed whole")
+        if float(body.qty) > left["left"] + 1e-9:
+            raise HTTPException(status.HTTP_409_CONFLICT, f"Only {left['left']:g} {left['unit']} of this lot is left to thaw")
+        partial = float(body.qty) < left["left"] - 1e-9
+    if partial:  # part of the lot: that amount is split off as its own thawed lot and the rest stays frozen
+        if lot.use_by and lot.use_by < use_by:
+            use_by = lot.use_by
+        amount, unit = body.qty, lot.unit
+        child = Lot(code=child_code(db, lot), kind="portion", food_item_id=lot.food_item_id, food_group=lot.food_group, condition="thawed", thawed_at=now, thawed_by=user.id,
+                    supplier_id=lot.supplier_id, supplier_lot=lot.supplier_lot, produced_on=lot.produced_on, expiry_on=lot.expiry_on, use_by=use_by, qty=amount, unit=unit,
+                    pack_count=1, pack_description=f"{amount:g} {unit} thawed", tag_number=lot.tag_number, origin=lot.origin, location_id=lot.location_id,
+                    created_by=user.id, created_at=now, temp_c=body.temp_c)
+        db.add(child)
+        db.flush()
+        db.add(LotLink(parent_id=lot.id, child_id=child.id))
+        db.add(LotEvent(lot_id=lot.id, kind="split", detail=f"Thawed {amount:g} {unit} as {child.code}; the rest of {lot.code} stays frozen"[:300], user_id=user.id, at=now))
+        detail = f"Defrosting started at {temp:g} C ({amount:g} {unit} taken from {lot.code}); use by {timeutil.local_text(use_by, tz)}" + (f". Warning: {warnings[0]}" if warnings else "")
+        db.add(LotEvent(lot_id=child.id, kind="thaw", detail=detail[:300], user_id=user.id, at=now))
+        audit(db, user, "lot.thaw", "lot", lot.id, None, {"child": child.code, "qty": float(amount), "unit": unit, "use_by": iso(use_by), "temp_c": temp, "warnings": warnings})
+        db.commit()
+        return {**_lot(child, _maps(db), now), "warnings": warnings, "partial": True, "parent_code": lot.code}
     was = lot.use_by
     lot.condition, lot.thawed_at, lot.thawed_by, lot.use_by = "thawed", now, user.id, use_by
     detail = f"Defrosting started at {temp:g} C; use by {timeutil.local_text(use_by, tz)}" + (f". Warning: {warnings[0]}" if warnings else "")
     db.add(LotEvent(lot_id=lot.id, kind="thaw", detail=detail[:300], user_id=user.id, at=now))
     audit(db, user, "lot.thaw", "lot", lot.id, {"use_by": iso(was)}, {"use_by": iso(use_by), "temp_c": temp, "warnings": warnings})
     db.commit()
-    return {**_lot(lot, _maps(db), now), "warnings": warnings}
+    return {**_lot(lot, _maps(db), now), "warnings": warnings, "partial": False}
 
 
 @router.post("/{lot_id}/defrosted")

@@ -27,6 +27,17 @@ describe('defrosting', () => {
     expect(onDone).toHaveBeenCalled()
   })
 
+  it('asks how much is being thawed and sends the amount when it is part of the lot', async () => {
+    const user = userEvent.setup()
+    render(<ThawModal lot={lot} limits={limits} left={12} unit="kg" onClose={() => {}} onDone={() => {}} />)
+    const boxes = screen.getAllByRole('textbox')
+    await user.clear(boxes[0])
+    await user.type(boxes[0], '6')
+    await user.type(boxes[1], '-20')
+    await user.click(screen.getByRole('button', { name: 'Start defrosting' }))
+    expect(mocks.api).toHaveBeenCalledWith('/lots/5/thaw', { method: 'POST', body: { temp_c: -20, qty: 6 } })
+  })
+
   it('records fully defrosted with the core temperature and warns when too warm', async () => {
     const user = userEvent.setup()
     render(<DefrostDoneModal lot={{ ...lot, condition: 'thawed' }} limits={limits} onClose={() => {}} onDone={() => {}} />)

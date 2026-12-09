@@ -123,3 +123,21 @@ def test_lots_can_be_listed_by_storage_chilled_frozen_or_thawed(client, login, d
     assert {x["id"] for x in client.get(f"{LOTS}?kind=received&storage=chilled", headers=m).json()["items"]} == {lot["id"]}
     assert {x["id"] for x in client.get(f"{LOTS}?kind=portion&storage=frozen", headers=m).json()["items"]} == {child["id"]}
     assert client.get(f"{LOTS}?storage=thawed", headers=m).json()["total"] == 0
+
+
+def test_thawing_part_of_a_lot_splits_that_amount_off_as_its_own_thawed_lot_and_the_rest_stays_frozen(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="PR12", temp_c=-19, qty=12, unit="kg", expiry_on="2026-12-10").json()
+    thaw = f"{LOTS}/{frozen['id']}/thaw"
+    assert client.post(thaw, headers=cook, json={"temp_c": -20, "qty": 13}).status_code == 409              # more than the lot holds
+    part_thaw = client.post(thaw, headers=cook, json={"temp_c": -20, "qty": 6})
+    assert part_thaw.status_code == 200, part_thaw.text
+    got = part_thaw.json()
+    assert got["partial"] is True and got["kind"] == "portion" and got["condition"] == "thawed" and got["qty"] == 6 and got["code"].startswith(frozen["code"] + "-")
+    parent = client.get(f"{LOTS}/{frozen['id']}", headers=m).json()
+    assert parent["lot"]["condition"] == "frozen" and parent["balance"]["left"] == 6 and parent["balance"]["portioned"] == 6
+    assert client.post(f"{LOTS}/{got['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3}).json()["completed"] is True   # the thawed part finishes on its own
+    rest = client.post(thaw, headers=cook, json={"temp_c": -20, "qty": 6})                                     # the rest, whole: the lot itself is thawed
+    assert rest.status_code == 200 and rest.json()["partial"] is False and rest.json()["condition"] == "thawed"
+    plain = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="NQ1", temp_c=-19, expiry_on="2026-12-10").json()
+    assert client.post(f"{LOTS}/{plain['id']}/thaw", headers=cook, json={"temp_c": -20, "qty": 2}).status_code == 409   # no recorded quantity: whole only
