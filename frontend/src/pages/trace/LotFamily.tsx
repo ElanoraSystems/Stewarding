@@ -66,6 +66,12 @@ export function LotFamily({ lot, onOpen, showPortions = true }: { lot: Lot; onOp
           {quantity(lot) && <span className="text-ink-muted"> - {quantity(lot)} received</span>}
         </span>
         <Facts lot={lot} />
+        {lot.kind === 'received' && lot.condition === 'thawed' && (
+          <span className="flex flex-wrap items-center gap-2 text-xs">
+            <Badge tone="warn">Defrosted, see its portions</Badge>
+            <span className="text-ink-muted">{lot.portion_count ? `${lot.portion_count} portion lot${lot.portion_count === 1 ? '' : 's'} cut from it` : 'No portions cut from it yet'}</span>
+          </span>
+        )}
       </button>
       {b && (
         <dl className="grid grid-cols-2 gap-px border-t border-border bg-border text-center sm:grid-cols-4">

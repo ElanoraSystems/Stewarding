@@ -515,6 +515,37 @@ def defrosting_now(location_id: int | None = None, user: User = Depends(require(
     return {"total": len(items) + len(entries), "items": items, "entries": entries}
 
 
+@router.get("/defrosted")
+def defrosted_lots(q: str | None = None, state: Literal["all", "progress", "finished"] = "all", location_id: int | None = None, page: int = 1, size: int = 25,
+                   user: User = Depends(require("lot.view")), db: Session = Depends(get_db)):
+    """Every lot that was defrosted, whole lots and parts taken out of a frozen lot together: when defrosting started, when it finished, and what it is now."""
+    done = select(LotEvent.id).where(LotEvent.lot_id == Lot.id, LotEvent.kind == "defrosted").exists()
+    stmt = _scoped(select(Lot).join(FoodItem, FoodItem.id == Lot.food_item_id), user, db).where(Lot.thawed_at.is_not(None))
+    if q:
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(or_(Lot.code.ilike(like), FoodItem.name.ilike(like), Lot.supplier_lot.ilike(like)))
+    if state == "progress":
+        stmt = stmt.where(~done)
+    elif state == "finished":
+        stmt = stmt.where(done)
+    if location_id is not None:
+        check_location(user, db, location_id)
+        stmt = stmt.where(Lot.location_id == location_id)
+    total, rows = paginate(db, stmt.order_by(Lot.thawed_at.desc(), Lot.id.desc()), page, size)
+    now = timeutil.utc_now()
+    maps = _maps(db)
+    lots = [r[0] for r in rows]
+    ids = [x.id for x in lots]
+    finish = {e.lot_id: e for e in db.scalars(select(LotEvent).where(LotEvent.lot_id.in_(ids), LotEvent.kind == "defrosted"))} if ids else {}
+    parents = dict(db.execute(select(LotLink.child_id, Lot.code).join(Lot, Lot.id == LotLink.parent_id).where(LotLink.child_id.in_(ids))).all()) if ids else {}
+    items = []
+    for x in lots:
+        end = finish.get(x.id)
+        items.append({**_lot(x, maps, now), "finished_at": iso(end.at) if end else None, "finish_note": end.detail if end else None, "from_lot": parents.get(x.id),
+                      "minutes": None if end else max(0, int((now - x.thawed_at).total_seconds() // 60))})
+    return {"total": total, "items": items}
+
+
 @router.get("")
 def list_lots(q: str | None = None, lot_status: str | None = Query(None, alias="status"), food_group: str | None = None,
               location_id: int | None = None, supplier_id: int | None = None, expiring_hours: int | None = Query(None, ge=1, le=8760), page: int = 1,
@@ -550,8 +581,14 @@ def list_lots(q: str | None = None, lot_status: str | None = Query(None, alias="
     maps = _maps(db)
     items = [_lot(r[0], maps, now) for r in rows]
     if kind == "received":
+        ids = [r[0].id for r in rows]
+        made = dict(db.execute(select(LotLink.parent_id, func.count()).where(LotLink.parent_id.in_(ids)).group_by(LotLink.parent_id)).all()) if ids else {}
+        parts = dict(db.execute(select(LotLink.parent_id, func.count()).join(Lot, Lot.id == LotLink.child_id).where(
+            LotLink.parent_id.in_(ids), Lot.thawed_at.is_not(None)).group_by(LotLink.parent_id)).all()) if ids else {}
         for item, row in zip(items, rows):
-            item["balance"] = balance(db, row[0]) if db.scalar(select(func.count()).select_from(LotLink).where(LotLink.parent_id == row[0].id)) else None
+            item["portion_count"] = made.get(row[0].id, 0)  # lots made from it
+            item["defrosted_parts"] = parts.get(row[0].id, 0)  # of those, how many were defrosted (a part taken out of a frozen lot)
+            item["balance"] = balance(db, row[0]) if made.get(row[0].id) else None
     return {"total": total, "items": items}
 
 

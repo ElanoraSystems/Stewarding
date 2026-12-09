@@ -49,3 +49,12 @@ describe('LotFamily', () => {
     expect(screen.queryByText(/sub-lot/)).toBeNull()
   })
 })
+
+describe('defrosted whole lot badge', () => {
+  it('points to the portions cut from a defrosted whole lot', () => {
+    const lot = { id: 1, code: 'L-1', kind: 'received', item: 'Cod', condition: 'thawed', condition_label: 'Defrosted', status: 'active', use_by: null, past_use_by: false, location: 'K', portion_count: 2 } as never
+    render(<LotFamily lot={lot} onOpen={() => {}} />)
+    expect(screen.getByText('Defrosted, see its portions')).toBeInTheDocument()
+    expect(screen.getByText('2 portion lots cut from it')).toBeInTheDocument()
+  })
+})

@@ -20,6 +20,8 @@ export interface Lot {
   refrozen?: boolean
   vacuum_packed?: boolean
   use_by_limited?: boolean
+  portion_count?: number
+  defrosted_parts?: number
   temp_c: number | null
   qty: number | null
   waste_qty: number | null

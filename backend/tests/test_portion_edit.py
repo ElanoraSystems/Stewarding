@@ -393,3 +393,22 @@ def test_a_hand_set_use_by_on_a_freshly_frozen_portion_cannot_pass_the_frozen_sh
     base = {"condition": "frozen", "reason": "checking"}
     assert client.put(url, headers=m, json={**base, "use_by": (timeutil.utc_now() + timedelta(days=90)).isoformat() + "Z"}).status_code == 400   # past the frozen shelf life
     assert client.put(url, headers=m, json={**base, "use_by": (timeutil.utc_now() + timedelta(days=30)).isoformat() + "Z"}).status_code == 200
+
+
+def test_the_defrosted_view_lists_whole_lots_and_parts_with_their_times_and_the_received_list_counts_them(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    whole = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="DV1", temp_c=-19, qty=4, unit="kg", expiry_on="2026-12-10").json()
+    big = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="DV2", temp_c=-19, qty=12, unit="kg", expiry_on="2026-12-10").json()
+    client.post(f"{LOTS}/{whole['id']}/thaw", headers=cook, json={"temp_c": -20})
+    partial = client.post(f"{LOTS}/{big['id']}/thaw", headers=cook, json={"temp_c": -20, "qty": 5}).json()
+    clock.advance(hours=1)
+    client.post(f"{LOTS}/{whole['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3})
+    got = client.get(f"{LOTS}/defrosted", headers=m).json()
+    by = {x["id"]: x for x in got["items"]}
+    assert got["total"] == 2 and set(by) == {whole["id"], partial["id"]}
+    assert by[whole["id"]]["finished_at"] and "core 3" in by[whole["id"]]["finish_note"] and by[whole["id"]]["from_lot"] is None
+    assert by[partial["id"]]["finished_at"] is None and by[partial["id"]]["minutes"] == 60 and by[partial["id"]]["from_lot"] == big["code"]
+    assert [x["id"] for x in client.get(f"{LOTS}/defrosted?state=progress", headers=m).json()["items"]] == [partial["id"]]
+    assert [x["id"] for x in client.get(f"{LOTS}/defrosted?state=finished", headers=m).json()["items"]] == [whole["id"]]
+    received = {x["id"]: x for x in client.get(f"{LOTS}?kind=received&size=50", headers=m).json()["items"]}
+    assert received[big["id"]]["portion_count"] == 1 and received[big["id"]]["defrosted_parts"] == 1 and received[whole["id"]]["portion_count"] == 0
