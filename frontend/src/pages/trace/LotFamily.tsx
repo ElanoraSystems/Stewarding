@@ -8,7 +8,7 @@ import { STATUS_LABEL, STATUS_TONE, type Lot } from '@/pages/trace/types'
 
 const quantity = (lot: Lot) => (lot.qty === null ? null : amountText(lot.qty, lot.unit ?? ''))
 
-function Facts({ lot }: { lot: Lot }) {
+export function Facts({ lot }: { lot: Lot }) {
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-ink-muted">
       {lot.supplier && <span>{lot.supplier}{lot.supplier_lot ? `, batch ${lot.supplier_lot}` : ''}</span>}

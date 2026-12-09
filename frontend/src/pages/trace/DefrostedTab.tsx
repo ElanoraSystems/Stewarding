@@ -8,12 +8,20 @@ import { EmptyState, Skeleton } from '@/components/ui/table'
 import { fmtDateTime } from '@/lib/format'
 import { qs, useApi } from '@/lib/useApi'
 import { amountText } from '@/lib/units'
+import { Facts } from '@/pages/trace/LotFamily'
 import { LotDetailModal } from '@/pages/trace/LotDetailModal'
 import { STATUS_LABEL, STATUS_TONE, type Lot } from '@/pages/trace/types'
 
 type Row = Lot & { finished_at: string | null; finish_note: string | null; from_lot: string | null; minutes: number | null }
 const STATES = [['all', 'All'], ['progress', 'Defrosting now'], ['finished', 'Defrosted']] as const
 const SIZE = 15
+const dayKey = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString('en-CA') : '')
+const dayHeading = (iso: string) => {
+  const key = dayKey(iso)
+  if (key === dayKey(new Date().toISOString())) return 'Today'
+  if (key === dayKey(new Date(Date.now() - 86400000).toISOString())) return 'Yesterday'
+  return new Date(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+}
 const since = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`)
 
 /** Every lot that was defrosted, whole lots and portions together, with time in, time out and use-by. */
@@ -38,9 +46,10 @@ export function DefrostedTab() {
         </div>
       </div>
       {loading && !data ? <Skeleton className="h-32 w-full" /> : !data?.items.length ? <EmptyState title="Nothing defrosted yet"  /> : (
-        <ul className="space-y-3">
-          {data.items.map((x) => (
-            <li key={x.id}>
+        <ul className="space-y-4">
+          {data.items.map((x, i) => (
+            <li key={x.id} className="space-y-2">
+              {dayKey(x.thawed_at) !== dayKey(data.items[i - 1]?.thawed_at) && <h3 className="pt-2 text-sm font-semibold uppercase tracking-wide text-ink-muted">{dayHeading(x.thawed_at ?? x.created_at)} - defrosting started</h3>}
               <Card className="overflow-hidden">
                 <button type="button" onClick={() => setOpen(x.id)} className="block w-full space-y-1 p-4 text-left hover:bg-surface-muted/60">
                   <span className="flex flex-wrap items-center justify-between gap-2">
@@ -54,12 +63,11 @@ export function DefrostedTab() {
                   <span className="block text-sm"><span className="font-medium">{x.item}</span>
                     {x.qty !== null && <span className="text-ink-muted"> - {amountText(x.qty, x.unit ?? '')}</span>}
                     {x.from_lot && <span className="text-ink-muted"> - taken from {x.from_lot}</span>}</span>
+                  <Facts lot={x} />
                   <span className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-ink-muted">
                     <span>Time in {x.thawed_at ? fmtDateTime(x.thawed_at) : '-'}</span>
                     <span>{x.finished_at ? `Time out ${fmtDateTime(x.finished_at)}` : `Waiting for the time out, ${since(x.minutes ?? 0)} so far`}</span>
-                    <span>Use by {x.use_by ? fmtDateTime(x.use_by) : '-'}</span>
                     {x.finish_note && <span>{x.finish_note}</span>}
-                    {x.refrozen && <Badge tone="warn">Possible refreeze</Badge>}
                   </span>
                 </button>
               </Card>
