@@ -316,11 +316,17 @@ def _record(db: Session, user: User, body: ReadingIn, at: datetime | None = None
         source=sched.source, parameter=sched.parameter, unit=sched.unit, value_type=sched.value_type, value=value,
         answer=answer, reference=reference, food_type=body.food_type if limits else None, min_limit=limits[0] if limits else sched.min_value, max_limit=limits[1] if limits else sched.max_value, passed=passed, warning=warns(sched, value, passed),
         recorded_by=user.id, comment=body.comment, evidence_path=body.evidence_path, probe_id=probe.id if probe else None, retest_of_id=body.retest_of_id,
-        start_reading_id=start.id if start else None, expected_minutes=body.ready_after_minutes if sched.phase == "start" else None,
+        start_reading_id=start.id if start else None, expected_minutes=body.ready_after_minutes if sched.phase == "start" and eq.kind not in UNTIMED_KINDS else None,
         late_minutes=late_minutes_for(db, eq, sched, now) if body.retest_of_id is None and at is None else None)
     db.add(reading)
     db.flush()
     db.add_all(ReadingLot(reading_id=reading.id, lot_id=lot.id) for lot in lots)
+    if eq.kind == "Defrosting" and lots and body.retest_of_id is None and value is not None:  # the lot follows its log
+        from .lots import defrost_from_log, finish_from_log
+        if sched.phase == "start":
+            defrost_from_log(db, user, lots, value, at)
+        elif sched.phase == "finish":
+            finish_from_log(db, user, lots, value, at)
 
     if original_action and passed:
         resolve_chain(db, reading, now)

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DefrostDoneModal, ThawModal } from '@/pages/trace/DefrostModals'
@@ -42,8 +42,9 @@ describe('defrosting', () => {
     const user = userEvent.setup()
     render(<ThawModal lot={lot} limits={limits} onClose={() => {}} onDone={() => {}} />)
     await user.type(screen.getByRole('textbox'), '-20')
-    await user.type(screen.getByLabelText('Time in (leave empty for now)'), '2026-03-02T08:00')
-    await user.type(screen.getByLabelText('Time out, only if it has already finished (optional)'), '2026-03-02T09:00')
+    const timeIn = screen.getByLabelText('Time in (date and time)')
+    fireEvent.change(timeIn, { target: { value: '2026-03-02T08:00' } })
+    await user.type(screen.getByLabelText('Time out (optional, only if it has already finished)'), '2026-03-02T09:00')
     const start = screen.getByRole('button', { name: 'Start defrosting' }) as HTMLButtonElement
     expect(start.disabled).toBe(true)
     const boxes = screen.getAllByRole('textbox')

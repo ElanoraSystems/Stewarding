@@ -70,6 +70,20 @@ Notes:
 - The database address Render provides starts with `postgresql://`; the app rewrites it to the psycopg driver itself.
 - Back up the database and the `/data` disk; they hold everything.
 
+## Staging
+`render.staging.yaml` is a second copy of the stack (own database `plato-staging-db`, own API, own web service, own 1 GB disk) that follows the `staging` branch. Production (`render.yaml`) is untouched and keeps following `main`.
+
+1. Create the branch once: `git push origin main:staging`. After that, push or merge the change you want to try to `staging`, test it, then merge the same change to `main`.
+2. In Render choose **New > Blueprint**, pick the repository, and set the **Blueprint file path** to `render.staging.yaml`.
+3. Staging must have **its own database**. Do not point it at production's: a new version runs its migrations on startup, and a test (or a half-finished migration) would change or damage the live data.
+4. To test with real data, copy production into the staging database. Get the external connection strings of both databases from the Render dashboard (the staging one is only reachable from your computer if its access list allows your address), then:
+   ```bash
+   pg_dump --format=custom --no-owner --no-acl "$PROD_DATABASE_URL" -f plato-prod.dump
+   pg_restore --clean --if-exists --no-owner --no-acl -d "$STAGING_DATABASE_URL" plato-prod.dump
+   ```
+   Restart `plato-staging-api` afterwards so it applies any migration the new version has that production does not yet. Uploaded files (evidence, training videos) live on the disk and are not in the dump; staging only has the ones you copy over, so photos of old records may show as missing.
+5. Staging has real staff names and logins once restored. Push alerts stay off (the keys are empty there); keep the address private and do not give it to staff.
+
 ## Demo data (non-production only)
 ```bash
 docker compose exec -e STW_SEED_PASSWORD='demo-password-1' backend python -m app.seed
