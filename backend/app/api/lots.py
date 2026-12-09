@@ -736,16 +736,17 @@ def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require(
     produced = body.produced_on or lot.produced_on
     if produced and expiry and expiry < produced:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The expiry date cannot be before the production date")
+    freezing = body.condition == "frozen" and bool(parent and parent.condition in ("chilled_raw", "vacuum_chilled"))  # chilled food frozen in-house: the in-house frozen shelf life, not the supplier's chilled date
     try:
-        use_by = use_by_for(db, lot.food_group, body.condition, late or lot.created_at, expiry, tz, rule_required=True, vacuum=body.vacuum_packed)
+        use_by = use_by_for(db, lot.food_group, body.condition, late or lot.created_at, None if freezing else expiry, tz, rule_required=True, vacuum=body.vacuum_packed)
     except LotError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
-    if parent and parent.use_by and (use_by is None or parent.use_by < use_by):
+    if parent and parent.use_by and (use_by is None or parent.use_by < use_by) and not freezing:
         use_by = parent.use_by
     by_hand = body.use_by is not None
     if by_hand:  # a manager sets the date: it may shorten it, never reach past the supplier's date or the parent's use-by
         use_by_hand = _naive_utc(body.use_by)
-        candidates = [x for x in (parent.use_by if parent else None, expiry_end(expiry, tz) if expiry else None) if x]
+        candidates = [] if freezing else [x for x in (parent.use_by if parent else None, expiry_end(expiry, tz) if expiry else None) if x]
         ceiling = min(candidates) if candidates else None
         if ceiling is not None and use_by_hand > ceiling:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, f"The use-by cannot be later than {timeutil.local_text(ceiling, tz)}, the earlier of the supplier's date and the lot it was cut from")
@@ -826,8 +827,10 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
             raise HTTPException(status.HTTP_409_CONFLICT, "Defrosted food keeps only on its defrosted shelf life and cannot be frozen or re-stored; portion it as defrosted")
         if part.condition == "thawed" and parent.condition != "thawed":
             raise HTTPException(status.HTTP_409_CONFLICT, "Defrost the lot first, then portion it")
+        # chilled food frozen in-house starts again on the in-house frozen shelf life: the supplier's chilled date no longer limits it (unless the supplier's date is asked for)
+        freezing = part.condition == "frozen" and parent.condition in ("chilled_raw", "vacuum_chilled") and not part.keep_supplier_date
         try:
-            use_by = use_by_for(db, parent.food_group, part.condition, now, parent.expiry_on, tz, rule_required=True, vacuum=part.vacuum_packed)
+            use_by = use_by_for(db, parent.food_group, part.condition, now, None if freezing else parent.expiry_on, tz, rule_required=True, vacuum=part.vacuum_packed)
         except LotError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
         if part.keep_supplier_date:
@@ -836,7 +839,7 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
             if part.condition == "thawed":
                 raise HTTPException(status.HTTP_409_CONFLICT, "Defrosted food keeps only on its defrosted shelf life, not the supplier's date")
             use_by = expiry_end(parent.expiry_on, tz)
-        if parent.use_by and (use_by is None or parent.use_by < use_by):
+        if parent.use_by and (use_by is None or parent.use_by < use_by) and not freezing:
             use_by = parent.use_by
         if part.use_by:
             chosen = _naive_utc(part.use_by)

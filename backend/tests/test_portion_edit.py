@@ -327,9 +327,12 @@ def test_a_portion_limited_by_the_supplier_date_says_so_on_its_label_and_in_the_
     m, sup, cook, lot, child = setup(client, login, db)
     rule(client, m, group="seafood", condition="frozen", hours=2160)
     fish = food(client, m, name="Sea bass 3", group="seafood")
-    short = receive(client, sup, db, fish, condition="chilled_raw", supplier_lot="LM1", temp_c=3, qty=10, unit="kg", expiry_on="2026-03-05").json()
-    capped = client.post(f"{LOTS}/{short['id']}/split", headers=cook, json={"temp_c": 3, "parts": [part(condition="frozen", size=200, unit="g", count=1)]}).json()["lots"][0]
+    short = receive(client, sup, db, fish, condition="chilled_raw", supplier_lot="LM1", temp_c=3, qty=10, unit="kg", expiry_on="2026-03-04").json()
+    rule(client, m, group="seafood", condition="vacuum_chilled", hours=72)
+    capped = client.post(f"{LOTS}/{short['id']}/split", headers=cook, json={"temp_c": 3, "parts": [part(condition="vacuum_chilled", size=200, unit="g", count=1)]}).json()["lots"][0]
     assert capped["use_by_limited"] is True and short["use_by_limited"] is False                   # only portions are limited by the supplier's date
+    frozen_now = client.post(f"{LOTS}/{short['id']}/split", headers=cook, json={"temp_c": 3, "parts": [part(condition="frozen", size=200, unit="g", count=1)]}).json()["lots"][0]
+    assert frozen_now["use_by_limited"] is False                                                   # frozen in-house: the in-house frozen shelf life, not the supplier's chilled date
     long = receive(client, sup, db, fish, condition="chilled_raw", supplier_lot="LM2", temp_c=3, qty=10, unit="kg", expiry_on="2027-12-31").json()
     free = client.post(f"{LOTS}/{long['id']}/split", headers=cook, json={"temp_c": 3, "parts": [part(condition="frozen", size=200, unit="g", count=1)]}).json()["lots"][0]
     assert free["use_by_limited"] is False
@@ -343,7 +346,7 @@ def test_a_manager_can_correct_a_portions_dates_but_not_push_the_use_by_past_the
     from app import timeutil
     m, sup, cook, lot, child = setup(client, login, db)
     url = f"{LOTS}/{child['id']}/portion"
-    base = {"condition": "frozen", "reason": "dates were wrong"}
+    base = {"condition": "vacuum_chilled", "reason": "dates were wrong"}              # a chilled portion: the supplier's date and the parent's use-by limit it
     got = client.get(f"{LOTS}/{child['id']}", headers=m).json()["lot"]
     assert client.put(url, headers=m, json={**base, "produced_on": "2026-03-10", "expiry_on": "2026-03-05"}).status_code == 400          # expiry before production
     ok = client.put(url, headers=m, json={**base, "produced_on": "2026-03-01", "expiry_on": "2026-03-04"})
@@ -359,3 +362,20 @@ def test_a_manager_can_correct_a_portions_dates_but_not_push_the_use_by_past_the
     assert client.put(url, headers=m, json={**base, "use_by": "2020-01-01T00:00:00Z"}).status_code == 400                                 # already past
     events = [e["detail"] for e in client.get(f"{LOTS}/{child['id']}", headers=m).json()["timeline"]]
     assert any("use-by set by hand" in e for e in events) and any("expiry date" in e for e in events)
+
+
+def test_chilled_food_frozen_in_house_follows_the_frozen_shelf_life_not_the_supplier_date(client, login, db, clock):
+    from datetime import datetime
+    from app import timeutil
+    m, sup, cook, lot, child = setup(client, login, db)
+    rule(client, m, group="seafood", condition="frozen", hours=1440)
+    fish = food(client, m, name="Salmon", group="seafood")
+    chilled = receive(client, sup, db, fish, condition="chilled_raw", supplier_lot="SA1", temp_c=3, qty=10, unit="kg", expiry_on="2026-03-04").json()
+    now = timeutil.utc_now()
+    delta = lambda x: round((datetime.fromisoformat(x["use_by"].replace("Z", "")) - now).total_seconds() / 3600)
+    frozen = client.post(f"{LOTS}/{chilled['id']}/split", headers=cook, json={"temp_c": 3, "parts": [part(condition="frozen", size=200, unit="g", count=1)]}).json()["lots"][0]
+    assert delta(frozen) == 1440                                                                   # the supplier's chilled date no longer limits it
+    kept = client.post(f"{LOTS}/{chilled['id']}/split", headers=cook, json={"temp_c": 3, "parts": [{**part(condition="frozen", size=200, unit="g", count=1), "keep_supplier_date": True}]}).json()["lots"][0]
+    assert delta(kept) < 1440 and kept["use_by_limited"] is True                                   # unless the supplier's date is asked for
+    later = client.put(f"{LOTS}/{frozen['id']}/portion", headers=m, json={"condition": "frozen", "reason": "check"})
+    assert later.status_code == 200 and delta(later.json()) == 1440                                # a correction keeps the frozen shelf life
