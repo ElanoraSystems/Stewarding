@@ -499,7 +499,11 @@ def list_lots(q: str | None = None, lot_status: str | None = Query(None, alias="
     if q:
         like = f"%{q.strip()}%"
         stmt = stmt.where(or_(Lot.code.ilike(like), FoodItem.name.ilike(like), Lot.supplier_lot.ilike(like), Lot.pack_description.ilike(like)))
-    if lot_status in STATUSES:
+    if lot_status == "live":  # still in the kitchen: usable, or held for a manager to decide
+        stmt = stmt.where(Lot.status.in_(("active", "on_hold")))
+    elif lot_status == "history":  # finished with: used up or discarded
+        stmt = stmt.where(Lot.status.in_(("used_up", "discarded")))
+    elif lot_status in STATUSES:
         stmt = stmt.where(Lot.status == lot_status)
     if food_group in GROUPS:
         stmt = stmt.where(Lot.food_group == food_group)
