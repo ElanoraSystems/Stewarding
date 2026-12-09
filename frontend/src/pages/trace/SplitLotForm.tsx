@@ -11,6 +11,7 @@ import { fmtDate, fmtDateTime } from '@/lib/format'
 import { useRun } from '@/lib/toast'
 import { amountText, cutTotal, cutsUse } from '@/lib/units'
 import { useApi } from '@/lib/useApi'
+import { ThawModal } from '@/pages/trace/DefrostModals'
 import { LabelActions } from '@/pages/trace/LabelActions'
 import type { PortionName } from '@/pages/trace/PortionNamesTab'
 import { RECEIVED_CONDITIONS, type Lot, type Trace } from '@/pages/trace/types'
@@ -37,8 +38,8 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
   const [minutesOut, setMinutesOut] = useState('')
   const [made, setMade] = useState<Lot[] | null>(null)
   const [warnings, setWarnings] = useState<string[]>([])  // for example: defrosting of this lot is not finished yet
-  const [notThawed, setNotThawed] = useState(false)
-  const trace = useApi<Trace>(chosen[0] ? `/lots/${chosen[0].id}` : null).data
+  const [defrosting, setDefrosting] = useState(false)
+  const { data: trace, reload } = useApi<Trace>(chosen[0] ? `/lots/${chosen[0].id}` : null)
   const parent = trace?.lot
   const portionNames = useApi<PortionName[]>('/lots/portion-names').data ?? []
   const suggested = portionNames.filter((n) => n.food_item_id === null || n.food_item_id === parent?.food_item_id)
@@ -46,10 +47,10 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
   const thawed = parent?.condition === 'thawed'
   const using = balance ? cutsUse(balance, parts) : null
   const over = balance && using ? using.portions + using.waste > balance.left : false
-  const chilledPart = parts.some((p) => (thawed ? 'thawed' : p.condition) !== 'frozen')
+  const storedAs = (p: { condition: string }) => (thawed && p.condition !== 'frozen' ? 'thawed' : p.condition)  // a defrosted lot's portions are defrosted unless frozen again
+  const chilledPart = parts.some((p) => storedAs(p) !== 'frozen')
   const tooWarm = temp !== '' && Number(temp) > 5 && chilledPart  // the usual chilled limit; the server applies the configured one
-  const stillFrozen = parent?.condition === 'frozen'  // recorded as frozen: if it was taken out to defrost, the thaw was missed
-  const unthawedChilled = stillFrozen && parts.some((p) => p.condition !== 'frozen')
+  const stillFrozen = parent?.condition === 'frozen'  // every lot is defrosted (time in and time out recorded) before it is portioned
   const tooLong = minutesOut !== '' && Number(minutesOut) > 120 && chilledPart
   const patch = (index: number, change: Partial<ReturnType<typeof blank>>) => setParts((all) => all.map((p, n) => (n === index ? { ...p, ...change } : p)))
 
@@ -62,10 +63,10 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
         finish_parent: finish,
         temp_c: temp !== '' ? Number(temp) : null, minutes_out: minutesOut !== '' ? Number(minutesOut) : null,
         parts: parts.map((p) => ({
-          description: p.name, count: Number(p.count), condition: thawed ? 'thawed' : p.condition,
+          description: p.name, count: Number(p.count), condition: storedAs(p),
           size: Number(p.size), unit: p.unit, waste: p.waste !== '' ? Number(p.waste) : null,
           keep_supplier_date: !thawed && !!parent?.expiry_on && p.keep,
-          vacuum_packed: !thawed && p.condition === 'frozen' && p.vacuum,
+          vacuum_packed: p.condition === 'frozen' && p.vacuum,
         })),
       } })
       lots = result.lots
@@ -144,12 +145,12 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
                   )}
                 </Field>
                 <Field label="Stored as">
-                  <Select value={thawed ? 'thawed' : p.condition} disabled={thawed} onChange={(e) => patch(i, { condition: e.target.value })}>
-                    {thawed ? <option value="thawed">Defrosted</option> : RECEIVED_CONDITIONS.map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+                  <Select value={storedAs(p)} onChange={(e) => patch(i, { condition: e.target.value })}>
+                    {thawed ? <><option value="thawed">Defrosted</option><option value="frozen">Frozen again (flagged as possibly refrozen)</option></> : RECEIVED_CONDITIONS.map(([key, text]) => <option key={key} value={key}>{text}</option>)}
                   </Select>
                 </Field>
               </div>
-              {!thawed && p.condition === 'frozen' && (
+              {p.condition === 'frozen' && (
                 <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={p.vacuum} onChange={(e) => patch(i, { vacuum: e.target.checked })} /> Vacuum packed (keeps longer when frozen)</label>
               )}
               {!thawed && parent?.expiry_on && (
@@ -196,14 +197,15 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
       )}
       {stillFrozen && (
         <div role="alert" className="space-y-2 rounded-lg border border-danger/40 bg-danger-soft p-3 text-sm">
-          <p className="flex items-start gap-2 font-semibold text-danger"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> This lot is still recorded as frozen.</p>
-          <p>If it was taken out of the freezer to defrost, stop: open the lot in Received lots and press <strong>Defrost this lot</strong> first. Defrosted food cannot be frozen again.</p>
-          {unthawedChilled && <p className="font-semibold text-danger">A frozen lot cannot be cut into chilled portions without being defrosted. Defrost it first, or store these portions as frozen.</p>}
-          {!unthawedChilled && <label className="flex items-center gap-2 font-medium"><input type="checkbox" checked={notThawed} onChange={(e) => setNotThawed(e.target.checked)} /> It was never thawed: it is being cut while still frozen</label>}
+          <p className="flex items-start gap-2 font-semibold text-danger"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> This lot is frozen. Defrost it first.</p>
+          <p>Record the defrosting time in and time out, then portion it. Portions can be stored as defrosted, or frozen again (they are then flagged as possibly refrozen).</p>
+          {trace?.defrost && <Button type="button" onClick={() => setDefrosting(true)}>Defrost this lot</Button>}
         </div>
       )}
+      {thawed && <p className="text-sm text-ink-muted">This lot is defrosted. Portions stay defrosted, or can be frozen again: they are then flagged as possibly refrozen and never outlast the defrosted limit.</p>}
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={finish} onChange={(e) => setFinish(e.target.checked)} /> Nothing is left of the original pack (mark it used up)</label>
-      <Button type="submit" disabled={chosen.length === 0 || unthawedChilled || (stillFrozen && !notThawed)}>Create portion lots and labels</Button>
+      <Button type="submit" disabled={chosen.length === 0 || stillFrozen}>Create portion lots and labels</Button>
+      {defrosting && parent && trace?.defrost && <ThawModal lot={parent} limits={trace.defrost.limits} left={trace.balance?.left} unit={trace.balance?.unit} onClose={() => setDefrosting(false)} onDone={() => reload()} />}
     </form>
   )
 }
