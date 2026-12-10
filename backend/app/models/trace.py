@@ -60,6 +60,7 @@ class Lot(Base):
     unit: Mapped[str | None] = mapped_column(String(20))
     waste_qty: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))  # trim and loss from cutting this lot, in the same unit as qty
     pack_count: Mapped[int | None] = mapped_column(Integer)
+    packs_used: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # packs of this portion lot already used; pack_count and qty stay as portioned
     pack_description: Mapped[str | None] = mapped_column(String(120))
     tag_number: Mapped[str | None] = mapped_column(String(60))  # shellfish or other tag
     origin: Mapped[str | None] = mapped_column(String(60))  # country or place the meat came from; portions keep their parent's
