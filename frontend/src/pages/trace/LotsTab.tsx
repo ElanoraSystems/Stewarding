@@ -1,12 +1,15 @@
 import { Search } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Pagination } from '@/components/ui/pagination'
 import { Select } from '@/components/ui/select'
 import { EmptyState, Skeleton } from '@/components/ui/table'
+import { useAuth } from '@/lib/auth'
 import { FOOD_GROUPS } from '@/lib/reportCatalog'
 import { qs, useApi } from '@/lib/useApi'
+import { BulkStatusModal } from '@/pages/trace/BulkStatusModal'
 import { LotFamily } from '@/pages/trace/LotFamily'
 import { STATUS_LABEL, type Lot } from '@/pages/trace/types'
 
@@ -31,6 +34,10 @@ export function LotsTab({ kind: initialKind }: { kind: 'received' | 'portion' | 
   const [supplier, setSupplier] = useState('')
   const [soon, setSoon] = useState(() => params.get('filter') === 'soon')
   const [page, setPage] = useState(1)
+  const { me } = useAuth()
+  const canClear = !!me && (me.permissions.includes('lot.split') || me.permissions.includes('lot.manage'))
+  const [picked, setPicked] = useState<number[]>([])  // ticked lots, cleared together
+  const [clearing, setClearing] = useState<{ ids: number[]; status: 'used_up' | 'discarded' } | null>(null)
   const navigate = useNavigate()
   const setOpen = (id: number) => navigate(`/traceability/lot/${id}`)
   // a label's QR code opens its lot: /l/CODE leads here with ?lot=CODE
@@ -42,7 +49,9 @@ export function LotsTab({ kind: initialKind }: { kind: 'received' | 'portion' | 
     }
   }, [linked.data, navigate])
   const suppliers = useApi<{ id: number; name: string }[]>('/lots/suppliers')
-  const { data, loading } = useApi<{ total: number; items: Lot[] }>(`/lots${qs({ kind: kind === 'all' ? '' : kind, storage, q: search, status: status || view, food_group: group, supplier_id: supplier, expiring_hours: soon ? 48 : '', page, size: SIZE })}`)
+  const { data, loading, reload } = useApi<{ total: number; items: Lot[] }>(`/lots${qs({ kind: kind === 'all' ? '' : kind, storage, q: search, status: status || view, food_group: group, supplier_id: supplier, expiring_hours: soon ? 48 : '', page, size: SIZE })}`)
+  // a ticked lot that is no longer on the page (another page, filter or search) is unticked, so nothing out of sight is cleared
+  useEffect(() => { if (data) setPicked((p) => (p.every((id) => data.items.some((l) => l.id === id)) ? p : p.filter((id) => data.items.some((l) => l.id === id)))) }, [data])
 
   return (
     <div className="space-y-4">
@@ -87,16 +96,42 @@ export function LotsTab({ kind: initialKind }: { kind: 'received' | 'portion' | 
             className={`min-h-10 rounded-full border px-4 text-sm font-medium ${storage === key ? 'border-brand bg-brand-soft text-brand-deep' : 'border-border bg-surface text-ink-muted hover:bg-surface-muted'}`}>{text}</button>
         ))}
       </div>
+      {canClear && view === 'live' && (data?.items.some((l) => l.status === 'active') ?? false) && (
+        <div className="sticky top-0 z-10 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface p-3">
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" className="h-5 w-5" checked={!!data && picked.length > 0 && data.items.filter((l) => l.status === 'active').every((l) => picked.includes(l.id))}
+              onChange={(e) => setPicked(e.target.checked ? (data?.items ?? []).filter((l) => l.status === 'active').map((l) => l.id) : [])} /> Select all on this page
+          </label>
+          {picked.length > 0 && (
+            <>
+              <span className="text-sm font-medium">{picked.length} selected</span>
+              <Button type="button" size="sm" onClick={() => setClearing({ ids: picked, status: 'used_up' })}>Mark as used up</Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => setClearing({ ids: picked, status: 'discarded' })}>Discard</Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setPicked([])}>Clear selection</Button>
+            </>
+          )}
+        </div>
+      )}
       {loading && !data && <Skeleton className="h-32 w-full" />}
       <div className="space-y-4">
         {data?.items.map((l, i) => (
           <div key={l.id} className="space-y-2">
             {dayKey(l.created_at) !== dayKey(data.items[i - 1]?.created_at) && <h3 className="pt-2 text-sm font-semibold uppercase tracking-wide text-ink-muted">{dayHeading(l.created_at)}{l.kind === 'received' ? ' - received' : ' - portioned'}</h3>}
-            <LotFamily lot={l} onOpen={setOpen} showPortions={false} />
+            {canClear && view === 'live' && l.status === 'active' ? (
+              <div className="flex items-start gap-3">
+                <input type="checkbox" aria-label={`Select ${l.code}`} className="mt-5 h-5 w-5 shrink-0" checked={picked.includes(l.id)}
+                  onChange={(e) => setPicked((all) => (e.target.checked ? [...all, l.id] : all.filter((id) => id !== l.id)))} />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <LotFamily lot={l} onOpen={setOpen} showPortions={false} />
+                  <div className="flex justify-end"><Button type="button" size="sm" variant="outline" onClick={() => setClearing({ ids: [l.id], status: 'used_up' })}>Used up</Button></div>
+                </div>
+              </div>
+            ) : <LotFamily lot={l} onOpen={setOpen} showPortions={false} />}
           </div>
         ))}
       </div>
       {data?.items.length === 0 && <EmptyState title={view === 'history' ? 'Nothing used up or discarded yet' : kind === 'received' ? 'No deliveries found' : kind === 'portion' ? 'No portioned lots found' : 'No lots found'} />}
+      {clearing && <BulkStatusModal ids={clearing.ids} status={clearing.status} onClose={() => setClearing(null)} onDone={() => { setPicked([]); reload() }} />}
       {data && <Pagination page={page} size={SIZE} total={data.total} onPage={setPage} />}
     </div>
   )
