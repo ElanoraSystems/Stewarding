@@ -1,4 +1,5 @@
-import { lazy, Suspense } from 'react'
+import { Suspense } from 'react'
+import { lazyPage } from '@/lib/lazyPage'
 import { Navigate, Route, Routes, useParams } from 'react-router-dom'
 import { AppLayout } from '@/components/AppLayout'
 import { RequireModule } from '@/components/RequireModule'
@@ -8,35 +9,35 @@ import { DashboardPage } from '@/pages/DashboardPage'
 import { LoginPage } from '@/pages/LoginPage'
 
 // every page except the first screens loads on demand, so the first download is small
-const AttendancePage = lazy(() => import('@/pages/AttendancePage').then((m) => ({ default: m.AttendancePage })))
-const AuditPage = lazy(() => import('@/pages/AuditPage').then((m) => ({ default: m.AuditPage })))
-const BreakagePage = lazy(() => import('@/pages/BreakagePage').then((m) => ({ default: m.BreakagePage })))
-const TraceabilityPage = lazy(() => import('@/pages/TraceabilityPage').then((m) => ({ default: m.TraceabilityPage })))
-const CheckInPage = lazy(() => import('@/pages/CheckInPage').then((m) => ({ default: m.CheckInPage })))
-const SchedulePage = lazy(() => import('@/pages/SchedulePage').then((m) => ({ default: m.SchedulePage })))
-const CountSheetPage = lazy(() => import('@/pages/CountSheetPage').then((m) => ({ default: m.CountSheetPage })))
-const ChecklistsPage = lazy(() => import('@/pages/ChecklistsPage').then((m) => ({ default: m.ChecklistsPage })))
-const EmployeesPage = lazy(() => import('@/pages/EmployeesPage').then((m) => ({ default: m.EmployeesPage })))
-const InventoryPage = lazy(() => import('@/pages/InventoryPage').then((m) => ({ default: m.InventoryPage })))
-const ModulePage = lazy(() => import('@/pages/ModulePage').then((m) => ({ default: m.ModulePage })))
-const ScanPage = lazy(() => import('@/pages/ScanPage').then((m) => ({ default: m.ScanPage })))
-const ProfilePage = lazy(() => import('@/pages/ProfilePage').then((m) => ({ default: m.ProfilePage })))
-const ReportsPage = lazy(() => import('@/pages/ReportsPage').then((m) => ({ default: m.ReportsPage })))
-const LotPage = lazy(() => import('@/pages/trace/LotPage').then((m) => ({ default: m.LotPage })))
-const RosterPage = lazy(() => import('@/pages/RosterPage').then((m) => ({ default: m.RosterPage })))
-const SettingsPage = lazy(() => import('@/pages/SettingsPage').then((m) => ({ default: m.SettingsPage })))
-const TasksPage = lazy(() => import('@/pages/TasksPage').then((m) => ({ default: m.TasksPage })))
-const StockMovementsPage = lazy(() => import('@/pages/StockMovementsPage').then((m) => ({ default: m.StockMovementsPage })))
-const CalibrationPage = lazy(() => import('@/pages/CalibrationPage').then((m) => ({ default: m.CalibrationPage })))
-const AllergenPage = lazy(() => import('@/pages/AllergenPage').then((m) => ({ default: m.AllergenPage })))
-const CapaPage = lazy(() => import('@/pages/CapaPage').then((m) => ({ default: m.CapaPage })))
-const CompliancePage = lazy(() => import('@/pages/CompliancePage').then((m) => ({ default: m.CompliancePage })))
-const HygienePage = lazy(() => import('@/pages/HygienePage').then((m) => ({ default: m.HygienePage })))
-const MyHygienePage = lazy(() => import('@/pages/MyHygienePage').then((m) => ({ default: m.MyHygienePage })))
-const PestPage = lazy(() => import('@/pages/PestPage').then((m) => ({ default: m.PestPage })))
-const MonitoringPage = lazy(() => import('@/pages/MonitoringPage').then((m) => ({ default: m.MonitoringPage })))
-const TrainingCoursePage = lazy(() => import('@/pages/training/TrainingCoursePage').then((m) => ({ default: m.TrainingCoursePage })))
-const TrainingPage = lazy(() => import('@/pages/training/TrainingPage').then((m) => ({ default: m.TrainingPage })))
+const AttendancePage = lazyPage(() => import('@/pages/AttendancePage').then((m) => ({ default: m.AttendancePage })))
+const AuditPage = lazyPage(() => import('@/pages/AuditPage').then((m) => ({ default: m.AuditPage })))
+const BreakagePage = lazyPage(() => import('@/pages/BreakagePage').then((m) => ({ default: m.BreakagePage })))
+const TraceabilityPage = lazyPage(() => import('@/pages/TraceabilityPage').then((m) => ({ default: m.TraceabilityPage })))
+const CheckInPage = lazyPage(() => import('@/pages/CheckInPage').then((m) => ({ default: m.CheckInPage })))
+const SchedulePage = lazyPage(() => import('@/pages/SchedulePage').then((m) => ({ default: m.SchedulePage })))
+const CountSheetPage = lazyPage(() => import('@/pages/CountSheetPage').then((m) => ({ default: m.CountSheetPage })))
+const ChecklistsPage = lazyPage(() => import('@/pages/ChecklistsPage').then((m) => ({ default: m.ChecklistsPage })))
+const EmployeesPage = lazyPage(() => import('@/pages/EmployeesPage').then((m) => ({ default: m.EmployeesPage })))
+const InventoryPage = lazyPage(() => import('@/pages/InventoryPage').then((m) => ({ default: m.InventoryPage })))
+const ModulePage = lazyPage(() => import('@/pages/ModulePage').then((m) => ({ default: m.ModulePage })))
+const ScanPage = lazyPage(() => import('@/pages/ScanPage').then((m) => ({ default: m.ScanPage })))
+const ProfilePage = lazyPage(() => import('@/pages/ProfilePage').then((m) => ({ default: m.ProfilePage })))
+const ReportsPage = lazyPage(() => import('@/pages/ReportsPage').then((m) => ({ default: m.ReportsPage })))
+const LotPage = lazyPage(() => import('@/pages/trace/LotPage').then((m) => ({ default: m.LotPage })))
+const RosterPage = lazyPage(() => import('@/pages/RosterPage').then((m) => ({ default: m.RosterPage })))
+const SettingsPage = lazyPage(() => import('@/pages/SettingsPage').then((m) => ({ default: m.SettingsPage })))
+const TasksPage = lazyPage(() => import('@/pages/TasksPage').then((m) => ({ default: m.TasksPage })))
+const StockMovementsPage = lazyPage(() => import('@/pages/StockMovementsPage').then((m) => ({ default: m.StockMovementsPage })))
+const CalibrationPage = lazyPage(() => import('@/pages/CalibrationPage').then((m) => ({ default: m.CalibrationPage })))
+const AllergenPage = lazyPage(() => import('@/pages/AllergenPage').then((m) => ({ default: m.AllergenPage })))
+const CapaPage = lazyPage(() => import('@/pages/CapaPage').then((m) => ({ default: m.CapaPage })))
+const CompliancePage = lazyPage(() => import('@/pages/CompliancePage').then((m) => ({ default: m.CompliancePage })))
+const HygienePage = lazyPage(() => import('@/pages/HygienePage').then((m) => ({ default: m.HygienePage })))
+const MyHygienePage = lazyPage(() => import('@/pages/MyHygienePage').then((m) => ({ default: m.MyHygienePage })))
+const PestPage = lazyPage(() => import('@/pages/PestPage').then((m) => ({ default: m.PestPage })))
+const MonitoringPage = lazyPage(() => import('@/pages/MonitoringPage').then((m) => ({ default: m.MonitoringPage })))
+const TrainingCoursePage = lazyPage(() => import('@/pages/training/TrainingCoursePage').then((m) => ({ default: m.TrainingCoursePage })))
+const TrainingPage = lazyPage(() => import('@/pages/training/TrainingPage').then((m) => ({ default: m.TrainingPage })))
 
 /** The address in a label's QR code: opens that lot in Food Traceability. */
 function LotLink() {
