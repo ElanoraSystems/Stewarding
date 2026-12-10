@@ -22,6 +22,7 @@ const ModulePage = lazy(() => import('@/pages/ModulePage').then((m) => ({ defaul
 const ScanPage = lazy(() => import('@/pages/ScanPage').then((m) => ({ default: m.ScanPage })))
 const ProfilePage = lazy(() => import('@/pages/ProfilePage').then((m) => ({ default: m.ProfilePage })))
 const ReportsPage = lazy(() => import('@/pages/ReportsPage').then((m) => ({ default: m.ReportsPage })))
+const LotPage = lazy(() => import('@/pages/trace/LotPage').then((m) => ({ default: m.LotPage })))
 const RosterPage = lazy(() => import('@/pages/RosterPage').then((m) => ({ default: m.RosterPage })))
 const SettingsPage = lazy(() => import('@/pages/SettingsPage').then((m) => ({ default: m.SettingsPage })))
 const TasksPage = lazy(() => import('@/pages/TasksPage').then((m) => ({ default: m.TasksPage })))
@@ -79,6 +80,7 @@ export default function App() {
         <Route path="stock-movements" element={<RequireModule module="stock-movements"><StockMovementsPage /></RequireModule>} />
         <Route path="breakage" element={<RequireModule module="breakage"><BreakagePage /></RequireModule>} />
         <Route path="l/:code" element={<RequireModule module="traceability"><LotLink /></RequireModule>} />
+        <Route path="traceability/lot/:id" element={<RequireModule module="traceability"><LotPage /></RequireModule>} />
         <Route path="traceability" element={<RequireModule module="traceability"><TraceabilityPage /></RequireModule>} />
         <Route path="training" element={<RequireModule module="training"><TrainingPage /></RequireModule>} />
         <Route path="training/:assignmentId" element={<RequireModule module="training"><TrainingCoursePage /></RequireModule>} />

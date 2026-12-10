@@ -1,3 +1,4 @@
+import { useNavigate } from 'react-router-dom'
 import { Search } from 'lucide-react'
 import { useState } from 'react'
 import { Badge } from '@/components/ui/badge'
@@ -9,7 +10,6 @@ import { fmtDateTime } from '@/lib/format'
 import { qs, useApi } from '@/lib/useApi'
 import { amountText } from '@/lib/units'
 import { Facts } from '@/pages/trace/LotFamily'
-import { LotDetailModal } from '@/pages/trace/LotDetailModal'
 import { STATUS_LABEL, STATUS_TONE, type Lot } from '@/pages/trace/types'
 
 type Row = Lot & { finished_at: string | null; finish_note: string | null; from_lot: string | null; minutes: number | null }
@@ -29,8 +29,9 @@ export function DefrostedTab() {
   const [state, setState] = useState<'all' | 'progress' | 'finished'>('all')
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
-  const [open, setOpen] = useState<number | null>(null)
-  const { data, loading, reload } = useApi<{ total: number; items: Row[] }>(`/lots/defrosted${qs({ state, q: search, page, size: SIZE })}`)
+  const navigate = useNavigate()
+  const setOpen = (id: number) => navigate(`/traceability/lot/${id}`)
+  const { data, loading } = useApi<{ total: number; items: Row[] }>(`/lots/defrosted${qs({ state, q: search, page, size: SIZE })}`)
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface p-4">
@@ -76,7 +77,6 @@ export function DefrostedTab() {
         </ul>
       )}
       <Pagination page={page} size={SIZE} total={data?.total ?? 0} onPage={setPage} />
-      {open !== null && <LotDetailModal key={open} initialId={open} onClose={() => setOpen(null)} onChanged={reload} />}
     </div>
   )
 }
