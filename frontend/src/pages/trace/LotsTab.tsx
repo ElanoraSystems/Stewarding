@@ -21,18 +21,19 @@ const dayHeading = (iso: string) => {
 }
 
 /** Deliveries (listed together by food group) or the portion lots cut from them, each on its own tab. */
-export function LotsTab({ kind }: { kind: 'received' | 'portion' }) {
+export function LotsTab({ kind: initialKind }: { kind: 'received' | 'portion' | 'all' }) {
+  const [params, setParams] = useSearchParams()
+  const [kind, setKind] = useState<'received' | 'portion' | 'all'>(() => { const k = params.get('kind'); return k === 'received' || k === 'portion' ? k : initialKind })
   const [search, setSearch] = useState('')
   const [view, setView] = useState<'live' | 'history'>('live')  // used up and discarded lots live in History so they never mix with what is on the shelves
-  const [status, setStatus] = useState('')
+  const [status, setStatus] = useState(() => (params.get('filter') === 'hold' ? 'on_hold' : ''))
   const [group, setGroup] = useState('')
   const [storage, setStorage] = useState('')
   const [supplier, setSupplier] = useState('')
-  const [soon, setSoon] = useState(false)
+  const [soon, setSoon] = useState(() => params.get('filter') === 'soon')
   const [page, setPage] = useState(1)
   const [open, setOpen] = useState<number | null>(null)
   // a label's QR code opens its lot: /l/CODE leads here with ?lot=CODE
-  const [params, setParams] = useSearchParams()
   const wanted = params.get('lot')
   const linked = useApi<{ id: number }>(wanted ? `/lots/by-code/${encodeURIComponent(wanted)}` : null)
   useEffect(() => {
@@ -42,10 +43,16 @@ export function LotsTab({ kind }: { kind: 'received' | 'portion' }) {
     }
   }, [linked.data, setParams])
   const suppliers = useApi<{ id: number; name: string }[]>('/lots/suppliers')
-  const { data, loading, reload } = useApi<{ total: number; items: Lot[] }>(`/lots${qs({ kind, storage, q: search, status: status || view, food_group: group, supplier_id: supplier, expiring_hours: soon ? 48 : '', page, size: SIZE })}`)
+  const { data, loading, reload } = useApi<{ total: number; items: Lot[] }>(`/lots${qs({ kind: kind === 'all' ? '' : kind, storage, q: search, status: status || view, food_group: group, supplier_id: supplier, expiring_hours: soon ? 48 : '', page, size: SIZE })}`)
 
   return (
     <div className="space-y-4">
+      <div role="group" aria-label="Deliveries or portions" className="inline-flex overflow-hidden rounded-lg border border-border">
+        {([['all', 'All'], ['received', 'Deliveries'], ['portion', 'Portions']] as const).map(([key, text]) => (
+          <button key={key} type="button" aria-pressed={kind === key} onClick={() => { setKind(key); setPage(1) }}
+            className={`min-h-10 px-4 text-sm font-medium ${kind === key ? 'bg-brand-soft text-brand-deep' : 'bg-surface text-ink-muted hover:bg-surface-muted'}`}>{text}</button>
+        ))}
+      </div>
       <div role="group" aria-label="Live or history" className="flex gap-2">
         {([['live', 'Live'], ['history', 'History (used up or discarded)']] as const).map(([key, text]) => (
           <button key={key} type="button" aria-pressed={view === key} onClick={() => { setView(key); setStatus(''); setSoon(false); setPage(1) }}
@@ -55,7 +62,7 @@ export function LotsTab({ kind }: { kind: 'received' | 'portion' }) {
       <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface p-4">
         <div className="relative min-w-52 flex-1">
           <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-ink-muted" aria-hidden />
-          <Input aria-label="Search lots" className="pl-9" placeholder="Lot code, food, portion name or supplier lot" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1) }} />
+          <Input aria-label="Search lots" autoFocus={params.get('find') === '1'} className="pl-9" placeholder="Lot code, food, portion name or supplier lot" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1) }} />
         </div>
         <Select aria-label="Status" className="w-auto" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1) }}>
           <option value="">{view === 'live' ? 'Active or on hold' : 'Used up or discarded'}</option>
@@ -85,12 +92,12 @@ export function LotsTab({ kind }: { kind: 'received' | 'portion' }) {
       <div className="space-y-4">
         {data?.items.map((l, i) => (
           <div key={l.id} className="space-y-2">
-            {dayKey(l.created_at) !== dayKey(data.items[i - 1]?.created_at) && <h3 className="pt-2 text-sm font-semibold uppercase tracking-wide text-ink-muted">{dayHeading(l.created_at)}{kind === 'received' ? ' - received' : ' - portioned'}</h3>}
+            {dayKey(l.created_at) !== dayKey(data.items[i - 1]?.created_at) && <h3 className="pt-2 text-sm font-semibold uppercase tracking-wide text-ink-muted">{dayHeading(l.created_at)}{l.kind === 'received' ? ' - received' : ' - portioned'}</h3>}
             <LotFamily lot={l} onOpen={setOpen} showPortions={false} />
           </div>
         ))}
       </div>
-      {data?.items.length === 0 && <EmptyState title={view === 'history' ? 'Nothing used up or discarded yet' : kind === 'received' ? 'No deliveries found' : 'No portioned lots found'} />}
+      {data?.items.length === 0 && <EmptyState title={view === 'history' ? 'Nothing used up or discarded yet' : kind === 'received' ? 'No deliveries found' : kind === 'portion' ? 'No portioned lots found' : 'No lots found'} />}
       {data && <Pagination page={page} size={SIZE} total={data.total} onPage={setPage} />}
       {open !== null && <LotDetailModal key={open} initialId={open} onClose={() => setOpen(null)} onChanged={reload} />}
     </div>

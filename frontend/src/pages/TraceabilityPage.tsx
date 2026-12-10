@@ -4,6 +4,7 @@ import { SectionTabs } from '@/components/SectionTabs'
 import { useAuth } from '@/lib/auth'
 import { FoodItemsTab } from '@/pages/trace/FoodItemsTab'
 import { DefrostedTab } from '@/pages/trace/DefrostedTab'
+import { TodayTab } from '@/pages/trace/TodayTab'
 import { LotsTab } from '@/pages/trace/LotsTab'
 import { PortionNamesTab } from '@/pages/trace/PortionNamesTab'
 import { RecallTab } from '@/pages/trace/RecallTab'
@@ -13,8 +14,8 @@ import { RulesTab } from '@/pages/trace/RulesTab'
 import { SplitLotForm } from '@/pages/trace/SplitLotForm'
 
 const TABS = [
-  ['lots', 'Received lots', 'lot.view'],
-  ['portioned', 'Portioned lots', 'lot.view'],
+  ['today', 'Today', 'lot.view'],
+  ['lots', 'Lots', 'lot.view'],
   ['defrosted', 'Defrosting and defrosted', 'lot.view'],
   ['recall', 'Recall trace', 'lot.view'],
   ['receive', 'Receive food', 'lot.receive'],
@@ -28,7 +29,7 @@ const TABS = [
 type Tab = (typeof TABS)[number][0]
 
 const GROUPS: { title: string; keys: Tab[] }[] = [
-  { title: 'Lots', keys: ['lots', 'portioned', 'defrosted', 'recall', 'receive', 'split'] },
+  { title: 'Lots', keys: ['today', 'lots', 'defrosted', 'recall', 'receive', 'split'] },
   { title: 'Setup', keys: ['rules', 'items', 'portions', 'printers'] },
 ]
 
@@ -37,8 +38,8 @@ export function TraceabilityPage() {
   const [params, setParams] = useSearchParams()
   const [version, setVersion] = useState(0)
   const allowed = TABS.filter(([, , permission]) => me?.permissions.includes(permission))
-  const requested = params.get('tab')
-  const tab: Tab = (allowed.find(([key]) => key === requested) ?? allowed[0])?.[0] ?? 'lots'
+  const requested = params.get('tab') === 'portioned' ? 'lots' : params.get('tab')  // old links to the Portioned tab open the combined list
+  const tab: Tab = (allowed.find(([key]) => key === requested) ?? allowed[0])?.[0] ?? 'today'
   const refresh = () => setVersion((v) => v + 1)
   const groups = GROUPS
     .map((g) => ({ title: g.title, items: allowed.filter(([key]) => g.keys.includes(key)).map(([key, label]) => ({ key, label })) }))
@@ -48,8 +49,8 @@ export function TraceabilityPage() {
     <div className="space-y-6">
       <h1 className="text-2xl font-semibold">Food Traceability</h1>
       <SectionTabs label="Traceability" groups={groups} active={tab} onSelect={(key) => setParams({ tab: key })} />
-      {tab === 'lots' && <LotsTab key={`lots-${version}`} kind="received" />}
-      {tab === 'portioned' && <LotsTab key={`portioned-${version}`} kind="portion" />}
+      {tab === 'today' && <TodayTab key={`today-${version}`} />}
+      {tab === 'lots' && <LotsTab key={`lots-${version}-${params.get("filter")}-${params.get("kind")}-${params.get("tab")}`} kind={params.get('tab') === 'portioned' ? 'portion' : 'all'} />}
       {tab === 'defrosted' && <DefrostedTab key={`defrosted-${version}`} />}
       {tab === 'recall' && <RecallTab initialCode={params.get('lot') ?? ''} />}
       {tab === 'receive' && <ReceiveLotForm onSaved={refresh} />}
