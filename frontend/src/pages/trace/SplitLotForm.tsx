@@ -29,9 +29,9 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: str
   )
 }
 
-export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
+export function SplitLotForm({ onSaved, initialLot }: { onSaved: () => void; initialLot?: LotChoice }) {
   const run = useRun()
-  const [chosen, setChosen] = useState<LotChoice[]>([])
+  const [chosen, setChosen] = useState<LotChoice[]>(initialLot ? [initialLot] : [])  // the lot page's Portion this lot button arrives with its lot chosen
   const [parts, setParts] = useState([blank()])
   const [finish, setFinish] = useState(false)
   const [temp, setTemp] = useState('')

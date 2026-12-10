@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import { DefrostedTab } from '@/pages/trace/DefrostedTab'
 
@@ -15,7 +16,7 @@ vi.mock('@/lib/useApi', async (orig) => ({
 
 describe('DefrostedTab', () => {
   it('shows time in, time out and what is still defrosting', () => {
-    render(<DefrostedTab />)
+    render(<MemoryRouter><DefrostedTab /></MemoryRouter>)
     expect(screen.getByText('Whole lot')).toBeInTheDocument()
     expect(screen.getByText(/Waiting for the time out, 1 h 30 min so far/)).toBeInTheDocument()
     expect(screen.getByText(/taken from L-9/)).toBeInTheDocument()

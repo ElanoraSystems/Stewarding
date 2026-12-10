@@ -1,13 +1,12 @@
 import { Search } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Input } from '@/components/ui/input'
 import { Pagination } from '@/components/ui/pagination'
 import { Select } from '@/components/ui/select'
 import { EmptyState, Skeleton } from '@/components/ui/table'
 import { FOOD_GROUPS } from '@/lib/reportCatalog'
 import { qs, useApi } from '@/lib/useApi'
-import { LotDetailModal } from '@/pages/trace/LotDetailModal'
 import { LotFamily } from '@/pages/trace/LotFamily'
 import { STATUS_LABEL, type Lot } from '@/pages/trace/types'
 
@@ -22,7 +21,7 @@ const dayHeading = (iso: string) => {
 
 /** Deliveries (listed together by food group) or the portion lots cut from them, each on its own tab. */
 export function LotsTab({ kind: initialKind }: { kind: 'received' | 'portion' | 'all' }) {
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
   const [kind, setKind] = useState<'received' | 'portion' | 'all'>(() => { const k = params.get('kind'); return k === 'received' || k === 'portion' ? k : initialKind })
   const [search, setSearch] = useState('')
   const [view, setView] = useState<'live' | 'history'>('live')  // used up and discarded lots live in History so they never mix with what is on the shelves
@@ -32,18 +31,18 @@ export function LotsTab({ kind: initialKind }: { kind: 'received' | 'portion' | 
   const [supplier, setSupplier] = useState('')
   const [soon, setSoon] = useState(() => params.get('filter') === 'soon')
   const [page, setPage] = useState(1)
-  const [open, setOpen] = useState<number | null>(null)
+  const navigate = useNavigate()
+  const setOpen = (id: number) => navigate(`/traceability/lot/${id}`)
   // a label's QR code opens its lot: /l/CODE leads here with ?lot=CODE
   const wanted = params.get('lot')
   const linked = useApi<{ id: number }>(wanted ? `/lots/by-code/${encodeURIComponent(wanted)}` : null)
   useEffect(() => {
     if (linked.data) {
-      setOpen(linked.data.id)
-      setParams({ tab: 'lots' }, { replace: true })
+      navigate(`/traceability/lot/${linked.data.id}`, { replace: true })  // a label's QR code lands on the lot's own page
     }
-  }, [linked.data, setParams])
+  }, [linked.data, navigate])
   const suppliers = useApi<{ id: number; name: string }[]>('/lots/suppliers')
-  const { data, loading, reload } = useApi<{ total: number; items: Lot[] }>(`/lots${qs({ kind: kind === 'all' ? '' : kind, storage, q: search, status: status || view, food_group: group, supplier_id: supplier, expiring_hours: soon ? 48 : '', page, size: SIZE })}`)
+  const { data, loading } = useApi<{ total: number; items: Lot[] }>(`/lots${qs({ kind: kind === 'all' ? '' : kind, storage, q: search, status: status || view, food_group: group, supplier_id: supplier, expiring_hours: soon ? 48 : '', page, size: SIZE })}`)
 
   return (
     <div className="space-y-4">
@@ -99,7 +98,6 @@ export function LotsTab({ kind: initialKind }: { kind: 'received' | 'portion' | 
       </div>
       {data?.items.length === 0 && <EmptyState title={view === 'history' ? 'Nothing used up or discarded yet' : kind === 'received' ? 'No deliveries found' : kind === 'portion' ? 'No portioned lots found' : 'No lots found'} />}
       {data && <Pagination page={page} size={SIZE} total={data.total} onPage={setPage} />}
-      {open !== null && <LotDetailModal key={open} initialId={open} onClose={() => setOpen(null)} onChanged={reload} />}
     </div>
   )
 }
