@@ -190,7 +190,9 @@ export function SplitLotForm({ onSaved, initialLot }: { onSaved: () => void; ini
                 <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={p.vacuum} onChange={(e) => patch(i, { vacuum: e.target.checked })} /> Vacuum packed (keeps longer when frozen)</label>
               )}
               {parent && p.name.trim() !== '' && !stillFrozen && <UseByPreview lotId={parent.id} condition={storedAs(p)} vacuum={p.condition === 'frozen' && p.vacuum} marinated={p.marinated} />}
-              {parent?.expiry_on && <p className="text-xs text-ink-muted">Cutting a portion opens the pack: the in-house limit counts from now, and never goes past the supplier&apos;s date ({fmtDate(parent.expiry_on)}).</p>}
+              {parent?.expiry_on && (p.condition === 'frozen' && parent.condition !== 'frozen' && parent.condition !== 'thawed'
+                ? <p className="text-xs text-ink-muted">Frozen in-house: the frozen shelf life counts from now, and the supplier&apos;s chilled date no longer limits it.</p>
+                : <p className="text-xs text-ink-muted">Cutting a portion opens the pack: the in-house limit counts from now, and never goes past the supplier&apos;s date ({fmtDate(parent.expiry_on)}).</p>)}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                 <Field label="Size of one portion"><Input required type="number" min={0.01} step="any" value={p.size} onChange={(e) => patch(i, { size: e.target.value })} /></Field>
                 <Field label="Unit">
