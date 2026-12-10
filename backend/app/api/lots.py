@@ -1096,6 +1096,59 @@ class DefrostedIn(BaseModel):
     temp_c: Decimal = Field(ge=-60, le=80)  # core temperature once defrosted, as the defrosting log's time out
 
 
+class IssueIn(BaseModel):
+    location_id: int  # the outlet the food goes to
+    qty: Decimal | None = Field(default=None, gt=0, le=1000000)  # in the lot's unit; empty is all that is left
+    note: str | None = Field(default=None, max_length=200)
+
+
+@router.post("/{lot_id}/issue", status_code=201)
+def issue_lot(lot_id: int, body: IssueIn, user: User = Depends(require("lot.split")), db: Session = Depends(get_db)):
+    """Sends all or part of a lot to another location (an outlet): the amount becomes its own lot there, linked to this one, with the same storage and use-by, and gets its own label."""
+    lot = _get(db, user, lot_id)
+    now = timeutil.utc_now()
+    reason = usable(lot, now)
+    if reason:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"{reason}, so it cannot be issued")
+    dest = db.get(Location, body.location_id)
+    if not dest:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Location not found")
+    check_location(user, db, dest.id)
+    if dest.id == lot.location_id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose a different location from the one the lot is in")
+    if lot.thawed_at is not None and not db.scalar(select(LotEvent.id).where(LotEvent.lot_id == lot.id, LotEvent.kind == "defrosted")):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Defrosting of this lot is not finished. Record the time out first, then issue it")
+    left = balance(db, lot)
+    if left is None:
+        if body.qty is not None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "This lot has no recorded quantity, so it can only be issued whole")
+        amount, unit, finish = None, lot.unit, True
+    else:
+        amount = body.qty if body.qty is not None else Decimal(str(left["left"]))
+        if float(amount) <= 0:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Nothing is left of this lot to issue")
+        if float(amount) > left["left"] + 1e-9:
+            raise HTTPException(status.HTTP_409_CONFLICT, f"Only {left['left']:g} {left['unit']} of this lot is left to issue")
+        unit, finish = lot.unit, float(amount) >= left["left"] - 1e-9
+    said = f"{amount:g} {unit}" if amount is not None else "the whole lot"
+    child = Lot(code=child_code(db, lot), kind="portion", food_item_id=lot.food_item_id, food_group=lot.food_group, condition=lot.condition, thawed_at=lot.thawed_at, thawed_by=lot.thawed_by,
+                supplier_id=lot.supplier_id, supplier_lot=lot.supplier_lot, produced_on=lot.produced_on, expiry_on=lot.expiry_on, use_by=lot.use_by, qty=amount, unit=unit,
+                pack_count=1, pack_description=f"{said} issued to {dest.name}"[:120], tag_number=lot.tag_number, origin=lot.origin, location_id=dest.id, created_by=user.id, created_at=now,
+                refrozen=lot.refrozen, vacuum_packed=lot.vacuum_packed, marinated=lot.marinated, defrost_method=lot.defrost_method)
+    db.add(child)
+    db.flush()
+    db.add(LotLink(parent_id=lot.id, child_id=child.id))
+    extra = f". {_clean(body.note)}" if body.note and _clean(body.note) else ""
+    db.add(LotEvent(lot_id=lot.id, kind="issue", detail=f"Issued {said} to {dest.name} as {child.code}{extra}"[:300], user_id=user.id, at=now))
+    db.add(LotEvent(lot_id=child.id, kind="issue", detail=f"Issued from {lot.code} ({db.get(Location, lot.location_id).name}) to {dest.name}{extra}"[:300], user_id=user.id, at=now))
+    if finish:
+        lot.status = "used_up"
+        db.add(LotEvent(lot_id=lot.id, kind="status", detail=f"Used up: everything issued to {dest.name}", user_id=user.id, at=now))
+    audit(db, user, "lot.issue", "lot", lot.id, None, {"child": child.code, "to": dest.name, "qty": float(amount) if amount is not None else None, "unit": unit})
+    db.commit()
+    return {**_lot(child, _maps(db), now), "from_code": lot.code, "parent_used_up": finish}
+
+
 @router.post("/{lot_id}/thaw")
 def thaw_lot(lot_id: int, body: ThawIn, user: User = Depends(require("lot.split")), db: Session = Depends(get_db)):
     """A frozen lot becomes defrosted once: its use-by is reset by the defrosted shelf-life rule, never past the supplier's expiry. The temperature going in is recorded like the defrosting log's time in."""
@@ -1268,7 +1321,7 @@ def _uses(db: Session, lot_ids: list[int], maps: dict, codes: dict[int, str]) ->
              "tz": maps["tz"].get(r.location_id)} for r, eq, lot_id in rows]
 
 
-EVENT_TITLES = {"split": "Split", "thaw": "Defrosting started", "defrosted": "Defrosting finished", "defrost_check": "Defrost checked", "status": "Status changed"}
+EVENT_TITLES = {"split": "Split", "thaw": "Defrosting started", "defrosted": "Defrosting finished", "defrost_check": "Defrost checked", "status": "Status changed", "issue": "Issued to outlet"}
 
 
 def _timeline(db: Session, family: list[Lot], uses: list[dict], maps: dict) -> list[dict]:

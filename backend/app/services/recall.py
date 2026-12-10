@@ -13,7 +13,7 @@ from .reference import user_names
 from .traceability import CONDITIONS, balance, descendants, ancestors
 
 MAX_LOTS = 100
-EVENT_TITLES = {"split": "Split", "thaw": "Defrosted", "status": "Status changed"}
+EVENT_TITLES = {"split": "Split", "thaw": "Defrosted", "status": "Status changed", "issue": "Issued to outlet"}
 
 
 def _amount(qty: Decimal | float | None, unit: str | None) -> str:
