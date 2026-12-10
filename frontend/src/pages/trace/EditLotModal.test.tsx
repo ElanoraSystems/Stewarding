@@ -1,10 +1,11 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { EditLotModal } from '@/pages/trace/EditLotModal'
 import type { Lot } from '@/pages/trace/types'
 
-const mocks = vi.hoisted(() => ({ api: vi.fn(async () => ({})) }))
+const mocks = vi.hoisted(() => ({ api: vi.fn(async () => ({})), perms: ['lot.receive'] as string[] }))
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ me: { permissions: mocks.perms } }) }))
 vi.mock('@/lib/api', () => ({ api: mocks.api }))
 vi.mock('@/lib/toast', () => ({ useRun: () => async (action: () => Promise<unknown>) => (await action(), true) }))
 vi.mock('@/lib/useApi', () => ({
@@ -19,7 +20,20 @@ const lot = {
 } as unknown as Lot
 
 describe('EditLotModal', () => {
-  beforeEach(() => mocks.api.mockClear())
+  beforeEach(() => { mocks.api.mockClear(); mocks.perms = ['lot.receive'] })
+
+  it('offers the received date to managers only, and sends it when changed', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<EditLotModal lot={lot} onClose={() => {}} onSaved={() => {}} />)
+    expect(screen.queryByLabelText('Received on (date and time)')).toBeNull()
+    unmount()
+    mocks.perms = ['lot.manage']
+    render(<EditLotModal lot={lot} onClose={() => {}} onSaved={() => {}} />)
+    fireEvent.change(screen.getByLabelText('Received on (date and time)'), { target: { value: '2026-03-01T09:00' } })
+    await user.type(screen.getByLabelText(/What is being corrected and why/), 'wrong day')
+    await user.click(screen.getByRole('button', { name: 'Save correction' }))
+    expect(mocks.api).toHaveBeenCalledWith('/lots/9', { method: 'PUT', body: expect.objectContaining({ received_at: expect.any(String) }) })
+  })
 
   it('needs a reason, then sends the corrected facts', async () => {
     const user = userEvent.setup()
