@@ -7,6 +7,7 @@ import { Modal } from '@/components/ui/modal'
 import { Select } from '@/components/ui/select'
 import { SignedNumberInput } from '@/components/ui/signed-number-input'
 import { api } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { useRun } from '@/lib/toast'
 import type { Item } from '@/lib/useItems'
 import { useApi } from '@/lib/useApi'
@@ -17,12 +18,16 @@ const QTY_UNITS = ['kg', 'g', 'l', 'ml', 'pcs', 'cases', 'packs']
 /** Corrects a delivery that was entered wrongly; allowed until the lot is portioned or used in a check. */
 export function EditLotModal({ lot, onClose, onSaved }: { lot: Lot; onClose: () => void; onSaved: () => void }) {
   const run = useRun()
+  const { me } = useAuth()
+  const manager = me?.permissions.includes('lot.manage') ?? false  // only a manager can correct the received date
+  const local = (iso: string) => new Date(new Date(iso).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+  const nowLocal = local(new Date().toISOString())
   const foods = useApi<{ id: number; name: string; food_group: string; group_label: string }[]>('/lots/food-items').data ?? []
   const suppliers = useApi<{ id: number; name: string }[]>('/lots/suppliers').data ?? []
   const [form, setForm] = useState({
     item: String(lot.food_item_id), condition: lot.condition, supplier: String(lot.supplier_id ?? ''), supplier_lot: lot.supplier_lot ?? '',
     produced_on: lot.produced_on ?? '', expiry_on: lot.expiry_on ?? '', temp_c: lot.temp_c != null ? String(lot.temp_c) : '',
-    qty: lot.qty != null ? String(lot.qty) : '', unit: lot.unit ?? '', tag_number: lot.tag_number ?? '', origin: lot.origin ?? '', note: lot.note ?? '', reason: '',
+    qty: lot.qty != null ? String(lot.qty) : '', unit: lot.unit ?? '', tag_number: lot.tag_number ?? '', origin: lot.origin ?? '', note: lot.note ?? '', reason: '', received_at: local(lot.created_at),
   })
   const set = (key: keyof typeof form, value: string) => setForm((f) => ({ ...f, [key]: value }))
   const pickable = foods.map((f) => ({ id: f.id, code: f.group_label, name: f.name, unit: '' }) as Item)
@@ -37,6 +42,7 @@ export function EditLotModal({ lot, onClose, onSaved }: { lot: Lot; onClose: () 
       produced_on: form.produced_on || null, expiry_on: form.expiry_on || null, temp_c: form.temp_c !== '' ? Number(form.temp_c) : null,
       qty: form.qty !== '' ? Number(form.qty) : null, unit: form.unit || null, pack_count: lot.pack_count, tag_number: form.tag_number || null,
       origin: form.origin || null, note: form.note || null, reason: form.reason,
+      ...(manager && form.received_at && form.received_at !== local(lot.created_at) ? { received_at: new Date(form.received_at).toISOString() } : {}),
     } }), 'Lot corrected. Reprint its label')
     if (ok) {
       onSaved()
@@ -48,6 +54,7 @@ export function EditLotModal({ lot, onClose, onSaved }: { lot: Lot; onClose: () 
     <Modal open size="lg" title={`Correct lot ${lot.code}`} description="Fix a mistake made when the delivery was entered. This is possible until the lot is portioned. A new supplier lot number renumbers the lot, so reprint its label." onClose={onClose}
       footer={<><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" form="edit-lot-form" disabled={!ready}>Save correction</Button></>}>
       <form id="edit-lot-form" onSubmit={save} className="grid gap-3 sm:grid-cols-2">
+        {manager && <Field label="Received on (date and time)"><Input type="datetime-local" max={nowLocal} value={form.received_at} onChange={(e) => set('received_at', e.target.value)} /></Field>}
         <Field label="Food item"><ItemPicker label="Food item" items={pickable} value={form.item} onChange={(id) => set('item', id)} /></Field>
         <Field label="How it arrived">
           <Select value={form.condition} onChange={(e) => set('condition', e.target.value)}>

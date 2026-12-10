@@ -63,6 +63,7 @@ class ReceiveIn(BaseModel):
     tag_number: str | None = Field(default=None, max_length=60)
     origin: str | None = Field(default=None, max_length=60)
     note: str | None = Field(default=None, max_length=500)
+    received_at: datetime | None = None  # when it really arrived, if not now (entered later); none means now
 
     @field_validator("supplier_lot", mode="before")
     @classmethod
@@ -641,7 +642,8 @@ def receive_lot(body: ReceiveIn, user: User = Depends(require("lot.receive")), d
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Enter where the {GROUPS[item.food_group][0].lower()} comes from (its country of origin)")
     tz = db.get(Location, body.location_id).timezone
     now = timeutil.utc_now()
-    use_by = received_use_by(db, item.food_group, body.condition, now, body.expiry_on, tz)
+    arrived = _received_moment(body.received_at, now)
+    use_by = received_use_by(db, item.food_group, body.condition, arrived, body.expiry_on, tz)
     if use_by is not None and use_by <= now:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This food is already past its expiry date. Reject the delivery instead of receiving it")
     limit = cold_chain_limits(db)[body.condition]
@@ -649,7 +651,7 @@ def receive_lot(body: ReceiveIn, user: User = Depends(require("lot.receive")), d
     lot = Lot(code=received_code(db, body.supplier_lot), kind="received", food_item_id=item.id, food_group=item.food_group,
               condition=body.condition, supplier_id=body.supplier_id, supplier_lot=_clean(body.supplier_lot), produced_on=body.produced_on,
               expiry_on=body.expiry_on, use_by=use_by, temp_c=body.temp_c, qty=body.qty, unit=_clean(body.unit), pack_count=body.pack_count,
-              tag_number=_clean(body.tag_number), origin=_clean(body.origin), location_id=body.location_id, note=_clean(body.note), created_by=user.id, created_at=now)
+              tag_number=_clean(body.tag_number), origin=_clean(body.origin), location_id=body.location_id, note=_clean(body.note), created_by=user.id, created_at=arrived)
     if too_warm:
         lot.status = "on_hold"
     db.add(lot)
@@ -660,6 +662,21 @@ def receive_lot(body: ReceiveIn, user: User = Depends(require("lot.receive")), d
     audit(db, user, "lot.receive", "lot", lot.id, None, {"code": lot.code, "item": item.name, "supplier_lot": lot.supplier_lot})
     db.commit()
     return _lot(lot, _maps(db), now)
+
+
+RECEIVED_BACK_DAYS = 30
+
+
+def _received_moment(value: datetime | None, now: datetime) -> datetime:
+    """The time a delivery arrived: now unless an earlier time was entered; never in the future or more than a month back."""
+    if value is None:
+        return now
+    at = _naive_utc(value)
+    if at > now + timedelta(minutes=2):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The received time cannot be in the future")
+    if at < now - timedelta(days=RECEIVED_BACK_DAYS):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"The received time cannot be more than {RECEIVED_BACK_DAYS} days ago")
+    return min(at, now)
 
 
 EDITABLE = ("food_item_id", "condition", "supplier_id", "supplier_lot", "produced_on", "expiry_on", "temp_c", "qty", "unit", "pack_count", "tag_number", "origin", "note")
@@ -681,7 +698,17 @@ def edit_lot(lot_id: int, body: EditIn, user: User = Depends(any_of("lot.receive
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Enter where the {GROUPS[item.food_group][0].lower()} comes from (its country of origin)")
     tz = db.get(Location, lot.location_id).timezone
     now = timeutil.utc_now()
-    use_by = received_use_by(db, item.food_group, body.condition, lot.created_at, body.expiry_on, tz)
+    arrived = lot.created_at
+    date_changed = False
+    if body.received_at is not None:
+        wanted = _naive_utc(body.received_at)
+        if abs((wanted - lot.created_at).total_seconds()) >= 60:  # a different time than the one on the lot
+            if "lot.manage" not in permissions_of(user):
+                raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a manager can change the received date")
+            arrived, date_changed = _received_moment(body.received_at, now), True
+            if lot.thawed_at and lot.thawed_at < arrived:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "The lot was defrosted before that time, so it cannot have been received then")
+    use_by = received_use_by(db, item.food_group, body.condition, arrived, body.expiry_on, tz)
     if use_by is not None and use_by <= now:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This food is already past its expiry date, so the lot cannot be kept")
     new = {"food_item_id": body.food_item_id, "condition": body.condition, "supplier_id": body.supplier_id, "supplier_lot": _clean(body.supplier_lot),
@@ -690,8 +717,11 @@ def edit_lot(lot_id: int, body: EditIn, user: User = Depends(any_of("lot.receive
     before = {k: getattr(lot, k) for k in EDITABLE}
     changed = [k for k in EDITABLE if before[k] != new[k]]
     old_code = lot.code
+    was_received = lot.created_at
     for key in changed:
         setattr(lot, key, new[key])
+    if date_changed:
+        lot.created_at = arrived
     lot.food_group, lot.use_by = item.food_group, use_by
     if "supplier_lot" in changed and lot_code(new["supplier_lot"]) != lot_code(before["supplier_lot"] or ""):
         lot.code = received_code(db, new["supplier_lot"])
@@ -702,14 +732,14 @@ def edit_lot(lot_id: int, body: EditIn, user: User = Depends(any_of("lot.receive
         lot.status = "on_hold"
     names = {"food_item_id": "food item", "supplier_id": "supplier", "supplier_lot": "supplier lot", "produced_on": "production date", "expiry_on": "expiry date",
              "temp_c": "temperature", "qty": "quantity", "pack_count": "pack count", "tag_number": "tag number"}
-    said = ", ".join(names.get(k, k) for k in changed) or "nothing changed"
-    detail = f"Corrected ({said}): {_clean(body.reason)}" + (f". Code changed from {old_code} to {lot.code}" if lot.code != old_code else "")
+    said = ", ".join([names.get(k, k) for k in changed] + (["received date"] if date_changed else [])) or "nothing changed"
+    detail = f"Corrected ({said}): {_clean(body.reason)}" + (f". Received date changed from {timeutil.local_text(was_received, tz)} to {timeutil.local_text(arrived, tz)}" if date_changed else "") + (f". Code changed from {old_code} to {lot.code}" if lot.code != old_code else "")
     db.add(LotEvent(lot_id=lot.id, kind="edit", detail=detail[:300], user_id=user.id, at=now))
     if held:
         db.add(LotEvent(lot_id=lot.id, kind="status", detail=f"Held after correction: {body.temp_c:g} C is above the {limit:g} C limit for {CONDITIONS[body.condition].lower()} food"[:300],
                         user_id=user.id, at=now))
-    audit(db, user, "lot.edit", "lot", lot.id, {k: str(before[k]) if before[k] is not None else None for k in changed},
-          {**{k: str(new[k]) if new[k] is not None else None for k in changed}, "reason": body.reason})
+    audit(db, user, "lot.edit", "lot", lot.id, {**{k: str(before[k]) if before[k] is not None else None for k in changed}, **({"received_at": iso(was_received)} if date_changed else {})},
+          {**{k: str(new[k]) if new[k] is not None else None for k in changed}, **({"received_at": iso(arrived)} if date_changed else {}), "reason": body.reason})
     db.commit()
     return _lot(lot, _maps(db), now)
 

@@ -484,3 +484,22 @@ def test_defrosting_records_how_it_was_done_and_other_needs_words(client, login,
     other = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="DM2", temp_c=-19, qty=10, unit="kg", expiry_on="2026-12-30").json()
     text = client.post(f"{LOTS}/{other['id']}/thaw", headers=cook, json={"temp_c": -20, "qty": 4, "method": "other", "method_other": "Combi oven, thaw mode"}).json()
     assert text["defrost_method"] == "Combi oven, thaw mode"
+
+
+def test_a_delivery_can_be_received_on_an_earlier_time_and_only_a_manager_can_change_it_later(client, login, db, clock):
+    from app import timeutil
+    m, sup, cook, lot, child = setup(client, login, db)
+    ago = lambda **kw: (timeutil.utc_now() - timedelta(**kw)).isoformat() + "Z"
+    item = lot["food_item_id"]
+    made = receive(client, sup, db, item, supplier_lot="RD1", temp_c=3, expiry_on="2026-12-30", received_at=ago(days=1)).json()
+    assert abs((timeutil.utc_now() - timedelta(days=1) - __import__("datetime").datetime.fromisoformat(made["created_at"].replace("Z", ""))).total_seconds()) < 5
+    assert receive(client, sup, db, item, supplier_lot="RD2", expiry_on="2026-12-30", received_at=(timeutil.utc_now() + timedelta(hours=3)).isoformat() + "Z").status_code == 400      # not the future
+    assert receive(client, sup, db, item, supplier_lot="RD3", expiry_on="2026-12-30", received_at=ago(days=45)).status_code == 400                                         # not over a month back
+    body = {"food_item_id": item, "condition": "chilled_raw", "supplier_id": made["supplier_id"], "supplier_lot": "RD1", "expiry_on": "2026-12-30", "temp_c": 3, "origin": "Australia", "reason": "wrong day"}
+    assert client.put(f"{LOTS}/{made['id']}", headers=sup, json={**body, "received_at": ago(days=2)}).status_code == 403                                                      # a receiver cannot
+    done = client.put(f"{LOTS}/{made['id']}", headers=m, json={**body, "received_at": ago(days=2)})
+    assert done.status_code == 200, done.text
+    assert done.json()["created_at"] < made["created_at"]
+    assert any("Received date changed" in e["detail"] for e in client.get(f"{LOTS}/{made['id']}", headers=m).json()["timeline"])
+    same = client.put(f"{LOTS}/{made['id']}", headers=sup, json={**body, "received_at": done.json()["created_at"]})                                                        # same time sent back: no change, so allowed
+    assert same.status_code == 200
