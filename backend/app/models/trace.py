@@ -71,6 +71,8 @@ class Lot(Base):
     thawed_at: Mapped[datetime | None] = mapped_column(DateTime)  # set once, when a frozen lot is thawed
     thawed_by: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
     vacuum_packed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # a frozen portion packed under vacuum: it keeps longer
+    marinated: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # a marinated portion keeps for a shorter time
+    defrost_method: Mapped[str | None] = mapped_column(String(40))  # how it was defrosted: chiller, cold water, microwave or the text typed
     refrozen: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # a portion cut from a frozen lot and frozen again
 
 

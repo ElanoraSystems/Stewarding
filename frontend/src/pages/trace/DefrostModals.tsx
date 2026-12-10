@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
+import { Select } from '@/components/ui/select'
 import { SignedNumberInput } from '@/components/ui/signed-number-input'
 import { api } from '@/lib/api'
 import { useRun, useToast } from '@/lib/toast'
@@ -23,6 +24,8 @@ interface Props {
 }
 
 /** Starting to defrost a frozen lot: the temperature going in, as the defrosting log's time in. */
+export const DEFROST_METHODS = [['chiller', 'In the chiller (0 to 4 C)'], ['cold_water', 'Under cold running water'], ['microwave', 'Microwave'], ['other', 'Other (type it)']] as const
+
 export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & { left?: number | null; unit?: string | null }) {
   const run = useRun()
   const toast = useToast()
@@ -31,6 +34,8 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
   const [changed, setChanged] = useState(false)
   const [finishedAt, setFinishedAt] = useState('')
   const [core, setCore] = useState('')
+  const [method, setMethod] = useState('')  // how it is defrosted, chosen every time
+  const [methodOther, setMethodOther] = useState('')
   const nowLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)
   const measured = left != null && left > 0 && !!unit
   const [amount, setAmount] = useState(measured ? String(left) : '')
@@ -44,7 +49,7 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
     event.preventDefault()
     let note = ''
     const ok = await run(async () => {
-      note = (await api<{ monitoring?: { note: string } | null }>(`/lots/${lot.id}/thaw`, { method: 'POST', body: { temp_c: value, ...(partial ? { qty } : {}), ...(startedAt && changed ? { started_at: new Date(startedAt).toISOString() } : {}), ...(finishedAt ? { finished_at: new Date(finishedAt).toISOString(), core_temp_c: Number(core) } : {}) } }))?.monitoring?.note ?? ''
+      note = (await api<{ monitoring?: { note: string } | null }>(`/lots/${lot.id}/thaw`, { method: 'POST', body: { temp_c: value, method, ...(method === 'other' ? { method_other: methodOther.trim() } : {}), ...(partial ? { qty } : {}), ...(startedAt && changed ? { started_at: new Date(startedAt).toISOString() } : {}), ...(finishedAt ? { finished_at: new Date(finishedAt).toISOString(), core_temp_c: Number(core) } : {}) } }))?.monitoring?.note ?? ''
     }, partial ? 'Defrosted part split off as its own lot: print its label' : 'Lot defrosted: reprint its label')
     if (ok) {
       toast('ok', `${note ? `${note}. ` : ''}Press "Defrosting finished" on the lot when it is fully defrosted`)
@@ -55,8 +60,8 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
 
   return (
     <Modal open onClose={onClose} size="md" title={`Start defrosting ${lot.code}`}
-      description="Record the temperature as defrosting starts. The defrosted use-by counts from now, and the lot cannot be frozen again."
-      footer={<><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" form="thaw-form" disabled={temp === '' || !Number.isFinite(value) || badAmount || (finishedAt !== '' && (core === '' || !Number.isFinite(Number(core))))}>Start defrosting</Button></>}>
+      description="Record the temperature as defrosting starts. The defrosted use-by counts from the time in. Portions frozen again afterwards are flagged as possibly refrozen."
+      footer={<><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" form="thaw-form" disabled={temp === '' || !Number.isFinite(value) || badAmount || method === '' || (method === 'other' && methodOther.trim() === '') || (finishedAt !== '' && (core === '' || !Number.isFinite(Number(core))))}>Start defrosting</Button></>}>
       <form id="thaw-form" onSubmit={save} className="space-y-3">
         {measured && (
           <Field label={`How much are you defrosting? (${unit}), ${left} ${unit} left`}>
@@ -69,6 +74,13 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
           <SignedNumberInput value={temp} onChange={setTemp} required />
         </Field>
         {outside && <p role="alert" className="text-sm text-danger">This is outside {limits.in_min} to {limits.in_max} C. It will be recorded with a warning.</p>}
+        <Field label="Method of defrosting">
+          <Select value={method} onChange={(e) => setMethod(e.target.value)} required>
+            <option value="">Choose how it is defrosted</option>
+            {DEFROST_METHODS.map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+          </Select>
+        </Field>
+        {method === 'other' && <Field label="Describe the method"><Input maxLength={30} value={methodOther} onChange={(e) => setMethodOther(e.target.value)} required /></Field>}
         <Field label="Time in (date and time)"><Input type="datetime-local" value={startedAt || nowLocal} max={nowLocal} onChange={(e) => { setStartedAt(e.target.value); setChanged(true) }} /></Field>
         <Field label="Time out (optional, only if it has already finished)"><Input type="datetime-local" max={nowLocal} value={finishedAt} onChange={(e) => setFinishedAt(e.target.value)} /></Field>
         {finishedAt && <Field label="Core temperature at the time out (C)"><SignedNumberInput value={core} onChange={setCore} required /></Field>}

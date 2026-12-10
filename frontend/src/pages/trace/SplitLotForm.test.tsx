@@ -38,6 +38,18 @@ describe('SplitLotForm temperature and time', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/not finished yet/)
   })
 
+  it('sends whether the portion is marinated', async () => {
+    const user = userEvent.setup()
+    mocks.api.mockClear()
+    render(<SplitLotForm onSaved={() => {}} />)
+    await user.click(screen.getByText('pick lot'))
+    await user.type(screen.getByLabelText(/Portion name/), 'Breast')
+    await user.type(screen.getByLabelText('Size of one portion'), '200')
+    await user.click(screen.getByLabelText(/Marinated/))
+    await user.click(screen.getByRole('button', { name: /Create portion lots/ }))
+    expect(mocks.api).toHaveBeenCalledWith('/lots/7/split', { body: expect.objectContaining({ parts: [expect.objectContaining({ marinated: true })] }) })
+  })
+
   it('asks whether the portions keep the supplier date or the in-house shelf life, and sends the choice', async () => {
     const user = userEvent.setup()
     mocks.api.mockClear()
@@ -50,17 +62,14 @@ describe('SplitLotForm temperature and time', () => {
     expect(mocks.api).toHaveBeenCalledWith('/lots/7/split', { body: expect.objectContaining({ parts: [expect.objectContaining({ keep_supplier_date: true })] }) })
   })
 
-  it('warns when a frozen lot is split, in case it was not defrosted, and needs it said that it never was', async () => {
+  it('stops a frozen lot until it has been defrosted, and offers to defrost it', async () => {
     const user = userEvent.setup()
     render(<SplitLotForm onSaved={() => {}} />)
     await user.click(screen.getByText('pick frozen lot'))
-    expect(screen.getByRole('alert').textContent).toContain('still recorded as frozen')
-    expect(screen.getByRole('alert').textContent).toContain('cannot be cut into chilled portions')   // the default storage is chilled
+    expect(screen.getByRole('alert').textContent).toContain('This lot is frozen. Defrost it first')
     const create = screen.getByRole('button', { name: /Create portion lots/ }) as HTMLButtonElement
     expect(create.disabled).toBe(true)
     await user.selectOptions(screen.getByLabelText('Stored as'), 'frozen')
-    expect(create.disabled).toBe(true)
-    await user.click(screen.getByLabelText(/never thawed/))
-    expect(create.disabled).toBe(false)
+    expect(create.disabled).toBe(true)                                  // even frozen again: defrost first
   })
 })

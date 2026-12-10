@@ -22,9 +22,23 @@ describe('defrosting', () => {
     expect(start.disabled).toBe(true)
     await user.type(screen.getByRole('textbox'), '-10')
     expect(screen.getByRole('alert').textContent).toContain('outside')
+    expect(start.disabled).toBe(true)                                   // the method is chosen every time
+    await user.selectOptions(screen.getByLabelText('Method of defrosting'), 'chiller')
     await user.click(start)
-    expect(mocks.api).toHaveBeenCalledWith('/lots/5/thaw', { method: 'POST', body: { temp_c: -10 } })
+    expect(mocks.api).toHaveBeenCalledWith('/lots/5/thaw', { method: 'POST', body: { temp_c: -10, method: 'chiller' } })
     expect(onDone).toHaveBeenCalled()
+  })
+
+  it('needs the words when the method is other', async () => {
+    const user = userEvent.setup()
+    render(<ThawModal lot={lot} limits={limits} onClose={() => {}} onDone={() => {}} />)
+    await user.type(screen.getByLabelText(/Temperature going in/), '-20')
+    await user.selectOptions(screen.getByLabelText('Method of defrosting'), 'other')
+    const start = screen.getByRole('button', { name: 'Start defrosting' }) as HTMLButtonElement
+    expect(start.disabled).toBe(true)
+    await user.type(screen.getByLabelText('Describe the method'), 'Combi oven')
+    await user.click(start)
+    expect(mocks.api).toHaveBeenCalledWith('/lots/5/thaw', { method: 'POST', body: { temp_c: -20, method: 'other', method_other: 'Combi oven' } })
   })
 
   it('asks how much is being defrosted and sends the amount when it is part of the lot', async () => {
@@ -34,8 +48,9 @@ describe('defrosting', () => {
     await user.clear(boxes[0])
     await user.type(boxes[0], '6')
     await user.type(boxes[1], '-20')
+    await user.selectOptions(screen.getByLabelText('Method of defrosting'), 'chiller')
     await user.click(screen.getByRole('button', { name: 'Start defrosting' }))
-    expect(mocks.api).toHaveBeenCalledWith('/lots/5/thaw', { method: 'POST', body: { temp_c: -20, qty: 6 } })
+    expect(mocks.api).toHaveBeenCalledWith('/lots/5/thaw', { method: 'POST', body: { temp_c: -20, method: 'chiller', qty: 6 } })
   })
 
   it('can enter an earlier time in and an already finished time out with its core temperature', async () => {
@@ -49,6 +64,7 @@ describe('defrosting', () => {
     expect(start.disabled).toBe(true)
     const boxes = screen.getAllByRole('textbox')
     await user.type(boxes[boxes.length - 1], '3')
+    await user.selectOptions(screen.getByLabelText('Method of defrosting'), 'chiller')
     await user.click(start)
     expect(mocks.api).toHaveBeenCalledWith('/lots/5/thaw', { method: 'POST', body: expect.objectContaining({ temp_c: -20, core_temp_c: 3, started_at: expect.any(String), finished_at: expect.any(String) }) })
   })

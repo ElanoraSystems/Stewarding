@@ -223,7 +223,7 @@ def test_shelf_life_rules_and_food_items_are_managed_and_validated(client, login
     rule(client, m, hours=96)                                            # saving again changes the rule instead of adding another
     listed = client.get(f"{LOTS}/rules", headers=sup).json()
     assert [(r["food_group"], r["condition"], r["hours"]) for r in listed["rules"]] == [("poultry", "vacuum_chilled", 96)]
-    assert {g["key"] for g in listed["groups"]} >= {"poultry", "red_meat", "seafood"} and len(listed["conditions"]) == 6
+    assert {g["key"] for g in listed["groups"]} >= {"poultry", "red_meat", "seafood"} and len(listed["conditions"]) == 7
     food(client, m, "Lamb leg", "red_meat")
     assert client.post(f"{LOTS}/food-items", headers=m, json={"name": "lamb LEG", "food_group": "red_meat"}).status_code == 409
     assert [i["name"] for i in client.get(f"{LOTS}/food-items", headers=sup).json()] == ["Lamb leg"]
@@ -353,10 +353,10 @@ def test_thawed_food_can_only_be_portioned_as_thawed_and_frozen_food_must_be_tha
     rule(client, m, condition="vacuum_chilled", hours=96)
     lot = receive(client, sup, db, item, condition="frozen", temp_c=-18, expiry_on="2026-04-30").json()
     too_soon = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(condition="thawed")]})
-    assert too_soon.status_code == 409 and "Defrost the lot first" in too_soon.json()["detail"]
+    assert too_soon.status_code == 409 and "Defrost it first" in too_soon.json()["detail"]
     client.post(f"{LOTS}/{lot['id']}/thaw", headers=cook, json={"temp_c": -20})
     refrozen = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(condition="vacuum_chilled")]})
-    assert refrozen.status_code == 409 and "cannot be frozen or re-stored" in refrozen.json()["detail"]
+    assert refrozen.status_code == 409 and "cannot be kept chilled again" in refrozen.json()["detail"]
     made = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(condition="thawed")]})
     assert made.status_code == 201
     child = made.json()["lots"][0]

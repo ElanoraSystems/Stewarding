@@ -93,6 +93,7 @@ class PartIn(BaseModel):
     use_by: datetime | None = None
     keep_supplier_date: bool = False  # the portion keeps the supplier's expiry instead of the in-house shelf life
     vacuum_packed: bool = False  # a frozen portion packed under vacuum keeps longer
+    marinated: bool = False  # a marinated portion keeps for a shorter time
 
     @model_validator(mode="after")
     def _measured(self):
@@ -123,7 +124,7 @@ class StatusIn(BaseModel):
 
 class RuleIn(BaseModel):
     food_group: Group
-    condition: Literal["chilled_raw", "vacuum_chilled", "frozen", "frozen_vacuum", "thawed", "cooked_chilled"]
+    condition: Literal["chilled_raw", "vacuum_chilled", "frozen", "frozen_vacuum", "marinated", "thawed", "cooked_chilled"]
     hours: int = Field(ge=1, le=8760)
     note: str | None = Field(default=None, max_length=300)
 
@@ -174,7 +175,7 @@ def _limited_by_supplier(lot: Lot, maps: dict) -> bool:
 def _lot(lot: Lot, maps: dict, now: datetime) -> dict:
     return {"id": lot.id, "code": lot.code, "kind": lot.kind, "food_item_id": lot.food_item_id, "item": maps["item"].get(lot.food_item_id),
             "food_group": lot.food_group, "group_label": GROUPS[lot.food_group][0], "condition": lot.condition,
-            "condition_label": CONDITIONS[lot.condition] + (", vacuum packed" if lot.vacuum_packed and lot.condition == "frozen" else ""), "vacuum_packed": bool(lot.vacuum_packed), "use_by_limited": _limited_by_supplier(lot, maps), "supplier_id": lot.supplier_id, "supplier": maps["supplier"].get(lot.supplier_id),
+            "condition_label": CONDITIONS[lot.condition] + (", vacuum packed" if lot.vacuum_packed and lot.condition == "frozen" else "") + (", marinated" if lot.marinated else ""), "vacuum_packed": bool(lot.vacuum_packed), "marinated": bool(lot.marinated), "defrost_method": lot.defrost_method, "use_by_limited": _limited_by_supplier(lot, maps), "supplier_id": lot.supplier_id, "supplier": maps["supplier"].get(lot.supplier_id),
             "supplier_lot": lot.supplier_lot, "produced_on": lot.produced_on.isoformat() if lot.produced_on else None,
             "expiry_on": lot.expiry_on.isoformat() if lot.expiry_on else None, "use_by": iso(lot.use_by),
             "past_use_by": bool(lot.use_by and lot.use_by < now), "temp_c": float(lot.temp_c) if lot.temp_c is not None else None,
@@ -229,7 +230,7 @@ def _label(lot: Lot, maps: dict, style: str = "container") -> dict:
             detail += f", {_in_all(lot.qty, lot.unit)} in all"
     else:
         detail = ", ".join(part for part in (amount, f"tag {lot.tag_number}" if lot.tag_number else "") if part)
-    return {"code": lot.code, "item": maps["item"].get(lot.food_item_id) or "", "detail": detail, "condition": CONDITIONS[lot.condition],
+    return {"code": lot.code, "item": maps["item"].get(lot.food_item_id) or "", "detail": detail, "condition": CONDITIONS[lot.condition] + (", marinated" if lot.marinated else ""),
             "supplier": maps["supplier"].get(lot.supplier_id) or "", "supplier_lot": lot.supplier_lot or "", "produced": _day(lot.produced_on),
             "expiry": _day(lot.expiry_on), "expiry_limits": _limited_by_supplier(lot, maps), "stamp_label": "Defrosted" if lot.thawed_at else "Portioned" if portion else "Received",
             "stamped": timeutil.local_text(lot.thawed_at or lot.created_at, tz), "by": _initials(maps["user"].get(lot.thawed_by or lot.created_by)), "use_by": timeutil.local_text(lot.use_by, tz), "location": maps["location"].get(lot.location_id) or "", "origin": lot.origin or ""}
@@ -721,6 +722,9 @@ class PortionEditIn(BaseModel):
     note: str | None = Field(default=None, max_length=500)
     reason: str = Field(min_length=3, max_length=200)
     vacuum_packed: bool = False
+    marinated: bool | None = None  # none keeps what the portion has
+    defrost_method: Literal["chiller", "cold_water", "microwave", "other"] | None = None  # late entry: how it was defrosted
+    defrost_method_other: str | None = Field(default=None, max_length=30)
     produced_on: date | None = None  # dates: none means unchanged
     expiry_on: date | None = None
     use_by: datetime | None = None  # set by hand; otherwise worked out from the shelf life
@@ -749,8 +753,8 @@ def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require(
     if blocked:
         raise HTTPException(status.HTTP_409_CONFLICT, blocked)
     parent = db.scalar(select(Lot).join(LotLink, LotLink.parent_id == Lot.id).where(LotLink.child_id == lot.id))
-    if parent and parent.condition == "thawed" and body.condition != "thawed":
-        raise HTTPException(status.HTTP_409_CONFLICT, "Defrosted food keeps only on its defrosted shelf life and cannot be frozen or re-stored")
+    if parent and parent.condition == "thawed" and body.condition not in ("thawed", "frozen"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Defrosted food cannot be kept chilled again; it stays defrosted, or is frozen and flagged as possibly refrozen")
     if parent and parent.condition == "frozen" and body.condition not in ("frozen", "thawed"):
         raise HTTPException(status.HTTP_409_CONFLICT, f"{parent.code} is frozen and has no defrosting record, so this portion cannot be chilled. Record the defrosting time in and time out on {parent.code} first")
     late = None
@@ -777,7 +781,8 @@ def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The expiry date cannot be before the production date")
     freezing = body.condition == "frozen" and bool(parent and parent.condition in ("chilled_raw", "vacuum_chilled"))  # chilled food frozen in-house: the in-house frozen shelf life, not the supplier's chilled date
     try:
-        use_by = use_by_for(db, lot.food_group, body.condition, late or lot.created_at, None if freezing else expiry, tz, rule_required=True, vacuum=body.vacuum_packed)
+        marinated = lot.marinated if body.marinated is None else body.marinated
+        use_by = use_by_for(db, lot.food_group, body.condition, late or lot.created_at, None if freezing else expiry, tz, rule_required=True, vacuum=body.vacuum_packed, marinated=marinated)
     except LotError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     if parent and parent.use_by and (use_by is None or parent.use_by < use_by) and not freezing:
@@ -799,11 +804,13 @@ def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require(
     for key in changed:
         setattr(lot, key, new[key])
     lot.use_by = use_by
-    lot.refrozen = body.condition == "frozen" and bool(parent and parent.condition == "frozen")
+    lot.refrozen = body.condition == "frozen" and bool(parent and parent.condition in ("frozen", "thawed"))
     lot.vacuum_packed = body.condition == "frozen" and body.vacuum_packed
+    lot.marinated = marinated
     notes: list[str] = []
     if late:
         lot.thawed_at, lot.thawed_by = late, user.id
+        lot.defrost_method = defrost_method_text(body.defrost_method, body.defrost_method_other)
         db.flush()
         db.add(LotEvent(lot_id=lot.id, kind="thaw", detail=f"Late entry: defrosted at {timeutil.local_text(late, tz)} before it was portioned, recorded by a manager; use by {timeutil.local_text(use_by, tz)}"[:300], user_id=user.id, at=late))
         notes.append(_log_defrost(db, user, lot, "start", body.thaw_temp_c, "Late entry by a manager: defrosting missed when the lot was cut", at=late)["note"])
@@ -862,16 +869,16 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
     made = []
     held = []  # (child, why): portions cut too warm or after too long out of refrigeration are kept apart
     for part in body.parts:
-        if parent.condition == "thawed" and part.condition != "thawed":
-            raise HTTPException(status.HTTP_409_CONFLICT, "Defrosted food keeps only on its defrosted shelf life and cannot be frozen or re-stored; portion it as defrosted")
+        if parent.condition == "frozen":
+            raise HTTPException(status.HTTP_409_CONFLICT, "This lot is frozen. Defrost it first: record the defrosting time in and time out (open the lot and press Defrost this lot), then portion it")
+        if parent.condition == "thawed" and part.condition not in ("thawed", "frozen"):
+            raise HTTPException(status.HTTP_409_CONFLICT, "Defrosted food cannot be kept chilled again; portion it as defrosted, or freeze it (it is then flagged as possibly refrozen)")
         if part.condition == "thawed" and parent.condition != "thawed":
             raise HTTPException(status.HTTP_409_CONFLICT, "Defrost the lot first, then portion it")
-        if parent.condition == "frozen" and part.condition != "frozen":
-            raise HTTPException(status.HTTP_409_CONFLICT, "This lot is frozen. Record the defrosting time in and time out first (open the lot and press Defrost this lot), or store these portions as frozen")
         # chilled food frozen in-house starts again on the in-house frozen shelf life: the supplier's chilled date no longer limits it (unless the supplier's date is asked for)
         freezing = part.condition == "frozen" and parent.condition in ("chilled_raw", "vacuum_chilled") and not part.keep_supplier_date
         try:
-            use_by = use_by_for(db, parent.food_group, part.condition, now, None if freezing else parent.expiry_on, tz, rule_required=True, vacuum=part.vacuum_packed)
+            use_by = use_by_for(db, parent.food_group, part.condition, now, None if freezing else parent.expiry_on, tz, rule_required=True, vacuum=part.vacuum_packed, marinated=part.marinated)
         except LotError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
         if part.keep_supplier_date:
@@ -896,7 +903,7 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
                     supplier_id=parent.supplier_id, supplier_lot=parent.supplier_lot, produced_on=parent.produced_on, expiry_on=parent.expiry_on,
                     use_by=use_by, qty=qty, unit=unit, waste_qty=part.waste, pack_count=part.count, pack_description=pack,
                     tag_number=parent.tag_number, origin=parent.origin, location_id=parent.location_id, created_by=user.id, created_at=now, temp_c=body.temp_c,
-                    refrozen=parent.condition == "frozen" and part.condition == "frozen", vacuum_packed=part.condition == "frozen" and part.vacuum_packed)
+                    refrozen=parent.condition in ("frozen", "thawed") and part.condition == "frozen", vacuum_packed=part.condition == "frozen" and part.vacuum_packed, marinated=part.marinated)
         why = []
         # the temperature is the food's own while it is being cut, so it is held to the limit for the state it is in
         # (the lot's), not the shelf the portion is going to: chilled fish cut at 3.8 C and then frozen is fine
@@ -918,7 +925,7 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
         if measured:
             db.add(LotEvent(lot_id=child.id, kind="portioning", detail=f"Portioned at {measured}"[:300], user_id=user.id, at=now))
         if child.refrozen:
-            db.add(LotEvent(lot_id=child.id, kind="status", detail=f"Flag: possible refreezing. {parent.code} was frozen and this portion is frozen again"[:300], user_id=user.id, at=now))
+            db.add(LotEvent(lot_id=child.id, kind="status", detail=f"Flag: possible refreezing. {parent.code} was {"defrosted" if parent.condition == "thawed" else "frozen"} and this portion is frozen again"[:300], user_id=user.id, at=now))
         if why:
             held.append(child)
             db.add(LotEvent(lot_id=child.id, kind="status", detail=("Held when portioned: " + "; ".join(why))[:300], user_id=user.id, at=now))
@@ -984,7 +991,24 @@ def _log_defrost(db: Session, user: User, lot: Lot, phase: str, value: Decimal |
         return {"recorded": False, "note": f"Not added to the {point.name} log: {exc.detail}"}
 
 
+DEFROST_METHODS = {"chiller": "In the chiller (0 to 4 C)", "cold_water": "Under cold running water", "microwave": "Microwave"}
+
+
+def defrost_method_text(method: str | None, other: str | None) -> str | None:
+    """The readable method kept on the lot; 'other' needs the words typed."""
+    if method is None:
+        return None
+    if method == "other":
+        text = _clean(other)
+        if not text:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Type the defrosting method")
+        return text[:40]
+    return DEFROST_METHODS[method]
+
+
 class ThawIn(BaseModel):
+    method: Literal["chiller", "cold_water", "microwave", "other"] | None = None  # how it is defrosted
+    method_other: str | None = Field(default=None, max_length=30)
     temp_c: Decimal = Field(ge=-60, le=80)  # the lot's temperature as defrosting starts, as the defrosting log's time in
     qty: Decimal | None = Field(default=None, gt=0, le=1000000)  # how much of the lot is being thawed, in the lot's unit; empty is the whole lot
     started_at: datetime | None = None  # when defrosting started, if earlier than now (entered late)
@@ -1014,6 +1038,7 @@ def thaw_lot(lot_id: int, body: ThawIn, user: User = Depends(require("lot.split"
     if lot.condition != "frozen":
         raise HTTPException(status.HTTP_409_CONFLICT, "Only a frozen lot can be defrosted" if lot.condition != "thawed" else "This lot is already defrosted and cannot be defrosted again")
     tz = db.get(Location, lot.location_id).timezone
+    method = defrost_method_text(body.method, body.method_other)
     at = _naive_utc(body.started_at) if body.started_at else now
     fin_at = _naive_utc(body.finished_at) if body.finished_at else None
     if at > now + timedelta(minutes=2):
@@ -1048,24 +1073,24 @@ def thaw_lot(lot_id: int, body: ThawIn, user: User = Depends(require("lot.split"
         child = Lot(code=child_code(db, lot), kind="portion", food_item_id=lot.food_item_id, food_group=lot.food_group, condition="thawed", thawed_at=at, thawed_by=user.id,
                     supplier_id=lot.supplier_id, supplier_lot=lot.supplier_lot, produced_on=lot.produced_on, expiry_on=lot.expiry_on, use_by=use_by, qty=amount, unit=unit,
                     pack_count=1, pack_description=f"{amount:g} {unit} defrosted", tag_number=lot.tag_number, origin=lot.origin, location_id=lot.location_id,
-                    created_by=user.id, created_at=now, temp_c=body.temp_c)
+                    created_by=user.id, created_at=now, temp_c=body.temp_c, defrost_method=method)
         db.add(child)
         db.flush()
         db.add(LotLink(parent_id=lot.id, child_id=child.id))
         db.add(LotEvent(lot_id=lot.id, kind="split", detail=f"Defrosted {amount:g} {unit} as {child.code}; the rest of {lot.code} stays frozen"[:300], user_id=user.id, at=now))
-        detail = f"Defrosting started at {temp:g} C ({amount:g} {unit} taken from {lot.code}); use by {timeutil.local_text(use_by, tz)}" + (f". Warning: {warnings[0]}" if warnings else "")
+        detail = f"Defrosting started at {temp:g} C{f', {method}' if method else ''} ({amount:g} {unit} taken from {lot.code}); use by {timeutil.local_text(use_by, tz)}" + (f". Warning: {warnings[0]}" if warnings else "")
         db.add(LotEvent(lot_id=child.id, kind="thaw", detail=detail[:300], user_id=user.id, at=at))
         audit(db, user, "lot.thaw", "lot", lot.id, None, {"child": child.code, "qty": float(amount), "unit": unit, "use_by": iso(use_by), "temp_c": temp, "warnings": warnings})
-        log = _log_defrost(db, user, child, "start", body.temp_c, f"Defrosted from the lot: {amount:g} {unit} of {lot.code}", at=at if at != now else None)
+        log = _log_defrost(db, user, child, "start", body.temp_c, f"Defrosted from the lot: {amount:g} {unit} of {lot.code}" + (f". Method: {method}" if method else ""), at=at if at != now else None)
         fin = _finish(db, user, child, True, body.core_temp_c, fin_at, now) if fin_at else None
         db.commit()
         return {**_lot(child, _maps(db), now), "warnings": warnings, "partial": True, "parent_code": lot.code, "monitoring": log, "finish": fin}
     was = lot.use_by
-    lot.condition, lot.thawed_at, lot.thawed_by, lot.use_by = "thawed", at, user.id, use_by
-    detail = f"Defrosting started at {temp:g} C; use by {timeutil.local_text(use_by, tz)}" + (f". Warning: {warnings[0]}" if warnings else "")
+    lot.condition, lot.thawed_at, lot.thawed_by, lot.use_by, lot.defrost_method = "thawed", at, user.id, use_by, method
+    detail = f"Defrosting started at {temp:g} C{f', {method}' if method else ''}; use by {timeutil.local_text(use_by, tz)}" + (f". Warning: {warnings[0]}" if warnings else "")
     db.add(LotEvent(lot_id=lot.id, kind="thaw", detail=detail[:300], user_id=user.id, at=at))
     audit(db, user, "lot.thaw", "lot", lot.id, {"use_by": iso(was)}, {"use_by": iso(use_by), "temp_c": temp, "warnings": warnings})
-    log = _log_defrost(db, user, lot, "start", body.temp_c, "Defrosted from the lot", at=at if at != now else None)
+    log = _log_defrost(db, user, lot, "start", body.temp_c, "Defrosted from the lot" + (f". Method: {method}" if method else ""), at=at if at != now else None)
     fin = _finish(db, user, lot, True, body.core_temp_c, fin_at, now) if fin_at else None
     db.commit()
     return {**_lot(lot, _maps(db), now), "warnings": warnings, "partial": False, "monitoring": log, "finish": fin}
