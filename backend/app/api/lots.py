@@ -484,6 +484,27 @@ def print_labels(ids: str = Query(max_length=600), copies: int = Query(1, ge=1, 
     return Response(labels.labels_pdf(pages, flip), media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="lot-labels.pdf"'})
 
 
+@router.get("/today")
+def today_summary(location_id: int | None = None, user: User = Depends(require("lot.view")), db: Session = Depends(get_db)):
+    """Four counts for the Food Traceability start screen: what needs attention now. Counts only, nothing is changed."""
+    now = timeutil.utc_now()
+    base = _scoped(select(func.count()).select_from(Lot), user, db)
+    if location_id is not None:
+        check_location(user, db, location_id)
+        base = base.where(Lot.location_id == location_id)
+    done = select(LotEvent.id).where(LotEvent.lot_id == Lot.id, LotEvent.kind == "defrosted").exists()
+    tzs = {t for (t,) in db.execute(select(Location.timezone).where(Location.id == location_id) if location_id is not None else select(Location.timezone).limit(1))}
+    tz = next(iter(tzs), "UTC")
+    midnight = timeutil.local_to_utc(timeutil.local_date(now, tz), time(0, 0), tz)
+    one = lambda stmt: int(db.scalar(stmt) or 0)  # noqa: E731
+    return {
+        "expiring": one(base.where(Lot.status == "active", Lot.use_by.is_not(None), Lot.use_by <= now + timedelta(hours=48))),
+        "on_hold": one(base.where(Lot.status == "on_hold")),
+        "defrosting": one(base.where(Lot.status == "active", Lot.thawed_at.is_not(None), ~done)),
+        "received_today": one(base.where(Lot.kind == "received", Lot.created_at >= midnight)),
+    }
+
+
 @router.get("/defrosting")
 def defrosting_now(location_id: int | None = None, user: User = Depends(require("lot.view")), db: Session = Depends(get_db)):
     """Lots whose defrosting has started and is not recorded as finished: shown with how long they have been defrosting. Display only, nothing is overdue or alarmed."""

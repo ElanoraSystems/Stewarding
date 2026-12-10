@@ -533,3 +533,14 @@ def test_the_supplier_date_caps_every_chilled_path_after_portioning(client, logi
     assert client.put(f"{LOTS}/{first['id']}/portion", headers=m, json={"condition": "chilled_raw", "reason": "later", "use_by": later}).status_code == 400
     again = client.post(f"{LOTS}/{first['id']}/split", headers=cook, json={"temp_c": 3, "parts": [part(condition="chilled_raw", size=100, unit="g", count=1)]}).json()["lots"][0]
     assert again["use_by"] <= end                                                        # a portion of a portion is capped too
+
+
+def test_today_summary_counts_what_needs_attention(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    got = client.get(f"{LOTS}/today", headers=m)
+    assert got.status_code == 200, got.text
+    body = got.json()
+    assert set(body) == {"expiring", "on_hold", "defrosting", "received_today"}
+    assert body["received_today"] >= 1 and body["on_hold"] == 0
+    client.post(f"{LOTS}/{lot['id']}/status", headers=m, json={"status": "on_hold", "note": "Check temperature"})
+    assert client.get(f"{LOTS}/today", headers=m).json()["on_hold"] == 1
