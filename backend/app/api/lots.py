@@ -91,7 +91,7 @@ class PartIn(BaseModel):
     unit: str | None = Field(default=None, max_length=20)
     waste: Decimal | None = Field(default=None, ge=0, le=1000000)
     use_by: datetime | None = None
-    keep_supplier_date: bool = False  # the portion keeps the supplier's expiry instead of the in-house shelf life
+    keep_supplier_date: bool = False  # no longer accepted: cutting a portion opens the pack, so the in-house limit applies (capped by the supplier's date)
     vacuum_packed: bool = False  # a frozen portion packed under vacuum keeps longer
     marinated: bool = False  # a marinated portion keeps for a shorter time
 
@@ -869,24 +869,20 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
     made = []
     held = []  # (child, why): portions cut too warm or after too long out of refrigeration are kept apart
     for part in body.parts:
+        if part.keep_supplier_date:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Cutting a portion opens the pack, so the in-house limit applies, never later than the supplier's date. The supplier's date cannot be kept for a portion")
         if parent.condition == "frozen":
             raise HTTPException(status.HTTP_409_CONFLICT, "This lot is frozen. Defrost it first: record the defrosting time in and time out (open the lot and press Defrost this lot), then portion it")
         if parent.condition == "thawed" and part.condition not in ("thawed", "frozen"):
             raise HTTPException(status.HTTP_409_CONFLICT, "Defrosted food cannot be kept chilled again; portion it as defrosted, or freeze it (it is then flagged as possibly refrozen)")
         if part.condition == "thawed" and parent.condition != "thawed":
             raise HTTPException(status.HTTP_409_CONFLICT, "Defrost the lot first, then portion it")
-        # chilled food frozen in-house starts again on the in-house frozen shelf life: the supplier's chilled date no longer limits it (unless the supplier's date is asked for)
-        freezing = part.condition == "frozen" and parent.condition in ("chilled_raw", "vacuum_chilled") and not part.keep_supplier_date
+        # chilled food frozen in-house starts again on the in-house frozen shelf life: the supplier's chilled date no longer limits it 
+        freezing = part.condition == "frozen" and parent.condition in ("chilled_raw", "vacuum_chilled")
         try:
             use_by = use_by_for(db, parent.food_group, part.condition, now, None if freezing else parent.expiry_on, tz, rule_required=True, vacuum=part.vacuum_packed, marinated=part.marinated)
         except LotError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
-        if part.keep_supplier_date:
-            if not parent.expiry_on:
-                raise HTTPException(status.HTTP_409_CONFLICT, "This lot has no supplier expiry date to keep, so the in-house shelf life applies")
-            if part.condition == "thawed":
-                raise HTTPException(status.HTTP_409_CONFLICT, "Defrosted food keeps only on its defrosted shelf life, not the supplier's date")
-            use_by = expiry_end(parent.expiry_on, tz)
         if parent.use_by and (use_by is None or parent.use_by < use_by) and not freezing:
             use_by = parent.use_by
         if part.use_by:
@@ -919,8 +915,6 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
         db.flush()
         db.add(LotLink(parent_id=parent.id, child_id=child.id))
         made.append(child)
-        if part.keep_supplier_date:
-            db.add(LotEvent(lot_id=child.id, kind="portioning", detail=f"Kept the supplier's date: use by {timeutil.local_text(use_by, tz)}"[:300], user_id=user.id, at=now))
         measured = ", ".join(x for x in (f"{body.temp_c:g} C" if body.temp_c is not None else "", f"{body.minutes_out} min out of refrigeration" if body.minutes_out is not None else "") if x)
         if measured:
             db.add(LotEvent(lot_id=child.id, kind="portioning", detail=f"Portioned at {measured}"[:300], user_id=user.id, at=now))

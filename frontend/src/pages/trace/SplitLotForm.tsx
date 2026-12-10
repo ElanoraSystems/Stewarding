@@ -18,7 +18,7 @@ import { RECEIVED_CONDITIONS, type Lot, type Trace } from '@/pages/trace/types'
 
 const SIZE_UNITS = ['g', 'kg', 'ml', 'l', 'pcs']
 
-const blank = () => ({ name: '', size: '', unit: 'g', count: '1', condition: 'vacuum_chilled', waste: '', keep: false, vacuum: false, marinated: false })
+const blank = () => ({ name: '', size: '', unit: 'g', count: '1', condition: 'vacuum_chilled', waste: '', vacuum: false, marinated: false })
 
 function Stat({ label, value, tone }: { label: string; value: string; tone?: string }) {
   return (
@@ -65,7 +65,6 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
         parts: parts.map((p) => ({
           description: p.name, count: Number(p.count), condition: storedAs(p),
           size: Number(p.size), unit: p.unit, waste: p.waste !== '' ? Number(p.waste) : null,
-          keep_supplier_date: !thawed && !!parent?.expiry_on && p.keep,
           vacuum_packed: p.condition === 'frozen' && p.vacuum,
           marinated: p.marinated,
         })),
@@ -155,14 +154,7 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
               {p.condition === 'frozen' && (
                 <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={p.vacuum} onChange={(e) => patch(i, { vacuum: e.target.checked })} /> Vacuum packed (keeps longer when frozen)</label>
               )}
-              {!thawed && parent?.expiry_on && (
-                <Field label="Use-by date for these portions">
-                  <Select value={p.keep ? 'supplier' : 'inhouse'} onChange={(e) => patch(i, { keep: e.target.value === 'supplier' })}>
-                    <option value="inhouse">In-house shelf life (counted from today, never past the supplier&apos;s date)</option>
-                    <option value="supplier">Keep the supplier&apos;s date ({fmtDate(parent.expiry_on)})</option>
-                  </Select>
-                </Field>
-              )}
+              {parent?.expiry_on && <p className="text-xs text-ink-muted">Cutting a portion opens the pack: the in-house limit counts from now, and never goes past the supplier&apos;s date ({fmtDate(parent.expiry_on)}).</p>}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                 <Field label="Size of one portion"><Input required type="number" min={0.01} step="any" value={p.size} onChange={(e) => patch(i, { size: e.target.value })} /></Field>
                 <Field label="Unit">

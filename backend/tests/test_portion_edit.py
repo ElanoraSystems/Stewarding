@@ -378,8 +378,6 @@ def test_chilled_food_frozen_in_house_follows_the_frozen_shelf_life_not_the_supp
     delta = lambda x: round((datetime.fromisoformat(x["use_by"].replace("Z", "")) - now).total_seconds() / 3600)
     frozen = client.post(f"{LOTS}/{chilled['id']}/split", headers=cook, json={"temp_c": 3, "parts": [part(condition="frozen", size=200, unit="g", count=1)]}).json()["lots"][0]
     assert delta(frozen) == 1440                                                                   # the supplier's chilled date no longer limits it
-    kept = client.post(f"{LOTS}/{chilled['id']}/split", headers=cook, json={"temp_c": 3, "parts": [{**part(condition="frozen", size=200, unit="g", count=1), "keep_supplier_date": True}]}).json()["lots"][0]
-    assert delta(kept) < 1440 and kept["use_by_limited"] is True                                   # unless the supplier's date is asked for
     later = client.put(f"{LOTS}/{frozen['id']}/portion", headers=m, json={"condition": "frozen", "reason": "check"})
     assert later.status_code == 200 and delta(later.json()) == 1440                                # a correction keeps the frozen shelf life
 
