@@ -1,18 +1,20 @@
 import { useState, type FormEvent } from 'react'
-import { LocationSelect } from '@/components/LocationSelect'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { Select } from '@/components/ui/select'
 import { Modal } from '@/components/ui/modal'
 import { api } from '@/lib/api'
 import { fmtDateTime } from '@/lib/format'
 import { useRun } from '@/lib/toast'
+import { useApi } from '@/lib/useApi'
 import { LabelActions } from '@/pages/trace/LabelActions'
 import type { Lot } from '@/pages/trace/types'
 
 /** Sends all or part of a lot to another location (an outlet). The amount becomes its own lot there, linked to this one, and gets its own label. */
 export function IssueModal({ lot, left, unit, onClose, onDone }: { lot: Lot; left?: number | null; unit?: string | null; onClose: () => void; onDone: () => void }) {
   const run = useRun()
+  const outlets = useApi<{ id: number; name: string }[]>('/lots/outlets').data ?? []  // every active outlet, not only the user's own locations
   const measured = left != null && left > 0 && !!unit
   const [locationId, setLocationId] = useState<number | null>(null)
   const [amount, setAmount] = useState(measured ? String(left) : '')
@@ -49,7 +51,12 @@ export function IssueModal({ lot, left, unit, onClose, onDone }: { lot: Lot; lef
       description="The amount becomes its own lot at the outlet, with the same storage and use-by, and a label of its own."
       footer={<><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" form="issue-form" disabled={locationId === null || badAmount}>Issue</Button></>}>
       <form id="issue-form" onSubmit={save} className="space-y-3">
-        <Field label="Issue to"><LocationSelect className="w-full" value={locationId} onChange={setLocationId} /></Field>
+        <Field label="Issue to">
+          <Select required value={locationId ?? ''} onChange={(e) => setLocationId(e.target.value ? Number(e.target.value) : null)}>
+            <option value="">Select an outlet</option>
+            {outlets.filter((o) => o.id !== lot.location_id).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+          </Select>
+        </Field>
         {measured && (
           <Field label={`How much (${unit}), ${left} ${unit} left`}>
             <Input type="number" min={0} step="any" max={left!} required value={amount} onChange={(e) => setAmount(e.target.value)} />

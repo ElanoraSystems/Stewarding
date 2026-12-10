@@ -287,6 +287,12 @@ def delete_rule(rule_id: int, user: User = Depends(require("lot.manage")), db: S
     return {"deleted": rule_id}
 
 
+@router.get("/outlets")
+def outlets(user: User = Depends(require("lot.split")), db: Session = Depends(get_db)):
+    """Every active location food can be issued to, whether or not it is one of the user's own."""
+    return [{"id": i, "name": n} for i, n in db.execute(select(Location.id, Location.name).where(Location.active.is_(True)).order_by(Location.name))]
+
+
 @router.get("/suppliers")
 def list_suppliers(user: User = Depends(any_of("lot.view", "lot.receive", "lot.manage")), db: Session = Depends(get_db)):
     """Active food suppliers (food lots come from food suppliers), so receiving does not depend on a stock permission."""
@@ -447,12 +453,24 @@ def lot_link(base: str, code: str) -> str:
     return f"{base}/l/{quote(code, safe='')}" if base else ""
 
 
+def _get_for_label(db: Session, user: User, lot_id: int) -> Lot:
+    """A lot the user may see, or one they issued to an outlet outside their own locations: its label has to be printed here and sent with the food."""
+    try:
+        return _get(db, user, lot_id)
+    except HTTPException as exc:
+        lot = db.get(Lot, lot_id)
+        if exc.status_code == status.HTTP_403_FORBIDDEN and lot and lot.created_by == user.id and db.scalar(
+                select(LotEvent.id).where(LotEvent.lot_id == lot.id, LotEvent.kind == "issue", LotEvent.user_id == user.id)):
+            return lot
+        raise
+
+
 def label_pages(db: Session, user: User, lot_ids: list[int], copies: int, style: str = "container", base: str = "") -> list[dict]:
     """The label content for each lot, repeated per copy, for lots the user may see; a pack style prints one label per pack of a portion lot."""
     maps = _maps(db)
     pages = []
     for lot_id in lot_ids:
-        lot = _get(db, user, lot_id)
+        lot = _get_for_label(db, user, lot_id)
         link = lot_link(base, lot.code)
         packs = lot.pack_count or 1 if style == "pack" and lot.kind == "portion" else 0
         if len(pages) + max(packs, 1) * copies > MAX_LABELS:
@@ -1110,10 +1128,11 @@ def issue_lot(lot_id: int, body: IssueIn, user: User = Depends(require("lot.spli
     reason = usable(lot, now)
     if reason:
         raise HTTPException(status.HTTP_409_CONFLICT, f"{reason}, so it cannot be issued")
-    dest = db.get(Location, body.location_id)
+    dest = db.get(Location, body.location_id)  # any outlet, not only the user's own locations: food goes where it is needed
     if not dest:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Location not found")
-    check_location(user, db, dest.id)
+    if not dest.active:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"{dest.name} is not active")
     if dest.id == lot.location_id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose a different location from the one the lot is in")
     if lot.thawed_at is not None and not db.scalar(select(LotEvent.id).where(LotEvent.lot_id == lot.id, LotEvent.kind == "defrosted")):

@@ -595,3 +595,16 @@ def test_a_lot_still_defrosting_cannot_be_issued_until_defrosting_is_finished(cl
     assert client.post(f"{LOTS}/{child['id']}/defrosted", headers=m, json={"fully_defrosted": True, "temp_c": 2}).status_code == 200
     done = client.post(f"{LOTS}/{child['id']}/issue", headers=m, json={"location_id": bq})
     assert done.status_code == 201 and done.json()["condition"] == "thawed" and done.json()["thawed_at"]
+
+
+def test_a_butcher_can_issue_to_an_outlet_that_is_not_one_of_theirs_and_print_its_label(client, login, db, clock):
+    from .helpers import loc_id
+    m, sup, cook, lot, child = setup(client, login, db)
+    bq = loc_id(db, "BQ")
+    assert bq in {o["id"] for o in client.get(f"{LOTS}/outlets", headers=cook).json()}
+    got = client.post(f"{LOTS}/{child['id']}/issue", headers=cook, json={"location_id": bq, "qty": 100})
+    assert got.status_code == 201, got.text
+    made = got.json()
+    assert client.get(f"{LOTS}/{made['id']}", headers=cook).status_code == 403   # not one of their locations: they cannot open it
+    assert client.get(f"{LOTS}/labels?ids={made['id']}&fmt=html", headers=cook).status_code == 200   # the label can always be printed by who issued it
+    assert client.get(f"{LOTS}/outlets", headers=sup).status_code == 403
