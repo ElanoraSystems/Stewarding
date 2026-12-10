@@ -50,16 +50,17 @@ describe('SplitLotForm temperature and time', () => {
     expect(mocks.api).toHaveBeenCalledWith('/lots/7/split', { body: expect.objectContaining({ parts: [expect.objectContaining({ marinated: true })] }) })
   })
 
-  it('asks whether the portions keep the supplier date or the in-house shelf life, and sends the choice', async () => {
+  it('explains that the supplier date caps the in-house limit instead of offering to keep it', async () => {
     const user = userEvent.setup()
     mocks.api.mockClear()
     render(<SplitLotForm onSaved={() => {}} />)
     await user.click(screen.getByText('pick lot'))
+    expect(screen.getByText(/opens the pack/)).toBeTruthy()
+    expect(screen.queryByLabelText('Use-by date for these portions')).toBeNull()
     await user.type(screen.getByLabelText(/Portion name/), 'Breast')
     await user.type(screen.getByLabelText('Size of one portion'), '200')
-    await user.selectOptions(screen.getByLabelText('Use-by date for these portions'), 'supplier')
     await user.click(screen.getByRole('button', { name: /Create portion lots/ }))
-    expect(mocks.api).toHaveBeenCalledWith('/lots/7/split', { body: expect.objectContaining({ parts: [expect.objectContaining({ keep_supplier_date: true })] }) })
+    expect(mocks.api).toHaveBeenCalledWith('/lots/7/split', { body: expect.objectContaining({ parts: [expect.not.objectContaining({ keep_supplier_date: true })] }) })
   })
 
   it('stops a frozen lot until it has been defrosted, and offers to defrost it', async () => {
