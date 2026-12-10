@@ -29,6 +29,18 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: str
   )
 }
 
+
+/** What this portion's use-by will be, from the same rules the server applies on save, and what limits it. */
+function UseByPreview({ lotId, condition, vacuum, marinated }: { lotId: number; condition: string; vacuum: boolean; marinated: boolean }) {
+  const { data } = useApi<{ use_by: string | null; limited_by: 'supplier' | 'lot' | null; supplier_date: string | null; problem: string | null }>(
+    `/lots/${lotId}/use-by-preview?condition=${condition}&vacuum_packed=${vacuum}&marinated=${marinated}`)
+  if (!data) return null
+  if (data.problem) return <p role="status" className="text-sm font-medium text-warn">{data.problem}</p>
+  if (!data.use_by) return null
+  const why = data.limited_by === 'supplier' ? ` (limited by the supplier's date${data.supplier_date ? `, ${fmtDate(data.supplier_date)}` : ''})` : data.limited_by === 'lot' ? ' (limited by the use-by of the lot it is cut from)' : ''
+  return <p className="text-sm">Use by <span className="font-semibold">{fmtDateTime(data.use_by)}</span><span className="text-ink-muted">{why}</span></p>
+}
+
 export function SplitLotForm({ onSaved, initialLot }: { onSaved: () => void; initialLot?: LotChoice }) {
   const run = useRun()
   const [chosen, setChosen] = useState<LotChoice[]>(initialLot ? [initialLot] : [])  // the lot page's Portion this lot button arrives with its lot chosen
@@ -177,6 +189,7 @@ export function SplitLotForm({ onSaved, initialLot }: { onSaved: () => void; ini
               {p.condition === 'frozen' && (
                 <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={p.vacuum} onChange={(e) => patch(i, { vacuum: e.target.checked })} /> Vacuum packed (keeps longer when frozen)</label>
               )}
+              {parent && p.name.trim() !== '' && !stillFrozen && <UseByPreview lotId={parent.id} condition={storedAs(p)} vacuum={p.condition === 'frozen' && p.vacuum} marinated={p.marinated} />}
               {parent?.expiry_on && <p className="text-xs text-ink-muted">Cutting a portion opens the pack: the in-house limit counts from now, and never goes past the supplier&apos;s date ({fmtDate(parent.expiry_on)}).</p>}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                 <Field label="Size of one portion"><Input required type="number" min={0.01} step="any" value={p.size} onChange={(e) => patch(i, { size: e.target.value })} /></Field>
@@ -227,7 +240,7 @@ export function SplitLotForm({ onSaved, initialLot }: { onSaved: () => void; ini
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={finish} onChange={(e) => setFinish(e.target.checked)} /> Nothing is left of the original pack (mark it used up)</label>
         </div>
       )}
-      <div className="flex flex-wrap gap-2">
+      <div className="sticky bottom-0 z-10 -mx-5 -mb-5 flex flex-wrap gap-2 rounded-b-xl border-t border-border bg-surface p-3 sm:static sm:z-auto sm:m-0 sm:border-0 sm:p-0">
         {step > 1 && <Button type="button" variant="outline" onClick={() => setStep((step - 1) as 1 | 2)}>Back</Button>}
         {step === 1 && <Button type="button" disabled={chosen.length === 0 || stillFrozen} onClick={() => setStep(2)}>Next</Button>}
         {step === 2 && <Button type="button" disabled={!partsDone} onClick={() => setStep(3)}>Next</Button>}

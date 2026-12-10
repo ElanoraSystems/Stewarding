@@ -906,6 +906,26 @@ def _naive_utc(moment: datetime) -> datetime:
     return moment.astimezone(timezone.utc).replace(tzinfo=None) if moment.tzinfo else moment
 
 
+@router.get("/{lot_id}/use-by-preview")
+def use_by_preview(lot_id: int, condition: Literal["chilled_raw", "vacuum_chilled", "frozen", "thawed"], vacuum_packed: bool = False, marinated: bool = False,
+                   user: User = Depends(require("lot.split")), db: Session = Depends(get_db)):
+    """The use-by a portion cut from this lot now would get, and what limits it, so the Split form can show it before anything is saved. Nothing is changed."""
+    parent = _get(db, user, lot_id)
+    now = timeutil.utc_now()
+    tz = db.get(Location, parent.location_id).timezone
+    freezing = condition == "frozen" and parent.condition in ("chilled_raw", "vacuum_chilled")
+    try:
+        use_by = use_by_for(db, parent.food_group, condition, now, None if freezing else parent.expiry_on, tz, rule_required=True, vacuum=vacuum_packed and condition == "frozen", marinated=marinated)
+    except LotError as exc:
+        return {"use_by": None, "limited_by": None, "problem": str(exc)}
+    limited_by = None
+    if parent.use_by and (use_by is None or parent.use_by < use_by) and not freezing:
+        use_by, limited_by = parent.use_by, "lot"
+    elif use_by and parent.expiry_on and not freezing and use_by == expiry_end(parent.expiry_on, tz):
+        limited_by = "supplier"
+    return {"use_by": iso(use_by), "limited_by": limited_by, "supplier_date": parent.expiry_on.isoformat() if parent.expiry_on else None, "problem": None}
+
+
 @router.post("/{lot_id}/split", status_code=201)
 def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.split")), db: Session = Depends(get_db)):
     """Opening a lot into portion lots: each keeps the parent's supplier and dates, gets its own code and a use-by from the shelf-life rule."""
