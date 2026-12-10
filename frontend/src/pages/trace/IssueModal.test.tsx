@@ -8,7 +8,9 @@ const mocks = vi.hoisted(() => ({ api: vi.fn(async () => ({ id: 12, code: 'F1-3'
 vi.mock('@/lib/api', () => ({ api: mocks.api }))
 vi.mock('@/lib/toast', () => ({ useRun: () => async (action: () => Promise<unknown>) => (await action(), true) }))
 vi.mock('@/pages/trace/LabelActions', () => ({ LabelActions: ({ ids }: { ids: number[] }) => <div>labels for {ids.join(',')}</div> }))
-vi.mock('@/lib/useApi', () => ({ useApi: () => ({ data: [{ id: 1, name: 'Main Kitchen' }, { id: 3, name: 'Beach Cafe' }], loading: false, error: null, reload: () => undefined }) }))
+const state = vi.hoisted(() => ({ outlets: { data: [{ id: 1, name: 'Main Kitchen' }, { id: 3, name: 'Beach Cafe' }] as { id: number; name: string }[] | null, error: null as string | null } }))
+vi.mock('@/lib/useApi', () => ({ useApi: () => ({ ...state.outlets, loading: false, reload: () => undefined }) }))
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ me: { locations: [{ id: 1, name: 'Main Kitchen' }, { id: 2, name: 'Banquet Hall' }] } }) }))
 
 describe('IssueModal', () => {
   it('issues part of a lot to the chosen outlet and then offers its label', async () => {
@@ -23,5 +25,13 @@ describe('IssueModal', () => {
     await user.click(issue)
     expect(mocks.api).toHaveBeenCalledWith('/lots/5/issue', { body: { location_id: 3, qty: 100 } })
     expect(screen.getByText('labels for 12')).toBeTruthy()
+  })
+
+  it('falls back to the user\'s own locations and says so when the outlet list cannot be loaded', () => {
+    state.outlets = { data: null, error: 'Not found' }
+    render(<IssueModal lot={{ id: 5, code: 'F1', location_id: 1 } as unknown as Lot} left={400} unit="g" onClose={() => {}} onDone={() => {}} />)
+    expect(screen.getByRole('option', { name: 'Banquet Hall' })).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toMatch(/could not be loaded/)
+    state.outlets = { data: [{ id: 1, name: 'Main Kitchen' }, { id: 3, name: 'Beach Cafe' }], error: null }
   })
 })

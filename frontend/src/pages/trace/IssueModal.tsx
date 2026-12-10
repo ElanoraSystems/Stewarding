@@ -6,6 +6,7 @@ import { Select } from '@/components/ui/select'
 import { Modal } from '@/components/ui/modal'
 import { api } from '@/lib/api'
 import { fmtDateTime } from '@/lib/format'
+import { useAuth } from '@/lib/auth'
 import { useRun } from '@/lib/toast'
 import { useApi } from '@/lib/useApi'
 import { LabelActions } from '@/pages/trace/LabelActions'
@@ -14,7 +15,10 @@ import type { Lot } from '@/pages/trace/types'
 /** Sends all or part of a lot to another location (an outlet). The amount becomes its own lot there, linked to this one, and gets its own label. */
 export function IssueModal({ lot, left, unit, onClose, onDone }: { lot: Lot; left?: number | null; unit?: string | null; onClose: () => void; onDone: () => void }) {
   const run = useRun()
-  const outlets = useApi<{ id: number; name: string }[]>('/lots/outlets').data ?? []  // every active outlet, not only the user's own locations
+  const { me } = useAuth()
+  const listed = useApi<{ id: number; name: string }[]>('/lots/outlets')  // every active outlet, not only the user's own locations
+  const failed = !listed.loading && (listed.error !== null || (listed.data ?? []).length === 0)
+  const outlets = failed ? (me?.locations ?? []).map((l) => ({ id: l.id, name: l.name })) : listed.data ?? []  // if the list cannot be loaded, the user's own locations still work
   const measured = left != null && left > 0 && !!unit
   const [locationId, setLocationId] = useState<number | null>(null)
   const [amount, setAmount] = useState(measured ? String(left) : '')
@@ -63,6 +67,7 @@ export function IssueModal({ lot, left, unit, onClose, onDone }: { lot: Lot; lef
           </Field>
         )}
         <Field label="Note (optional)"><Input maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+        {failed && <p role="status" className="text-sm text-warn">The full list of outlets could not be loaded, so only your own locations are shown. Reload the page and try again, or tell your administrator if it keeps happening.</p>}
         {!measured && <p className="text-sm text-ink-muted">This lot has no recorded quantity, so the whole lot is issued.</p>}
         {partial && <p className="text-sm text-ink-muted">The rest stays here.</p>}
       </form>
