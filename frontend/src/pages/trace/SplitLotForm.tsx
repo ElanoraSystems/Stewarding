@@ -29,9 +29,21 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: str
   )
 }
 
-export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
+
+/** What this portion's use-by will be, from the same rules the server applies on save, and what limits it. */
+function UseByPreview({ lotId, condition, vacuum, marinated }: { lotId: number; condition: string; vacuum: boolean; marinated: boolean }) {
+  const { data } = useApi<{ use_by: string | null; limited_by: 'supplier' | 'lot' | null; supplier_date: string | null; problem: string | null }>(
+    `/lots/${lotId}/use-by-preview?condition=${condition}&vacuum_packed=${vacuum}&marinated=${marinated}`)
+  if (!data) return null
+  if (data.problem) return <p role="status" className="text-sm font-medium text-warn">{data.problem}</p>
+  if (!data.use_by) return null
+  const why = data.limited_by === 'supplier' ? ` (limited by the supplier's date${data.supplier_date ? `, ${fmtDate(data.supplier_date)}` : ''})` : data.limited_by === 'lot' ? ' (limited by the use-by of the lot it is cut from)' : ''
+  return <p className="text-sm">Use by <span className="font-semibold">{fmtDateTime(data.use_by)}</span><span className="text-ink-muted">{why}</span></p>
+}
+
+export function SplitLotForm({ onSaved, initialLot }: { onSaved: () => void; initialLot?: LotChoice }) {
   const run = useRun()
-  const [chosen, setChosen] = useState<LotChoice[]>([])
+  const [chosen, setChosen] = useState<LotChoice[]>(initialLot ? [initialLot] : [])  // the lot page's Portion this lot button arrives with its lot chosen
   const [parts, setParts] = useState([blank()])
   const [finish, setFinish] = useState(false)
   const [temp, setTemp] = useState('')
@@ -39,6 +51,7 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
   const [made, setMade] = useState<Lot[] | null>(null)
   const [warnings, setWarnings] = useState<string[]>([])  // for example: defrosting of this lot is not finished yet
   const [defrosting, setDefrosting] = useState(false)
+  const [step, setStep] = useState<1 | 2 | 3>(1)  // 1 the lot, 2 the portions, 3 check and confirm
   const { data: trace, reload } = useApi<Trace>(chosen[0] ? `/lots/${chosen[0].id}` : null)
   const parent = trace?.lot
   const portionNames = useApi<PortionName[]>('/lots/portion-names').data ?? []
@@ -52,10 +65,13 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
   const tooWarm = temp !== '' && Number(temp) > 5 && chilledPart  // the usual chilled limit; the server applies the configured one
   const stillFrozen = parent?.condition === 'frozen'  // every lot is defrosted (time in and time out recorded) before it is portioned
   const tooLong = minutesOut !== '' && Number(minutesOut) > 120 && chilledPart
+  const partsDone = parts.every((p) => p.name.trim() !== '' && Number(p.size) > 0 && Number(p.count) >= 1)
   const patch = (index: number, change: Partial<ReturnType<typeof blank>>) => setParts((all) => all.map((p, n) => (n === index ? { ...p, ...change } : p)))
 
   async function save(event: FormEvent) {
     event.preventDefault()
+    if (step === 1) { if (chosen.length > 0 && !stillFrozen) setStep(2); return }  // Enter in an earlier step moves on instead of saving
+    if (step === 2) { if (partsDone) setStep(3); return }
     let lots: Lot[] = []
     let notes: string[] = []
     const ok = await run(async () => {
@@ -97,13 +113,20 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
           ))}
         </ul>
         <LabelActions ids={made.map((l) => l.id)} packs={made.reduce((n, l) => n + (l.pack_count ?? 0), 0)} />
-        <Button type="button" variant="outline" onClick={() => { setMade(null); setWarnings([]); setChosen([]); setParts([blank()]); setFinish(false); setTemp(''); setMinutesOut('') }}>Split another lot</Button>
+        <Button type="button" variant="outline" onClick={() => { setMade(null); setWarnings([]); setChosen([]); setParts([blank()]); setFinish(false); setTemp(''); setMinutesOut(''); setStep(1) }}>Split another lot</Button>
       </div>
     )
   }
 
   return (
     <form onSubmit={save} className="max-w-3xl space-y-4 rounded-xl border border-border bg-surface p-5">
+      <ol aria-label="Steps" className="flex flex-wrap gap-2 text-sm">
+        {['Choose the lot', 'Add the portions', 'Check and confirm'].map((title, n) => (
+          <li key={title} aria-current={step === n + 1 ? 'step' : undefined} className={`rounded-full border px-3 py-1 ${step === n + 1 ? 'border-brand bg-brand-soft font-medium text-brand-deep' : 'border-border text-ink-muted'}`}>{n + 1}. {title}</li>
+        ))}
+      </ol>
+      {step === 1 && (
+        <div className="space-y-4">
       {/* a div, not a Field: a label around the whole picker hands taps on the list to the first control inside it */}
       <div role="group" aria-labelledby="split-lot-label" className="space-y-1.5 text-sm font-medium">
         <span id="split-lot-label">Lot being opened</span>
@@ -127,6 +150,18 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
         </div>
       )}
       {parent && !balance && <p className="text-sm text-ink-muted">No quantity was recorded when this lot was received, so no balance is shown.</p>}
+      {stillFrozen && (
+        <div role="alert" className="space-y-2 rounded-lg border border-danger/40 bg-danger-soft p-3 text-sm">
+          <p className="flex items-start gap-2 font-semibold text-danger"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> This lot is frozen. Defrost it first.</p>
+          <p>Record the defrosting time in and time out, then portion it. Portions can be stored as defrosted, or frozen again (they are then flagged as possibly refrozen).</p>
+          {trace?.defrost && <Button type="button" onClick={() => setDefrosting(true)}>Defrost this lot</Button>}
+        </div>
+      )}
+      {thawed && <p className="text-sm text-ink-muted">This lot is defrosted. Portions stay defrosted, or can be frozen again: they are then flagged as possibly refrozen and never outlast the defrosted limit.</p>}
+        </div>
+      )}
+      {step === 2 && (
+        <div className="space-y-4">
       <div className="space-y-3">
         {parts.map((p, i) => {
           const total = cutTotal(p)
@@ -154,6 +189,7 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
               {p.condition === 'frozen' && (
                 <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={p.vacuum} onChange={(e) => patch(i, { vacuum: e.target.checked })} /> Vacuum packed (keeps longer when frozen)</label>
               )}
+              {parent && p.name.trim() !== '' && !stillFrozen && <UseByPreview lotId={parent.id} condition={storedAs(p)} vacuum={p.condition === 'frozen' && p.vacuum} marinated={p.marinated} />}
               {parent?.expiry_on && <p className="text-xs text-ink-muted">Cutting a portion opens the pack: the in-house limit counts from now, and never goes past the supplier&apos;s date ({fmtDate(parent.expiry_on)}).</p>}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                 <Field label="Size of one portion"><Input required type="number" min={0.01} step="any" value={p.size} onChange={(e) => patch(i, { size: e.target.value })} /></Field>
@@ -176,6 +212,18 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
         })}
         <Button type="button" variant="outline" size="sm" onClick={() => setParts((all) => [...all, blank()])}><Plus className="h-4 w-4" aria-hidden /> Add another cut</Button>
       </div>
+        </div>
+      )}
+      {step === 3 && (
+        <div className="space-y-4">
+        <ul aria-label="Portions to create" className="divide-y divide-border rounded-lg border border-border text-sm">
+          {parts.map((p, i) => (
+            <li key={i} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+              <span className="font-medium">{p.name}{p.marinated ? ' (marinated)' : ''}</span>
+              <span className="text-ink-muted">{p.count} x {p.size} {p.unit}, stored as {({ thawed: 'defrosted', frozen: 'frozen', vacuum_chilled: 'vacuum chilled', chilled_raw: 'chilled' } as Record<string, string>)[storedAs(p)] ?? storedAs(p)}</span>
+            </li>
+          ))}
+        </ul>
       {balance && using && using.portions + using.waste > 0 && (
         <p className="text-sm text-ink-muted">This split uses {using.portions} {balance.unit} in portions and {using.waste} {balance.unit} in waste.</p>
       )}
@@ -189,16 +237,15 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
           {tooWarm && 'That is warmer than chilled food should be while portioning. '}{tooLong && 'More than 2 hours out of refrigeration. '}These portions may be put on hold when you save.
         </p>
       )}
-      {stillFrozen && (
-        <div role="alert" className="space-y-2 rounded-lg border border-danger/40 bg-danger-soft p-3 text-sm">
-          <p className="flex items-start gap-2 font-semibold text-danger"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> This lot is frozen. Defrost it first.</p>
-          <p>Record the defrosting time in and time out, then portion it. Portions can be stored as defrosted, or frozen again (they are then flagged as possibly refrozen).</p>
-          {trace?.defrost && <Button type="button" onClick={() => setDefrosting(true)}>Defrost this lot</Button>}
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={finish} onChange={(e) => setFinish(e.target.checked)} /> Nothing is left of the original pack (mark it used up)</label>
         </div>
       )}
-      {thawed && <p className="text-sm text-ink-muted">This lot is defrosted. Portions stay defrosted, or can be frozen again: they are then flagged as possibly refrozen and never outlast the defrosted limit.</p>}
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={finish} onChange={(e) => setFinish(e.target.checked)} /> Nothing is left of the original pack (mark it used up)</label>
-      <Button type="submit" disabled={chosen.length === 0 || stillFrozen}>Create portion lots and labels</Button>
+      <div className="sticky bottom-0 z-10 -mx-5 -mb-5 flex flex-wrap gap-2 rounded-b-xl border-t border-border bg-surface p-3 sm:static sm:z-auto sm:m-0 sm:border-0 sm:p-0">
+        {step > 1 && <Button type="button" variant="outline" onClick={() => setStep((step - 1) as 1 | 2)}>Back</Button>}
+        {step === 1 && <Button type="button" disabled={chosen.length === 0 || stillFrozen} onClick={() => setStep(2)}>Next</Button>}
+        {step === 2 && <Button type="button" disabled={!partsDone} onClick={() => setStep(3)}>Next</Button>}
+        {step === 3 && <Button type="submit" disabled={chosen.length === 0 || stillFrozen}>Create portion lots and labels</Button>}
+      </div>
       {defrosting && parent && trace?.defrost && <ThawModal lot={parent} limits={trace.defrost.limits} left={trace.balance?.left} unit={trace.balance?.unit} onClose={() => setDefrosting(false)} onDone={() => reload()} />}
     </form>
   )

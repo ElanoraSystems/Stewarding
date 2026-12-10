@@ -906,6 +906,26 @@ def _naive_utc(moment: datetime) -> datetime:
     return moment.astimezone(timezone.utc).replace(tzinfo=None) if moment.tzinfo else moment
 
 
+@router.get("/{lot_id}/use-by-preview")
+def use_by_preview(lot_id: int, condition: Literal["chilled_raw", "vacuum_chilled", "frozen", "thawed"], vacuum_packed: bool = False, marinated: bool = False,
+                   user: User = Depends(require("lot.split")), db: Session = Depends(get_db)):
+    """The use-by a portion cut from this lot now would get, and what limits it, so the Split form can show it before anything is saved. Nothing is changed."""
+    parent = _get(db, user, lot_id)
+    now = timeutil.utc_now()
+    tz = db.get(Location, parent.location_id).timezone
+    freezing = condition == "frozen" and parent.condition in ("chilled_raw", "vacuum_chilled")
+    try:
+        use_by = use_by_for(db, parent.food_group, condition, now, None if freezing else parent.expiry_on, tz, rule_required=True, vacuum=vacuum_packed and condition == "frozen", marinated=marinated)
+    except LotError as exc:
+        return {"use_by": None, "limited_by": None, "problem": str(exc)}
+    limited_by = None
+    if parent.use_by and (use_by is None or parent.use_by < use_by) and not freezing:
+        use_by, limited_by = parent.use_by, "lot"
+    elif use_by and parent.expiry_on and not freezing and use_by == expiry_end(parent.expiry_on, tz):
+        limited_by = "supplier"
+    return {"use_by": iso(use_by), "limited_by": limited_by, "supplier_date": parent.expiry_on.isoformat() if parent.expiry_on else None, "problem": None}
+
+
 @router.post("/{lot_id}/split", status_code=201)
 def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.split")), db: Session = Depends(get_db)):
     """Opening a lot into portion lots: each keeps the parent's supplier and dates, gets its own code and a use-by from the shelf-life rule."""
@@ -1296,7 +1316,12 @@ def _trace(db: Session, lot: Lot) -> dict:
     codes = {x.id: x.code for x in [lot, *back, *forward]}
     uses_back, uses_forward = _uses(db, [x.id for x in back], maps, codes), _uses(db, [lot.id, *[x.id for x in forward]], maps, codes)
     blocked = edit_block(db, lot)
-    return {"lot": _lot(lot, maps, now), "can_edit": blocked is None, "edit_blocked": blocked, "portion_edit_blocked": portion_edit_block(db, lot) if lot.kind == "portion" else None,
+    top = back[0] if back else lot
+    whole = [top, *descendants(db, top.id)]  # the whole family from the delivery down, siblings included, for the tree on the lot page
+    ids = [x.id for x in whole]
+    family = {"root_id": top.id, "lots": [_lot(x, maps, now) for x in whole],
+              "links": [[a, b] for a, b in db.execute(select(LotLink.parent_id, LotLink.child_id).where(LotLink.child_id.in_(ids)))]}
+    return {"family": family, "lot": _lot(lot, maps, now), "can_edit": blocked is None, "edit_blocked": blocked, "portion_edit_blocked": portion_edit_block(db, lot) if lot.kind == "portion" else None,
             "defrost": {"limits": defrost_limits(db, lot.location_id), "finished_at": iso(db.scalar(select(LotEvent.at).where(LotEvent.lot_id == lot.id, LotEvent.kind == "defrosted")))}, "balance": balance(db, lot), "back": [_lot(x, maps, now) for x in back], "forward": [_lot(x, maps, now) for x in forward],
             "uses_back": uses_back, "uses_forward": uses_forward, "timeline": _timeline(db, [*back, lot, *forward], [*uses_back, *uses_forward], maps),
             "events": [{"kind": e.kind, "detail": e.detail, "by": maps["user"].get(e.user_id), "at": iso(e.at)}

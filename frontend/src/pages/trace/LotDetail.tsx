@@ -4,7 +4,6 @@ import { useNavigate } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Modal } from '@/components/ui/modal'
 import { Skeleton } from '@/components/ui/table'
 import { api } from '@/lib/api'
 import { openPdf } from '@/lib/download'
@@ -20,9 +19,9 @@ import { cn } from '@/lib/utils'
 import { STATUS_LABEL, STATUS_TONE, type Lot, type Status, type TimelineItem, type Trace } from '@/pages/trace/types'
 
 interface Props {
-  initialId: number
-  onClose: () => void
-  onChanged: () => void
+  id: number
+  onOpen: (id: number) => void
+  onChanged?: () => void
 }
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
@@ -48,6 +47,35 @@ function Family({ title, lots, onOpen }: { title: string; lots: Lot[]; onOpen: (
   )
 }
 
+/** The whole family drawn from the delivery down: every portion and defrosted part, siblings too, with the lot being looked at highlighted. */
+export function FamilyTree({ family, currentId, onOpen }: { family: NonNullable<Trace['family']>; currentId: number; onOpen: (id: number) => void }) {
+  if (family.lots.length < 2) return null
+  const byId = new Map(family.lots.map((l) => [l.id, l]))
+  const kids = new Map<number, number[]>()
+  for (const [parent, child] of family.links) kids.set(parent, [...(kids.get(parent) ?? []), child])
+  const node = (id: number, depth: number): ReactNode => {
+    const l = byId.get(id)
+    if (!l || depth > 8) return null
+    const here = id === currentId
+    return (
+      <li key={id}>
+        <button type="button" aria-current={here ? 'true' : undefined} disabled={here} onClick={() => onOpen(id)}
+          className={cn('flex w-full flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-sm', here ? 'border-brand bg-brand-soft' : 'border-border hover:bg-surface-muted')}>
+          <span className="min-w-0"><span className="font-semibold">{l.code}</span> <span className="text-ink-muted">{l.kind === 'received' ? 'Delivery' : l.pack_description ? `${l.pack_count ?? ''} x ${l.pack_description}` : 'Portion'}</span>{here && <span className="ml-2 text-xs font-medium text-brand-deep">You are here</span>}</span>
+          <span className="flex flex-wrap items-center gap-1.5"><Badge>{l.condition_label}</Badge><Badge tone={STATUS_TONE[l.status]}>{STATUS_LABEL[l.status]}</Badge></span>
+        </button>
+        {(kids.get(id) ?? []).length > 0 && <ul className="ml-4 mt-2 space-y-2 border-l-2 border-border pl-3">{(kids.get(id) ?? []).map((c) => node(c, depth + 1))}</ul>}
+      </li>
+    )
+  }
+  return (
+    <section className="space-y-2">
+      <h3 className="text-sm font-semibold">Family tree</h3>
+      <ul>{node(family.root_id, 0)}</ul>
+    </section>
+  )
+}
+
 const DOT = { neutral: 'bg-ink-muted', ok: 'bg-ok', critical: 'bg-danger' }
 
 function Timeline({ items }: { items: TimelineItem[] }) {
@@ -68,12 +96,11 @@ function Timeline({ items }: { items: TimelineItem[] }) {
   )
 }
 
-/** One lot with where it came from, what was made from it, the checks that used it and its history; other lots open from the lists. */
-export function LotDetailModal({ initialId, onClose, onChanged }: Props) {
+/** One lot with where it came from, what was made from it, the checks that used it and its history. It has one main action, chosen from the lot's state, and the rest sit under More actions. */
+export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
   const { me } = useAuth()
   const run = useRun()
   const toast = useToast()
-  const [id, setId] = useState(initialId)
   const [note, setNote] = useState('')
   const [editing, setEditing] = useState(false)
   const [editingPortion, setEditingPortion] = useState(false)
@@ -103,9 +130,13 @@ export function LotDetailModal({ initialId, onClose, onChanged }: Props) {
   }
 
   return (
-    <Modal size="xl" open title={lot ? `Lot ${lot.code}` : 'Lot'} description={lot ? `${lot.item}, ${lot.location ?? ""}` : undefined} onClose={onClose}>
+    <div>
       {!lot || !data ? <Skeleton className="h-40 w-full" /> : (
         <div className="space-y-6">
+          <div>
+            <h2 className="text-xl font-semibold">Lot {lot.code}</h2>
+            <p className="text-sm text-ink-muted">{lot.item}{lot.location ? `, ${lot.location}` : ''}</p>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone={STATUS_TONE[lot.status]}>{STATUS_LABEL[lot.status]}</Badge>
             {lot.past_use_by && lot.status === 'active' && <Badge tone="critical">Past use-by</Badge>}
@@ -151,26 +182,38 @@ export function LotDetailModal({ initialId, onClose, onChanged }: Props) {
           )}
 
           {(can('lot.split') || can('lot.manage')) && (
-            <div className="flex flex-wrap items-end gap-2">
-              <Input aria-label="Reason" placeholder="Reason (needed to discard or hold)" className="max-w-xs" value={note} onChange={(e) => setNote(e.target.value)} />
-              {can('lot.split') && lot.status === 'active' && lot.condition === 'frozen' && <Button type="button" onClick={() => setThawing('start')}>Defrost this lot</Button>}
-              {can('lot.split') && lot.status === 'active' && lot.thawed_at && !data.defrost?.finished_at && <Button type="button" onClick={() => setThawing('finish')}>Defrosting finished</Button>}
-              {can('lot.split') && lot.status === 'active' && lot.condition === 'vacuum_chilled' && <Button type="button" variant="outline" onClick={() => openPack()}>Open the vacuum pack</Button>}
-              {lot.status === 'active' && <Button type="button" variant="outline" onClick={() => change('used_up')}>Mark used up</Button>}
-              {lot.status === 'active' && <Button type="button" variant="outline" onClick={() => change('discarded')}>Discard</Button>}
-              {can('lot.manage') && lot.status === 'active' && <Button type="button" variant="outline" onClick={() => change('on_hold')}>Put on hold</Button>}
-              {can('lot.manage') && lot.status !== 'active' && <Button type="button" variant="outline" onClick={() => change('active')}>{lot.status === 'on_hold' ? 'Release' : 'Reopen'}</Button>}
+            <div className="space-y-3 rounded-lg border border-border p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {can('lot.split') && lot.status === 'active' && lot.condition === 'frozen' && <Button type="button" onClick={() => setThawing('start')}>Defrost this lot</Button>}
+                {can('lot.split') && lot.status === 'active' && lot.thawed_at && !data.defrost?.finished_at && <Button type="button" onClick={() => setThawing('finish')}>Record defrosting finished</Button>}
+                {can('lot.split') && lot.status === 'active' && lot.condition !== 'frozen' && !(lot.thawed_at && !data.defrost?.finished_at) && (
+                  <Button type="button" onClick={() => navigate(`/traceability?tab=split&lot=${encodeURIComponent(lot.code)}&lot_id=${lot.id}`)}>Portion this lot</Button>
+                )}
+                {lot.status !== 'active' && can('lot.manage') && <Button type="button" onClick={() => change('active')}>{lot.status === 'on_hold' ? 'Release' : 'Reopen'}</Button>}
+              </div>
+              <details className="text-sm">
+                <summary className="min-h-10 cursor-pointer py-2 font-medium text-brand-deep">More actions</summary>
+                <div className="mt-2 flex flex-wrap items-end gap-2">
+                  <Input aria-label="Reason" placeholder="Reason (needed to discard or hold)" className="max-w-xs" value={note} onChange={(e) => setNote(e.target.value)} />
+                  {can('lot.split') && lot.status === 'active' && lot.condition === 'vacuum_chilled' && <Button type="button" variant="outline" onClick={() => openPack()}>Open the vacuum pack</Button>}
+                  {can('lot.split') && lot.status === 'active' && lot.condition === 'frozen' && <Button type="button" variant="outline" onClick={() => navigate(`/traceability?tab=split&lot=${encodeURIComponent(lot.code)}&lot_id=${lot.id}`)}>Portion this lot</Button>}
+                  {lot.status === 'active' && <Button type="button" variant="outline" onClick={() => change('used_up')}>Mark used up</Button>}
+                  {lot.status === 'active' && <Button type="button" variant="outline" onClick={() => change('discarded')}>Discard</Button>}
+                  {can('lot.manage') && lot.status === 'active' && <Button type="button" variant="outline" onClick={() => change('on_hold')}>Put on hold</Button>}
+                </div>
+              </details>
             </div>
           )}
 
           <Timeline items={data.timeline} />
-          <Family title="Came from (back toward the supplier)" lots={data.back} onOpen={setId} />
-          <Family title="Made from this lot" lots={data.forward} onOpen={setId} />
+          {data.family && data.family.lots.length > 1
+            ? <FamilyTree family={data.family} currentId={lot.id} onOpen={onOpen} />
+            : <><Family title="Came from (back toward the supplier)" lots={data.back} onOpen={onOpen} /><Family title="Made from this lot" lots={data.forward} onOpen={onOpen} /></>}
         </div>
       )}
       {thawing && lot && data.defrost && (thawing === 'start' ? <ThawModal lot={lot} limits={data.defrost.limits} left={data.balance?.left} unit={data.balance?.unit} onClose={() => setThawing(null)} onDone={() => { reload(); onChanged() }} /> : <DefrostDoneModal lot={lot} limits={data.defrost.limits} onClose={() => setThawing(null)} onDone={() => { reload(); onChanged() }} />)}
       {editingPortion && lot && <EditPortionModal lot={lot} onClose={() => setEditingPortion(false)} onSaved={() => { reload(); onChanged() }} />}
       {editing && lot && <EditLotModal lot={lot} onClose={() => setEditing(false)} onSaved={() => { reload(); onChanged() }} />}
-    </Modal>
+    </div>
   )
 }

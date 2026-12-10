@@ -54,7 +54,7 @@ export function TraceabilityPage() {
       {tab === 'defrosted' && <DefrostedTab key={`defrosted-${version}`} />}
       {tab === 'recall' && <RecallTab initialCode={params.get('lot') ?? ''} />}
       {tab === 'receive' && <ReceiveLotForm onSaved={refresh} />}
-      {tab === 'split' && <SplitLotForm onSaved={refresh} />}
+      {tab === 'split' && <SplitLotForm key={params.get('lot_id') ?? 'none'} onSaved={refresh} initialLot={Number(params.get('lot_id')) ? { id: Number(params.get('lot_id')), code: params.get('lot') ?? '' } : undefined} />}
       {tab === 'rules' && <RulesTab />}
       {tab === 'items' && <FoodItemsTab />}
       {tab === 'portions' && <PortionNamesTab />}
