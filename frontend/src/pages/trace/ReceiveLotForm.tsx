@@ -24,7 +24,9 @@ interface FoodItem {
 
 const QTY_UNITS = ['kg', 'g', 'l', 'ml', 'pcs', 'cases', 'packs']
 
-const BLANK = { item: '', condition: 'chilled_raw', supplier: '', supplier_lot: '', produced_on: '', expiry_on: '', temp_c: '', qty: '', unit: '', tag_number: '', origin: '', note: '' }
+const nowLocal = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+
+const BLANK = { received_at: '', item: '', condition: 'chilled_raw', supplier: '', supplier_lot: '', produced_on: '', expiry_on: '', temp_c: '', qty: '', unit: '', tag_number: '', origin: '', note: '' }
 
 export function ReceiveLotForm({ onSaved }: { onSaved: () => void }) {
   const run = useRun()
@@ -32,6 +34,7 @@ export function ReceiveLotForm({ onSaved }: { onSaved: () => void }) {
   const suppliers = useApi<{ id: number; name: string }[]>('/lots/suppliers')
   const [locationId, setLocationId] = useState<number | null>(null)
   const [form, setForm] = useState(BLANK)
+  const [now] = useState(nowLocal)  // the arrival time field shows the time of opening; it is sent only when it was changed
   const [made, setMade] = useState<Lot | null>(null)
   const set = (key: keyof typeof BLANK, value: string) => setForm((f) => ({ ...f, [key]: value }))
   // the shared picker searches by code and name; for food the "code" is its group, so typing a group narrows the list too
@@ -44,6 +47,7 @@ export function ReceiveLotForm({ onSaved }: { onSaved: () => void }) {
     let lot: Lot | null = null
     const ok = await run(async () => {
       lot = await api<Lot>('/lots', { body: {
+        ...(form.received_at ? { received_at: new Date(form.received_at).toISOString() } : {}),
         food_item_id: Number(form.item), location_id: locationId, condition: form.condition, supplier_id: Number(form.supplier),
         supplier_lot: form.supplier_lot, produced_on: form.produced_on || null, expiry_on: form.expiry_on || null,
         temp_c: form.temp_c !== '' ? Number(form.temp_c) : null, qty: form.qty !== '' ? Number(form.qty) : null, unit: form.unit || null,
@@ -93,6 +97,7 @@ export function ReceiveLotForm({ onSaved }: { onSaved: () => void }) {
             {suppliers.data?.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </Select>
         </Field>
+        <Field label="Received on (date and time)"><Input type="datetime-local" max={now} value={form.received_at || now} onChange={(e) => set('received_at', e.target.value)} /></Field>
         <Field label="Supplier lot or batch number"><Input required maxLength={60} value={form.supplier_lot} onChange={(e) => set('supplier_lot', e.target.value)} /></Field>
         <Field label="Temperature on arrival (C)"><SignedNumberInput value={form.temp_c} onChange={(v) => set('temp_c', v)} /></Field>
         <Field label="Production date"><Input type="date" value={form.produced_on} onChange={(e) => set('produced_on', e.target.value)} /></Field>
