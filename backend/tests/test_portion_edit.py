@@ -608,3 +608,12 @@ def test_a_butcher_can_issue_to_an_outlet_that_is_not_one_of_theirs_and_print_it
     assert client.get(f"{LOTS}/{made['id']}", headers=cook).status_code == 403   # not one of their locations: they cannot open it
     assert client.get(f"{LOTS}/labels?ids={made['id']}&fmt=html", headers=cook).status_code == 200   # the label can always be printed by who issued it
     assert client.get(f"{LOTS}/outlets", headers=sup).status_code == 403
+
+
+def test_the_label_of_a_defrosted_lot_says_keep_chilled(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    assert client.post(f"{LOTS}/{child['id']}/thaw", headers=m, json={"temp_c": -18, "method": "chiller"}).status_code == 200
+    html = client.get(f"{LOTS}/labels?ids={child['id']}&fmt=html", headers=m)
+    assert html.status_code == 200 and "Defrosted, keep chilled" in html.text
+    frozen_html = client.get(f"{LOTS}/labels?ids={lot['id']}&fmt=html", headers=m).text
+    assert "keep chilled" not in frozen_html

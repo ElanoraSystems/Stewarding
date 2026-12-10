@@ -231,7 +231,7 @@ def _label(lot: Lot, maps: dict, style: str = "container") -> dict:
             detail += f", {_in_all(lot.qty, lot.unit)} in all"
     else:
         detail = ", ".join(part for part in (amount, f"tag {lot.tag_number}" if lot.tag_number else "") if part)
-    return {"code": lot.code, "item": maps["item"].get(lot.food_item_id) or "", "detail": detail, "condition": CONDITIONS[lot.condition] + (", marinated" if lot.marinated else ""),
+    return {"code": lot.code, "item": maps["item"].get(lot.food_item_id) or "", "detail": detail, "condition": (CONDITIONS[lot.condition] + (", keep chilled" if lot.condition == "thawed" else "")) + (", marinated" if lot.marinated else ""),  # defrosted food is held chilled: the outlet reads it on the label
             "supplier": maps["supplier"].get(lot.supplier_id) or "", "supplier_lot": lot.supplier_lot or "", "produced": _day(lot.produced_on),
             "expiry": _day(lot.expiry_on), "expiry_limits": _limited_by_supplier(lot, maps), "stamp_label": "Defrosted" if lot.thawed_at else "Portioned" if portion else "Received",
             "stamped": timeutil.local_text(lot.thawed_at or lot.created_at, tz), "by": _initials(maps["user"].get(lot.thawed_by or lot.created_by)), "use_by": timeutil.local_text(lot.use_by, tz), "location": maps["location"].get(lot.location_id) or "", "origin": lot.origin or ""}
