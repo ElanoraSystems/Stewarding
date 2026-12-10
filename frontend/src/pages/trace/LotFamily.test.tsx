@@ -57,4 +57,13 @@ describe('defrosted whole lot badge', () => {
     expect(screen.getByText('Defrosted, see its portions')).toBeInTheDocument()
     expect(screen.getByText('2 portion lots cut from it')).toBeInTheDocument()
   })
+
+  it('flags a lot whose use-by is within 48 hours, but not one that is further off', () => {
+    const soon = new Date(Date.now() + 6 * 3600000).toISOString()
+    const later = new Date(Date.now() + 5 * 86400000).toISOString()
+    const { rerender } = render(<LotFamily lot={lot({ use_by: soon, children: [], balance: null })} onOpen={() => undefined} />)
+    expect(screen.getByText('Use-by soon')).toBeTruthy()
+    rerender(<LotFamily lot={lot({ use_by: later, children: [], balance: null })} onOpen={() => undefined} />)
+    expect(screen.queryByText('Use-by soon')).toBeNull()
+  })
 })

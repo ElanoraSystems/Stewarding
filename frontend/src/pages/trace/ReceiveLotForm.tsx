@@ -147,7 +147,7 @@ export function ReceiveLotForm({ onSaved }: { onSaved: () => void }) {
           {summary.filter(([, v]) => v).map(([label, value]) => <div key={label}><dt className="text-xs text-ink-muted">{label}</dt><dd className="text-sm font-medium">{value}</dd></div>)}
         </dl>
       )}
-      <div className="flex flex-wrap gap-2">
+      <div className="sticky bottom-0 z-10 -mx-5 -mb-5 flex flex-wrap gap-2 rounded-b-xl border-t border-border bg-surface p-3 sm:static sm:z-auto sm:m-0 sm:border-0 sm:p-0">
         {step > 1 && <Button type="button" variant="outline" onClick={() => setStep((step - 1) as 1 | 2)}>Back</Button>}
         {step === 1 && <Button type="button" disabled={!step1Done} onClick={() => setStep(2)}>Next</Button>}
         {step === 2 && <Button type="button" disabled={!step2Done} onClick={() => setStep(3)}>Next</Button>}

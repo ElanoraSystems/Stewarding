@@ -544,3 +544,16 @@ def test_today_summary_counts_what_needs_attention(client, login, db, clock):
     assert body["received_today"] >= 1 and body["on_hold"] == 0
     client.post(f"{LOTS}/{lot['id']}/status", headers=m, json={"status": "on_hold", "note": "Check temperature"})
     assert client.get(f"{LOTS}/today", headers=m).json()["on_hold"] == 1
+
+
+def test_use_by_preview_matches_what_the_split_will_give_and_says_what_limits_it(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    # a chilled delivery: the supplier's date (10 Dec) limits a long shelf life
+    fresh = receive(client, sup, db, lot["food_item_id"], expiry_on="2026-12-10", qty=10, unit="kg").json()
+    got = client.get(f"{LOTS}/{fresh['id']}/use-by-preview?condition=vacuum_chilled", headers=cook)
+    assert got.status_code == 200, got.text
+    body = got.json()
+    assert body["problem"] is None and body["use_by"]
+    made = client.post(f"{LOTS}/{fresh['id']}/split", headers=cook, json={"parts": [part(condition="vacuum_chilled", size=200, unit="g", count=1)]}).json()["lots"][0]
+    assert made["use_by"] == body["use_by"]
+    assert client.get(f"{LOTS}/{fresh['id']}/use-by-preview?condition=vacuum_chilled", headers=sup).status_code == 403
