@@ -460,3 +460,29 @@ def test_a_frozen_lot_must_be_defrosted_before_any_portioning_and_only_warns_whi
     assert cut("chilled_raw").status_code == 409                                           # but never kept chilled
     client.post(f"{LOTS}/{frozen['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3})
     assert cut("thawed").json()["warnings"] == []
+
+
+def test_a_marinated_portion_keeps_for_the_shorter_of_its_marinated_and_normal_rule_and_is_marked(client, login, db, clock):
+    from datetime import datetime
+    from app import timeutil
+    m, sup, cook, lot, child = setup(client, login, db)                                    # chilled rule 48 h
+    delta = lambda x: round((datetime.fromisoformat(x["use_by"].replace("Z", "")) - timeutil.utc_now()).total_seconds() / 3600)
+    cut = lambda **extra: client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"temp_c": 3, "parts": [{**part(condition="chilled_raw", size=200, unit="g", count=1), **extra}]}).json()["lots"][0]
+    plain, soaked = cut(), cut(marinated=True)
+    assert delta(plain) == 48 and delta(soaked) == 48 and soaked["marinated"] is True and "marinated" in soaked["condition_label"]   # no marinated rule yet: the normal one applies
+    assert client.put("/api/lots/rules", headers=m, json={"food_group": lot["food_group"], "condition": "marinated", "hours": 24}).status_code in (200, 201)
+    assert delta(cut()) == 48 and delta(cut(marinated=True)) == 24                         # only marinated portions use the shorter rule
+    labelled = client.get(f"{LOTS}/labels?ids={soaked['id']}", headers=cook)
+    assert labelled.status_code == 200
+
+
+def test_defrosting_records_how_it_was_done_and_other_needs_words(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="DM1", temp_c=-19, qty=10, unit="kg", expiry_on="2026-12-30").json()
+    assert client.post(f"{LOTS}/{frozen['id']}/thaw", headers=cook, json={"temp_c": -20, "method": "other"}).status_code == 400
+    done = client.post(f"{LOTS}/{frozen['id']}/thaw", headers=cook, json={"temp_c": -20, "method": "cold_water"}).json()
+    assert done["defrost_method"] == "Under cold running water"
+    assert any("Under cold running water" in e["detail"] for e in client.get(f"{LOTS}/{frozen['id']}", headers=m).json()["timeline"])
+    other = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="DM2", temp_c=-19, qty=10, unit="kg", expiry_on="2026-12-30").json()
+    text = client.post(f"{LOTS}/{other['id']}/thaw", headers=cook, json={"temp_c": -20, "qty": 4, "method": "other", "method_other": "Combi oven, thaw mode"}).json()
+    assert text["defrost_method"] == "Combi oven, thaw mode"

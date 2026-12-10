@@ -58,12 +58,12 @@ describe('EditPortionModal', () => {
     expect((screen.getByLabelText('Storage') as HTMLSelectElement).disabled).toBe(true)
   })
 
-  it('warns that defrosted food cannot be frozen again when the storage is frozen', async () => {
+  it('warns that food frozen again after defrosting is flagged as refrozen when the storage is frozen', async () => {
     const user = userEvent.setup()
     render(<EditPortionModal lot={{ ...lot, condition: 'vacuum_chilled' }} onClose={() => {}} onSaved={() => {}} />)
     expect(screen.queryByRole('alert')).toBeNull()
     await user.selectOptions(screen.getByLabelText('Storage'), 'frozen')
-    expect(screen.getByRole('alert').textContent).toContain('never defrosted')
+    expect(screen.getByRole('alert').textContent).toContain('flagged as possibly refrozen')
     expect(screen.getByRole('alert').textContent).toContain('refreezing')
   })
 })

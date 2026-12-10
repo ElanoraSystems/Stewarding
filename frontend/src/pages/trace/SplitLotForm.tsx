@@ -18,7 +18,7 @@ import { RECEIVED_CONDITIONS, type Lot, type Trace } from '@/pages/trace/types'
 
 const SIZE_UNITS = ['g', 'kg', 'ml', 'l', 'pcs']
 
-const blank = () => ({ name: '', size: '', unit: 'g', count: '1', condition: 'vacuum_chilled', waste: '', keep: false, vacuum: false })
+const blank = () => ({ name: '', size: '', unit: 'g', count: '1', condition: 'vacuum_chilled', waste: '', keep: false, vacuum: false, marinated: false })
 
 function Stat({ label, value, tone }: { label: string; value: string; tone?: string }) {
   return (
@@ -67,6 +67,7 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
           size: Number(p.size), unit: p.unit, waste: p.waste !== '' ? Number(p.waste) : null,
           keep_supplier_date: !thawed && !!parent?.expiry_on && p.keep,
           vacuum_packed: p.condition === 'frozen' && p.vacuum,
+          marinated: p.marinated,
         })),
       } })
       lots = result.lots
@@ -150,6 +151,7 @@ export function SplitLotForm({ onSaved }: { onSaved: () => void }) {
                   </Select>
                 </Field>
               </div>
+              <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={p.marinated} onChange={(e) => patch(i, { marinated: e.target.checked })} /> Marinated (keeps for a shorter time when not frozen)</label>
               {p.condition === 'frozen' && (
                 <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={p.vacuum} onChange={(e) => patch(i, { vacuum: e.target.checked })} /> Vacuum packed (keeps longer when frozen)</label>
               )}

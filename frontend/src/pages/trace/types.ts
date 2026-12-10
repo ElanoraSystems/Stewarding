@@ -21,6 +21,8 @@ export interface Lot {
   vacuum_packed?: boolean
   use_by_limited?: boolean
   portion_count?: number
+  marinated?: boolean
+  defrost_method?: string | null
   defrosted_parts?: number
   temp_c: number | null
   qty: number | null

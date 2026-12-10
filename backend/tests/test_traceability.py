@@ -223,7 +223,7 @@ def test_shelf_life_rules_and_food_items_are_managed_and_validated(client, login
     rule(client, m, hours=96)                                            # saving again changes the rule instead of adding another
     listed = client.get(f"{LOTS}/rules", headers=sup).json()
     assert [(r["food_group"], r["condition"], r["hours"]) for r in listed["rules"]] == [("poultry", "vacuum_chilled", 96)]
-    assert {g["key"] for g in listed["groups"]} >= {"poultry", "red_meat", "seafood"} and len(listed["conditions"]) == 6
+    assert {g["key"] for g in listed["groups"]} >= {"poultry", "red_meat", "seafood"} and len(listed["conditions"]) == 7
     food(client, m, "Lamb leg", "red_meat")
     assert client.post(f"{LOTS}/food-items", headers=m, json={"name": "lamb LEG", "food_group": "red_meat"}).status_code == 409
     assert [i["name"] for i in client.get(f"{LOTS}/food-items", headers=sup).json()] == ["Lamb leg"]

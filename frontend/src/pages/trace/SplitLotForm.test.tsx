@@ -38,6 +38,18 @@ describe('SplitLotForm temperature and time', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/not finished yet/)
   })
 
+  it('sends whether the portion is marinated', async () => {
+    const user = userEvent.setup()
+    mocks.api.mockClear()
+    render(<SplitLotForm onSaved={() => {}} />)
+    await user.click(screen.getByText('pick lot'))
+    await user.type(screen.getByLabelText(/Portion name/), 'Breast')
+    await user.type(screen.getByLabelText('Size of one portion'), '200')
+    await user.click(screen.getByLabelText(/Marinated/))
+    await user.click(screen.getByRole('button', { name: /Create portion lots/ }))
+    expect(mocks.api).toHaveBeenCalledWith('/lots/7/split', { body: expect.objectContaining({ parts: [expect.objectContaining({ marinated: true })] }) })
+  })
+
   it('asks whether the portions keep the supplier date or the in-house shelf life, and sends the choice', async () => {
     const user = userEvent.setup()
     mocks.api.mockClear()
