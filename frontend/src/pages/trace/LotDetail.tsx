@@ -12,6 +12,7 @@ import { fmtDate, fmtDateTime } from '@/lib/format'
 import { useRun, useToast } from '@/lib/toast'
 import { useApi } from '@/lib/useApi'
 import { DefrostDoneModal, ThawModal } from '@/pages/trace/DefrostModals'
+import { IssueModal } from '@/pages/trace/IssueModal'
 import { EditLotModal } from '@/pages/trace/EditLotModal'
 import { EditPortionModal } from '@/pages/trace/EditPortionModal'
 import { LabelActions } from '@/pages/trace/LabelActions'
@@ -104,6 +105,7 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
   const [note, setNote] = useState('')
   const [editing, setEditing] = useState(false)
   const [editingPortion, setEditingPortion] = useState(false)
+  const [issuing, setIssuing] = useState(false)
   const [thawing, setThawing] = useState<'start' | 'finish' | null>(null)
   const navigate = useNavigate()
   const { data, reload } = useApi<Trace>(`/lots/${id}`)
@@ -189,6 +191,7 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
                 {can('lot.split') && lot.status === 'active' && lot.condition !== 'frozen' && !(lot.thawed_at && !data.defrost?.finished_at) && (
                   <Button type="button" onClick={() => navigate(`/traceability?tab=split&lot=${encodeURIComponent(lot.code)}&lot_id=${lot.id}`)}>Portion this lot</Button>
                 )}
+                {can('lot.split') && lot.status === 'active' && !(lot.thawed_at && !data.defrost?.finished_at) && <Button type="button" variant="outline" onClick={() => setIssuing(true)}>Issue to outlet</Button>}
                 {lot.status !== 'active' && can('lot.manage') && <Button type="button" onClick={() => change('active')}>{lot.status === 'on_hold' ? 'Release' : 'Reopen'}</Button>}
               </div>
               <details className="text-sm">
@@ -212,6 +215,7 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
         </div>
       )}
       {thawing && lot && data.defrost && (thawing === 'start' ? <ThawModal lot={lot} limits={data.defrost.limits} left={data.balance?.left} unit={data.balance?.unit} onClose={() => setThawing(null)} onDone={() => { reload(); onChanged() }} /> : <DefrostDoneModal lot={lot} limits={data.defrost.limits} onClose={() => setThawing(null)} onDone={() => { reload(); onChanged() }} />)}
+      {issuing && lot && <IssueModal lot={lot} left={data?.balance?.left} unit={data?.balance?.unit} onClose={() => setIssuing(false)} onDone={() => { reload(); onChanged() }} />}
       {editingPortion && lot && <EditPortionModal lot={lot} onClose={() => setEditingPortion(false)} onSaved={() => { reload(); onChanged() }} />}
       {editing && lot && <EditLotModal lot={lot} onClose={() => setEditing(false)} onSaved={() => { reload(); onChanged() }} />}
     </div>

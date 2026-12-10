@@ -566,3 +566,54 @@ def test_lot_detail_carries_the_whole_family_tree_siblings_included(client, logi
     assert fam["root_id"] == lot["id"]
     assert {x["id"] for x in fam["lots"]} == {lot["id"], child["id"], other["id"]}
     assert sorted(fam["links"]) == sorted([[lot["id"], child["id"]], [lot["id"], other["id"]]])
+
+
+def test_issuing_part_of_a_lot_to_another_location_makes_a_linked_lot_there_and_the_rest_stays(client, login, db, clock):
+    from .helpers import loc_id
+    m, sup, cook, lot, child = setup(client, login, db)
+    bq = loc_id(db, "BQ")
+    assert client.post(f"{LOTS}/{child['id']}/issue", headers=m, json={"location_id": child["location_id"]}).status_code == 400   # the same place
+    assert client.post(f"{LOTS}/{child['id']}/issue", headers=m, json={"location_id": bq, "qty": 500}).status_code == 409        # more than is left (400 g)
+    got = client.post(f"{LOTS}/{child['id']}/issue", headers=m, json={"location_id": bq, "qty": 100})
+    assert got.status_code == 201, got.text
+    made = got.json()
+    assert made["location_id"] == bq and made["condition"] == child["condition"] and made["use_by"] == child["use_by"] and made["parent_used_up"] is False
+    assert made["code"].startswith(child["code"]) and made["qty"] == 100
+    rest = client.post(f"{LOTS}/{child['id']}/issue", headers=m, json={"location_id": bq})   # everything that is left
+    assert rest.status_code == 201 and rest.json()["qty"] == 300 and rest.json()["parent_used_up"] is True
+    assert client.get(f"{LOTS}/{child['id']}", headers=m).json()["lot"]["status"] == "used_up"
+    assert client.post(f"{LOTS}/{child['id']}/issue", headers=m, json={"location_id": bq}).status_code == 409                     # used up now
+
+
+def test_a_lot_still_defrosting_cannot_be_issued_until_defrosting_is_finished(client, login, db, clock):
+    from .helpers import loc_id
+    m, sup, cook, lot, child = setup(client, login, db)
+    bq = loc_id(db, "BQ")
+    assert client.post(f"{LOTS}/{child['id']}/thaw", headers=m, json={"temp_c": -18, "method": "chiller"}).status_code == 200
+    blocked = client.post(f"{LOTS}/{child['id']}/issue", headers=m, json={"location_id": bq})
+    assert blocked.status_code == 409 and "not finished" in blocked.json()["detail"]
+    assert client.post(f"{LOTS}/{child['id']}/defrosted", headers=m, json={"fully_defrosted": True, "temp_c": 2}).status_code == 200
+    done = client.post(f"{LOTS}/{child['id']}/issue", headers=m, json={"location_id": bq})
+    assert done.status_code == 201 and done.json()["condition"] == "thawed" and done.json()["thawed_at"]
+
+
+def test_a_butcher_can_issue_to_an_outlet_that_is_not_one_of_theirs_and_print_its_label(client, login, db, clock):
+    from .helpers import loc_id
+    m, sup, cook, lot, child = setup(client, login, db)
+    bq = loc_id(db, "BQ")
+    assert bq in {o["id"] for o in client.get(f"{LOTS}/outlets", headers=cook).json()}
+    got = client.post(f"{LOTS}/{child['id']}/issue", headers=cook, json={"location_id": bq, "qty": 100})
+    assert got.status_code == 201, got.text
+    made = got.json()
+    assert client.get(f"{LOTS}/{made['id']}", headers=cook).status_code == 403   # not one of their locations: they cannot open it
+    assert client.get(f"{LOTS}/labels?ids={made['id']}&fmt=html", headers=cook).status_code == 200   # the label can always be printed by who issued it
+    assert client.get(f"{LOTS}/outlets", headers=sup).status_code == 403
+
+
+def test_the_label_of_a_defrosted_lot_says_keep_chilled(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    assert client.post(f"{LOTS}/{child['id']}/thaw", headers=m, json={"temp_c": -18, "method": "chiller"}).status_code == 200
+    html = client.get(f"{LOTS}/labels?ids={child['id']}&fmt=html", headers=m)
+    assert html.status_code == 200 and "Defrosted, keep chilled" in html.text
+    frozen_html = client.get(f"{LOTS}/labels?ids={lot['id']}&fmt=html", headers=m).text
+    assert "keep chilled" not in frozen_html

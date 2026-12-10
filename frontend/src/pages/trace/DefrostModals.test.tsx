@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({ api: vi.fn(async () => ({ completed: true })) 
 vi.mock('@/lib/api', () => ({ api: mocks.api }))
 vi.mock('@/lib/toast', () => ({ useRun: () => async (action: () => Promise<unknown>) => (await action(), true), useToast: () => vi.fn() }))
 
+vi.mock('@/pages/trace/LabelActions', () => ({ LabelActions: ({ ids }: { ids: number[] }) => <div>labels for {ids.join(',')}</div> }))
+
 const lot = { id: 5, code: 'F1', condition: 'frozen' } as unknown as Lot
 const limits = { in_min: -40, in_max: -18, out_min: 0, out_max: 5 }
 
@@ -27,6 +29,17 @@ describe('defrosting', () => {
     await user.click(start)
     expect(mocks.api).toHaveBeenCalledWith('/lots/5/thaw', { method: 'POST', body: { temp_c: -10, method: 'chiller' } })
     expect(onDone).toHaveBeenCalled()
+  })
+
+  it('offers the new label as soon as defrosting is saved, for the part that was split off when it is partial', async () => {
+    const user = userEvent.setup()
+    mocks.api.mockResolvedValueOnce({ id: 9, code: 'F1-1', completed: true } as never)
+    render(<ThawModal lot={lot} limits={limits} onClose={() => {}} onDone={() => {}} />)
+    await user.type(screen.getByLabelText(/Temperature going in/), '-20')
+    await user.selectOptions(screen.getByLabelText('Method of defrosting'), 'chiller')
+    await user.click(screen.getByRole('button', { name: 'Start defrosting' }))
+    expect(screen.getByText('Print the new label for F1-1')).toBeTruthy()
+    expect(screen.getByText('labels for 9')).toBeTruthy()
   })
 
   it('needs the words when the method is other', async () => {

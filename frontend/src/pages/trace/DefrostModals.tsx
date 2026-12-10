@@ -7,6 +7,7 @@ import { Select } from '@/components/ui/select'
 import { SignedNumberInput } from '@/components/ui/signed-number-input'
 import { api } from '@/lib/api'
 import { useRun, useToast } from '@/lib/toast'
+import { LabelActions } from '@/pages/trace/LabelActions'
 import type { Lot } from '@/pages/trace/types'
 
 export interface DefrostLimits {
@@ -36,6 +37,7 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
   const [core, setCore] = useState('')
   const [method, setMethod] = useState('')  // how it is defrosted, chosen every time
   const [methodOther, setMethodOther] = useState('')
+  const [labelFor, setLabelFor] = useState<{ id: number; code: string } | null>(null)  // after saving: the new label to print, so the old frozen one is replaced
   const nowLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)
   const measured = left != null && left > 0 && !!unit
   const [amount, setAmount] = useState(measured ? String(left) : '')
@@ -48,14 +50,27 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
   async function save(event: FormEvent) {
     event.preventDefault()
     let note = ''
+    let made: { id: number; code: string } = { id: lot.id, code: lot.code }
     const ok = await run(async () => {
-      note = (await api<{ monitoring?: { note: string } | null }>(`/lots/${lot.id}/thaw`, { method: 'POST', body: { temp_c: value, method, ...(method === 'other' ? { method_other: methodOther.trim() } : {}), ...(partial ? { qty } : {}), ...(startedAt && changed ? { started_at: new Date(startedAt).toISOString() } : {}), ...(finishedAt ? { finished_at: new Date(finishedAt).toISOString(), core_temp_c: Number(core) } : {}) } }))?.monitoring?.note ?? ''
+      const got = (await api<{ id: number; code: string; monitoring?: { note: string } | null }>(`/lots/${lot.id}/thaw`, { method: 'POST', body: { temp_c: value, method, ...(method === 'other' ? { method_other: methodOther.trim() } : {}), ...(partial ? { qty } : {}), ...(startedAt && changed ? { started_at: new Date(startedAt).toISOString() } : {}), ...(finishedAt ? { finished_at: new Date(finishedAt).toISOString(), core_temp_c: Number(core) } : {}) } }))
+      note = got?.monitoring?.note ?? ''
+      if (got?.id) made = { id: got.id, code: got.code }
     }, partial ? 'Defrosted part split off as its own lot: print its label' : 'Lot defrosted: reprint its label')
     if (ok) {
       toast('ok', `${note ? `${note}. ` : ''}Press "Defrosting finished" on the lot when it is fully defrosted`)
       onDone()
-      onClose()
+      setLabelFor(made)
     }
+  }
+
+  if (labelFor) {
+    return (
+      <Modal open onClose={onClose} size="md" title={`Print the new label for ${labelFor.code}`}
+        description="The food is now defrosted with a new use-by. Print this label and take the old frozen label off."
+        footer={<Button type="button" onClick={onClose}>Done</Button>}>
+        <LabelActions ids={[labelFor.id]} />
+      </Modal>
+    )
   }
 
   return (
