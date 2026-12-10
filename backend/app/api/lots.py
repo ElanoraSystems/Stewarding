@@ -919,7 +919,7 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
         if measured:
             db.add(LotEvent(lot_id=child.id, kind="portioning", detail=f"Portioned at {measured}"[:300], user_id=user.id, at=now))
         if child.refrozen:
-            db.add(LotEvent(lot_id=child.id, kind="status", detail=f"Flag: possible refreezing. {parent.code} was {"defrosted" if parent.condition == "thawed" else "frozen"} and this portion is frozen again"[:300], user_id=user.id, at=now))
+            db.add(LotEvent(lot_id=child.id, kind="status", detail=f"Flag: possible refreezing. {parent.code} was {'defrosted' if parent.condition == 'thawed' else 'frozen'} and this portion is frozen again"[:300], user_id=user.id, at=now))
         if why:
             held.append(child)
             db.add(LotEvent(lot_id=child.id, kind="status", detail=("Held when portioned: " + "; ".join(why))[:300], user_id=user.id, at=now))
