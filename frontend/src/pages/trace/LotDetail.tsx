@@ -47,6 +47,35 @@ function Family({ title, lots, onOpen }: { title: string; lots: Lot[]; onOpen: (
   )
 }
 
+/** The whole family drawn from the delivery down: every portion and defrosted part, siblings too, with the lot being looked at highlighted. */
+export function FamilyTree({ family, currentId, onOpen }: { family: NonNullable<Trace['family']>; currentId: number; onOpen: (id: number) => void }) {
+  if (family.lots.length < 2) return null
+  const byId = new Map(family.lots.map((l) => [l.id, l]))
+  const kids = new Map<number, number[]>()
+  for (const [parent, child] of family.links) kids.set(parent, [...(kids.get(parent) ?? []), child])
+  const node = (id: number, depth: number): ReactNode => {
+    const l = byId.get(id)
+    if (!l || depth > 8) return null
+    const here = id === currentId
+    return (
+      <li key={id}>
+        <button type="button" aria-current={here ? 'true' : undefined} disabled={here} onClick={() => onOpen(id)}
+          className={cn('flex w-full flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-sm', here ? 'border-brand bg-brand-soft' : 'border-border hover:bg-surface-muted')}>
+          <span className="min-w-0"><span className="font-semibold">{l.code}</span> <span className="text-ink-muted">{l.kind === 'received' ? 'Delivery' : l.pack_description ? `${l.pack_count ?? ''} x ${l.pack_description}` : 'Portion'}</span>{here && <span className="ml-2 text-xs font-medium text-brand-deep">You are here</span>}</span>
+          <span className="flex flex-wrap items-center gap-1.5"><Badge>{l.condition_label}</Badge><Badge tone={STATUS_TONE[l.status]}>{STATUS_LABEL[l.status]}</Badge></span>
+        </button>
+        {(kids.get(id) ?? []).length > 0 && <ul className="ml-4 mt-2 space-y-2 border-l-2 border-border pl-3">{(kids.get(id) ?? []).map((c) => node(c, depth + 1))}</ul>}
+      </li>
+    )
+  }
+  return (
+    <section className="space-y-2">
+      <h3 className="text-sm font-semibold">Family tree</h3>
+      <ul>{node(family.root_id, 0)}</ul>
+    </section>
+  )
+}
+
 const DOT = { neutral: 'bg-ink-muted', ok: 'bg-ok', critical: 'bg-danger' }
 
 function Timeline({ items }: { items: TimelineItem[] }) {
@@ -177,8 +206,9 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
           )}
 
           <Timeline items={data.timeline} />
-          <Family title="Came from (back toward the supplier)" lots={data.back} onOpen={onOpen} />
-          <Family title="Made from this lot" lots={data.forward} onOpen={onOpen} />
+          {data.family && data.family.lots.length > 1
+            ? <FamilyTree family={data.family} currentId={lot.id} onOpen={onOpen} />
+            : <><Family title="Came from (back toward the supplier)" lots={data.back} onOpen={onOpen} /><Family title="Made from this lot" lots={data.forward} onOpen={onOpen} /></>}
         </div>
       )}
       {thawing && lot && data.defrost && (thawing === 'start' ? <ThawModal lot={lot} limits={data.defrost.limits} left={data.balance?.left} unit={data.balance?.unit} onClose={() => setThawing(null)} onDone={() => { reload(); onChanged() }} /> : <DefrostDoneModal lot={lot} limits={data.defrost.limits} onClose={() => setThawing(null)} onDone={() => { reload(); onChanged() }} />)}

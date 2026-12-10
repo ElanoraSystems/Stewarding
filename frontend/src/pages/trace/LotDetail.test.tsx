@@ -29,3 +29,16 @@ describe('LotDetail main action', () => {
     expect(screen.getAllByRole('button', { name: 'Defrost this lot' })).toHaveLength(1)
   })
 })
+
+describe('FamilyTree', () => {
+  it('draws the delivery with its portions, marks the current lot and opens another on click', async () => {
+    const { FamilyTree } = await import('@/pages/trace/LotDetail')
+    const { default: userEvent } = await import('@testing-library/user-event')
+    const l = (id: number, code: string, kind: string) => ({ id, code, kind, status: 'active', condition_label: 'Chilled', pack_description: kind === 'portion' ? 'Steaks' : null, pack_count: 2 })
+    const open = vi.fn()
+    render(<FamilyTree family={{ root_id: 1, lots: [l(1, 'B1', 'received'), l(2, 'B1-1', 'portion'), l(3, 'B1-2', 'portion')] as never, links: [[1, 2], [1, 3]] }} currentId={2} onOpen={open} />)
+    expect(screen.getByText('You are here')).toBeTruthy()
+    await userEvent.setup().click(screen.getByText('B1-2'))
+    expect(open).toHaveBeenCalledWith(3)
+  })
+})

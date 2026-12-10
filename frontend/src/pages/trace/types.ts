@@ -69,6 +69,7 @@ export interface TimelineItem {
 }
 
 export interface Trace {
+  family?: { root_id: number; lots: Lot[]; links: [number, number][] }
   lot: Lot
   can_edit: boolean
   edit_blocked: string | null
