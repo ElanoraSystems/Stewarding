@@ -1,4 +1,4 @@
-import { Plus, Trash2, TriangleAlert } from 'lucide-react'
+import { CircleCheck, Plus, Trash2, TriangleAlert } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { LotPicker, type LotChoice } from '@/components/LotPicker'
 import { Button } from '@/components/ui/button'
@@ -8,6 +8,7 @@ import { SignedNumberInput } from '@/components/ui/signed-number-input'
 import { Select } from '@/components/ui/select'
 import { api } from '@/lib/api'
 import { fmtDate, fmtDateTime } from '@/lib/format'
+import { useStepMotion } from '@/lib/motion'
 import { useRun } from '@/lib/toast'
 import { amountText, cutTotal, cutsUse } from '@/lib/units'
 import { useApi } from '@/lib/useApi'
@@ -38,7 +39,7 @@ function UseByPreview({ lotId, condition, vacuum, marinated }: { lotId: number; 
   if (data.problem) return <p role="status" className="text-sm font-medium text-warn">{data.problem}</p>
   if (!data.use_by) return null
   const why = data.limited_by === 'supplier' ? ` (limited by the supplier's date${data.supplier_date ? `, ${fmtDate(data.supplier_date)}` : ''})` : data.limited_by === 'lot' ? ' (limited by the use-by of the lot it is cut from)' : ''
-  return <p className="text-sm">Use by <span className="font-semibold">{fmtDateTime(data.use_by)}</span><span className="text-ink-muted">{why}</span></p>
+  return <p key={data.use_by} className="motion-fade text-sm">Use by <span className="font-semibold">{fmtDateTime(data.use_by)}</span><span className="text-ink-muted">{why}</span></p>
 }
 
 export function SplitLotForm({ onSaved, initialLot }: { onSaved: () => void; initialLot?: LotChoice }) {
@@ -65,6 +66,7 @@ export function SplitLotForm({ onSaved, initialLot }: { onSaved: () => void; ini
   const tooWarm = temp !== '' && Number(temp) > 5 && chilledPart  // the usual chilled limit; the server applies the configured one
   const stillFrozen = parent?.condition === 'frozen'  // every lot is defrosted (time in and time out recorded) before it is portioned
   const tooLong = minutesOut !== '' && Number(minutesOut) > 120 && chilledPart
+  const motion = useStepMotion(step)
   const partsDone = parts.every((p) => p.name.trim() !== '' && Number(p.size) > 0 && Number(p.count) >= 1)
   const patch = (index: number, change: Partial<ReturnType<typeof blank>>) => setParts((all) => all.map((p, n) => (n === index ? { ...p, ...change } : p)))
 
@@ -98,6 +100,7 @@ export function SplitLotForm({ onSaved, initialLot }: { onSaved: () => void; ini
   if (made) {
     return (
       <div className="space-y-4 rounded-xl border border-border bg-surface p-5">
+        <p className="flex items-center gap-2 text-sm font-semibold text-ok"><CircleCheck aria-hidden className="motion-pop h-6 w-6 shrink-0" />{made.length} portion lot{made.length === 1 ? '' : 's'} created</p>
         {warnings.map((w) => <p key={w} role="alert" className="rounded-lg border border-warn/30 bg-warn/10 p-3 text-sm font-medium text-warn">{w}</p>)}
         {made.some((l) => l.status === 'on_hold') && (
           <p role="alert" className="rounded-lg bg-danger-soft p-3 text-sm font-semibold text-danger">
@@ -125,6 +128,7 @@ export function SplitLotForm({ onSaved, initialLot }: { onSaved: () => void; ini
           <li key={title} aria-current={step === n + 1 ? 'step' : undefined} className={`rounded-full border px-3 py-1 ${step === n + 1 ? 'border-brand bg-brand-soft font-medium text-brand-deep' : 'border-border text-ink-muted'}`}>{n + 1}. {title}</li>
         ))}
       </ol>
+      <div key={step} className={motion}>
       {step === 1 && (
         <div className="space-y-4">
       {/* a div, not a Field: a label around the whole picker hands taps on the list to the first control inside it */}
@@ -242,6 +246,7 @@ export function SplitLotForm({ onSaved, initialLot }: { onSaved: () => void; ini
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={finish} onChange={(e) => setFinish(e.target.checked)} /> Nothing is left of the original pack (mark it used up)</label>
         </div>
       )}
+      </div>
       <div className="sticky bottom-0 z-10 -mx-5 -mb-5 flex flex-wrap gap-2 rounded-b-xl border-t border-border bg-surface p-3 sm:static sm:z-auto sm:m-0 sm:border-0 sm:p-0">
         {step > 1 && <Button type="button" variant="outline" onClick={() => setStep((step - 1) as 1 | 2)}>Back</Button>}
         {step === 1 && <Button type="button" disabled={chosen.length === 0 || stillFrozen} onClick={() => setStep(2)}>Next</Button>}
