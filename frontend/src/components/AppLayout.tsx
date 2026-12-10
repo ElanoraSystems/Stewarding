@@ -172,7 +172,7 @@ export function AppLayout() {
           </div>
         </header>
         <main className={cn('mx-auto w-full flex-1 px-4 pb-8 lg:px-6', hidden ? 'max-w-none lg:px-10' : 'max-w-[1400px]')}>
-          <ErrorBoundary key={pathname}><Outlet /></ErrorBoundary>
+          <div key={pathname} className="motion-fade"><ErrorBoundary><Outlet /></ErrorBoundary></div>
         </main>
       </div>
     </div>

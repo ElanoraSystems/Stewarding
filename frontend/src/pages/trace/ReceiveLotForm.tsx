@@ -1,3 +1,4 @@
+import { CircleCheck } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { WorkLocationSelect } from '@/components/WorkLocationSelect'
 import { Button } from '@/components/ui/button'
@@ -13,6 +14,7 @@ import { fmtDateTime } from '@/lib/format'
 import { useRun } from '@/lib/toast'
 import { useApi } from '@/lib/useApi'
 import { LabelActions } from '@/pages/trace/LabelActions'
+import { useStepMotion } from '@/lib/motion'
 import { RECEIVED_CONDITIONS, type Lot } from '@/pages/trace/types'
 
 interface FoodItem {
@@ -43,6 +45,7 @@ export function ReceiveLotForm({ onSaved }: { onSaved: () => void }) {
   const group = foods.data?.find((f) => String(f.id) === form.item)?.food_group
   const needsOrigin = group === 'poultry' || group === 'red_meat'  // the label must say where meat came from
 
+  const motion = useStepMotion(step)
   const step1Done = !!form.item && !!form.supplier && !!form.supplier_lot.trim() && locationId !== null && (!needsOrigin || !!form.origin.trim())
   const step2Done = form.qty === '' || !!form.unit
 
@@ -75,7 +78,7 @@ export function ReceiveLotForm({ onSaved }: { onSaved: () => void }) {
             This delivery arrived too warm and is on hold. Keep it apart and do not use it until a manager releases it.
           </p>
         )}
-        <p className="text-3xl font-semibold tracking-wide">{made.code}</p>
+        <p className="flex items-center gap-3 text-3xl font-semibold tracking-wide"><CircleCheck aria-hidden className="motion-pop h-8 w-8 shrink-0 text-ok" />{made.code}</p>
         <p className="text-sm">{made.item}{made.supplier ? ` from ${made.supplier}` : ''}. Use by <span className="font-semibold">{made.use_by ? fmtDateTime(made.use_by) : 'not set'}</span>.</p>
         {!made.use_by && <p className="text-sm text-warn">No expiry date was entered and no shelf-life rule applies, so this lot has no use-by date.</p>}
         <LabelActions ids={[made.id]} />
@@ -104,6 +107,7 @@ export function ReceiveLotForm({ onSaved }: { onSaved: () => void }) {
           <li key={title} aria-current={step === n + 1 ? 'step' : undefined} className={`rounded-full border px-3 py-1 ${step === n + 1 ? 'border-brand bg-brand-soft font-medium text-brand-deep' : 'border-border text-ink-muted'}`}>{n + 1}. {title}</li>
         ))}
       </ol>
+      <div key={step} className={motion}>
       {step === 1 && (
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Food item">
@@ -147,6 +151,7 @@ export function ReceiveLotForm({ onSaved }: { onSaved: () => void }) {
           {summary.filter(([, v]) => v).map(([label, value]) => <div key={label}><dt className="text-xs text-ink-muted">{label}</dt><dd className="text-sm font-medium">{value}</dd></div>)}
         </dl>
       )}
+      </div>
       <div className="sticky bottom-0 z-10 -mx-5 -mb-5 flex flex-wrap gap-2 rounded-b-xl border-t border-border bg-surface p-3 sm:static sm:z-auto sm:m-0 sm:border-0 sm:p-0">
         {step > 1 && <Button type="button" variant="outline" onClick={() => setStep((step - 1) as 1 | 2)}>Back</Button>}
         {step === 1 && <Button type="button" disabled={!step1Done} onClick={() => setStep(2)}>Next</Button>}
