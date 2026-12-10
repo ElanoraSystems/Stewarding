@@ -503,3 +503,23 @@ def test_a_delivery_can_be_received_on_an_earlier_time_and_only_a_manager_can_ch
     assert any("Received date changed" in e["detail"] for e in client.get(f"{LOTS}/{made['id']}", headers=m).json()["timeline"])
     same = client.put(f"{LOTS}/{made['id']}", headers=sup, json={**body, "received_at": done.json()["created_at"]})                                                        # same time sent back: no change, so allowed
     assert same.status_code == 200
+
+
+def test_the_supplier_date_caps_every_chilled_path_after_portioning(client, login, db, clock):
+    from app import timeutil
+    m, sup, cook, lot, child = setup(client, login, db)                                  # chilled rule 48 h, vacuum rule 24 h
+    rule(client, m, condition="chilled_raw", hours=1000)                                 # a long in-house rule: only the supplier date can limit it
+    chilled = receive(client, sup, db, lot["food_item_id"], condition="chilled_raw", supplier_lot="SC1", temp_c=3, qty=10, unit="kg", expiry_on="2026-03-04").json()
+    end = "2026-03-04T19:59:00Z"                                                         # 23:59 local on the expiry day
+    cut = lambda **extra: client.post(f"{LOTS}/{chilled['id']}/split", headers=cook, json={"temp_c": 3, "parts": [{**part(condition="chilled_raw", size=200, unit="g", count=1), **extra}]})
+    first = cut().json()["lots"][0]
+    assert first["use_by"] == end                                                        # the long in-house rule cannot pass the supplier's date
+    later = (timeutil.utc_now() + timedelta(days=30)).isoformat() + "Z"
+    for who in (cook, m):                                                                # a hand-set later date is refused for the butcher and for a manager
+        assert cut(use_by=later) is not None
+        assert client.post(f"{LOTS}/{chilled['id']}/split", headers=who, json={"temp_c": 3, "parts": [{**part(condition="chilled_raw", size=200, unit="g", count=1), "use_by": later}]}).status_code in (400, 403)
+    fixed = client.put(f"{LOTS}/{first['id']}/portion", headers=m, json={"condition": "chilled_raw", "reason": "check"}).json()
+    assert fixed["use_by"] == end                                                        # correcting the portion keeps the cap
+    assert client.put(f"{LOTS}/{first['id']}/portion", headers=m, json={"condition": "chilled_raw", "reason": "later", "use_by": later}).status_code == 400
+    again = client.post(f"{LOTS}/{first['id']}/split", headers=cook, json={"temp_c": 3, "parts": [part(condition="chilled_raw", size=100, unit="g", count=1)]}).json()["lots"][0]
+    assert again["use_by"] <= end                                                        # a portion of a portion is capped too

@@ -921,6 +921,10 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, "The use-by date is already past")
             if use_by is not None and chosen > use_by and not manager:
                 raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a manager can set a use-by later than the shelf-life rule allows")
+            caps = [use_by] if freezing else [x for x in (parent.use_by, expiry_end(parent.expiry_on, tz) if parent.expiry_on else None) if x]  # even a manager cannot pass the supplier's date or the lot it is cut from
+            ceiling = min(caps) if caps else None
+            if ceiling is not None and chosen > ceiling:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, f"The use-by cannot be later than {timeutil.local_text(ceiling, tz)}, the earlier of the supplier's date and the lot it is cut from")
             use_by = chosen
         unit = _clean(part.unit)
         qty = part.size * part.count if part.size is not None else part.qty
