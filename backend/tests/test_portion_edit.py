@@ -486,6 +486,16 @@ def test_defrosting_records_how_it_was_done_and_other_needs_words(client, login,
     assert text["defrost_method"] == "Combi oven, thaw mode"
 
 
+def test_large_responses_are_compressed_when_the_browser_accepts_it(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    for n in range(30):
+        receive(client, sup, db, lot["food_item_id"], supplier_lot=f"GZ{n}", temp_c=3, expiry_on="2026-12-10")
+    got = client.get(f"{LOTS}?kind=received&size=50", headers={**m, "Accept-Encoding": "gzip"})
+    assert got.status_code == 200 and got.headers.get("content-encoding") == "gzip" and got.json()["total"] >= 30
+    small = client.get(f"{LOTS}/food-items", headers={**m, "Accept-Encoding": "identity"})
+    assert "content-encoding" not in small.headers
+
+
 def test_a_delivery_can_be_received_on_an_earlier_time_and_only_a_manager_can_change_it_later(client, login, db, clock):
     from app import timeutil
     m, sup, cook, lot, child = setup(client, login, db)

@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 
 from . import scheduler, updates
 from .api import (approvals, calibration, capa, pest, hygiene, compliance, allergens, haccp, closures, rounds, absences, attendance, audit, auth, breakage, checklists, dashboard, employees, equipment, inventory,
@@ -34,6 +35,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=1024)  # lists and reports are large JSON: compress them on the way out
 for module in (approvals, auth, employees, attendance, roster, checklists, uploads, equipment, monitoring, inventory, stock,
                breakage, calibration, capa, pest, hygiene, compliance, allergens, haccp, notifications, push, dashboard, reports, settings_api, audit, suppliers, receipts, lookups, absences, organization, roles, label_printers, lots, profile, scan, training, training_admin, rounds, closures):
     app.include_router(module.router)
