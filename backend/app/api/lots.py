@@ -1306,6 +1306,41 @@ def finish_defrosting(lot_id: int, body: DefrostedIn, user: User = Depends(requi
     return {**_lot(lot, _maps(db), now), **done}
 
 
+class BulkStatusIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=100)
+    status: Literal["used_up", "discarded"]
+    note: str | None = Field(default=None, max_length=300)
+
+
+@router.post("/status-bulk")
+def set_status_bulk(body: BulkStatusIn, user: User = Depends(any_of("lot.split", "lot.manage")), db: Session = Depends(get_db)):
+    """Several active lots marked used up or discarded together (ticked in the Lots list). A lot that is not active, or is outside the user's locations, is left as it is and reported."""
+    note = _clean(body.note)
+    if body.status == "discarded" and (note is None or len(note) < 3):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Say why in a few words")
+    now = timeutil.utc_now()
+    changed, skipped = [], []
+    for lot_id in dict.fromkeys(body.ids):
+        lot = db.get(Lot, lot_id)
+        if lot is None:
+            skipped.append({"id": lot_id, "code": None, "why": "Lot not found"})
+            continue
+        try:
+            check_location(user, db, lot.location_id)
+        except HTTPException:
+            skipped.append({"id": lot.id, "code": lot.code, "why": "Not one of your locations"})
+            continue
+        if lot.status != "active":
+            skipped.append({"id": lot.id, "code": lot.code, "why": f"Already {lot.status.replace('_', ' ')}"})
+            continue
+        lot.status = body.status
+        db.add(LotEvent(lot_id=lot.id, kind="status", detail=f"active to {body.status.replace('_', ' ')}" + (f": {note}" if note else ""), user_id=user.id, at=now))
+        audit(db, user, "lot.status", "lot", lot.id, {"status": "active"}, {"status": body.status, "note": note, "bulk": True})
+        changed.append(lot.code)
+    db.commit()
+    return {"changed": len(changed), "codes": changed, "skipped": skipped}
+
+
 @router.post("/{lot_id}/status")
 def set_status(lot_id: int, body: StatusIn, user: User = Depends(any_of("lot.split", "lot.manage")), db: Session = Depends(get_db)):
     """Used up or discarded by the butcher or a manager; hold, release and reopening are for managers."""

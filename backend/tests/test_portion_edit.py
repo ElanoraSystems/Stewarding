@@ -617,3 +617,16 @@ def test_the_label_of_a_defrosted_lot_says_keep_chilled(client, login, db, clock
     assert html.status_code == 200 and "Defrosted, keep chilled" in html.text
     frozen_html = client.get(f"{LOTS}/labels?ids={lot['id']}&fmt=html", headers=m).text
     assert "keep chilled" not in frozen_html
+
+
+def test_ticked_lots_can_be_marked_used_up_or_discarded_together(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    other = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(condition="frozen", size=100, unit="g", count=1)]}).json()["lots"][0]
+    assert client.post(f"{LOTS}/status-bulk", headers=cook, json={"ids": [child["id"], other["id"]], "status": "discarded"}).status_code == 400    # a reason is needed
+    done = client.post(f"{LOTS}/status-bulk", headers=cook, json={"ids": [child["id"], other["id"], 999999], "status": "used_up"})
+    assert done.status_code == 200, done.text
+    body = done.json()
+    assert body["changed"] == 2 and body["skipped"][0]["why"] == "Lot not found"
+    assert client.get(f"{LOTS}/{child['id']}", headers=m).json()["lot"]["status"] == "used_up"
+    again = client.post(f"{LOTS}/status-bulk", headers=cook, json={"ids": [child["id"]], "status": "discarded", "note": "Dropped on floor"}).json()
+    assert again["changed"] == 0 and "Already used up" in again["skipped"][0]["why"]
