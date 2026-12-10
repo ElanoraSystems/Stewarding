@@ -12,6 +12,7 @@ import { fmtDate, fmtDateTime } from '@/lib/format'
 import { useRun, useToast } from '@/lib/toast'
 import { useApi } from '@/lib/useApi'
 import { DefrostDoneModal, ThawModal } from '@/pages/trace/DefrostModals'
+import { EraseLotModal } from '@/pages/trace/EraseLotModal'
 import { IssueModal } from '@/pages/trace/IssueModal'
 import { EditLotModal } from '@/pages/trace/EditLotModal'
 import { EditPortionModal } from '@/pages/trace/EditPortionModal'
@@ -106,6 +107,7 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
   const [editing, setEditing] = useState(false)
   const [editingPortion, setEditingPortion] = useState(false)
   const [issuing, setIssuing] = useState(false)
+  const [erasing, setErasing] = useState(false)
   const [thawing, setThawing] = useState<'start' | 'finish' | null>(null)
   const navigate = useNavigate()
   const { data, reload } = useApi<Trace>(`/lots/${id}`)
@@ -203,6 +205,7 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
                   {lot.status === 'active' && <Button type="button" variant="outline" onClick={() => change('used_up')}>Mark used up</Button>}
                   {lot.status === 'active' && <Button type="button" variant="outline" onClick={() => change('discarded')}>Discard</Button>}
                   {can('lot.manage') && lot.status === 'active' && <Button type="button" variant="outline" onClick={() => change('on_hold')}>Put on hold</Button>}
+                  {can('lot.manage') && lot.kind === 'received' && <Button type="button" variant="danger" onClick={() => setErasing(true)}>Delete this lot for good</Button>}
                 </div>
               </details>
             </div>
@@ -215,6 +218,7 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
         </div>
       )}
       {thawing && lot && data.defrost && (thawing === 'start' ? <ThawModal lot={lot} limits={data.defrost.limits} left={data.balance?.left} unit={data.balance?.unit} onClose={() => setThawing(null)} onDone={() => { reload(); onChanged() }} /> : <DefrostDoneModal lot={lot} limits={data.defrost.limits} onClose={() => setThawing(null)} onDone={() => { reload(); onChanged() }} />)}
+      {erasing && lot && <EraseLotModal lot={lot} portions={data?.forward.length ?? 0} checks={new Set((data?.uses_forward ?? []).map((u) => u.reading_id)).size} onClose={() => setErasing(false)} />}
       {issuing && lot && <IssueModal lot={lot} left={data?.balance?.left} unit={data?.balance?.unit} onClose={() => setIssuing(false)} onDone={() => { reload(); onChanged() }} />}
       {editingPortion && lot && <EditPortionModal lot={lot} onClose={() => setEditingPortion(false)} onSaved={() => { reload(); onChanged() }} />}
       {editing && lot && <EditLotModal lot={lot} onClose={() => setEditing(false)} onSaved={() => { reload(); onChanged() }} />}

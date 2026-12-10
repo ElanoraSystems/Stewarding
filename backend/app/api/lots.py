@@ -6,14 +6,14 @@ from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from .. import timeutil
 from ..audit import audit
 from ..config import settings
-from ..services.deletion import delete_if_unused
-from ..db import get_db
+from ..services.deletion import blockers, delete_if_unused
+from ..db import Base, get_db
 from ..deps import check_location, current_user, permissions_of, require, scoped_locations
 from ..updates import changes
 from ..models import (Employee, Equipment, EquipmentSchedule, FoodItem, Location, Lot, LotEvent, LotLink, PortionName, ReadingLot, Setting, ShelfLifeRule, Supplier,
@@ -1339,6 +1339,68 @@ def set_status_bulk(body: BulkStatusIn, user: User = Depends(any_of("lot.split",
         changed.append(lot.code)
     db.commit()
     return {"changed": len(changed), "codes": changed, "skipped": skipped}
+
+
+class EraseIn(BaseModel):
+    confirm_code: str = Field(max_length=100)  # the lot's code, typed by the manager
+    reason: str = Field(min_length=3, max_length=300)
+
+
+def _readings_blockers(db: Session, reading_ids: set[int]) -> list[str]:
+    """What else points at these monitoring readings (apart from the lots they name and each other): corrective actions, approvals and so on."""
+    used: list[str] = []
+    target = TemperatureReading.__table__
+    for table in Base.metadata.tables.values():
+        if table.name == "reading_lot":
+            continue
+        for fk in table.foreign_keys:
+            if fk.column.table is not target or fk.column.name != "id":
+                continue
+            stmt = select(table.c[next(iter(table.primary_key.columns)).name]).where(fk.parent.in_(reading_ids))
+            rows = set(db.scalars(stmt))
+            if table is target:
+                rows -= reading_ids  # readings that are going too (a time out pointing at its time in)
+            if rows:
+                used.append(table.name.replace("_", " "))
+    return list(dict.fromkeys(used))
+
+
+@router.post("/{lot_id}/erase")
+def erase_lot(lot_id: int, body: EraseIn, user: User = Depends(require("lot.manage")), db: Session = Depends(get_db)):
+    """A manager permanently deletes a received lot with everything made from it: its portions, their history and links, and the defrosting log entries made from them.
+    Refused when something else depends on it (a cooking or cooling check that used it, a corrective action). The deletion itself is kept in the audit log."""
+    lot = _get(db, user, lot_id)
+    if lot.kind != "received":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only a received lot can be deleted; it takes its portions with it")
+    if body.confirm_code.strip().upper() != lot.code.upper():
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Type the lot code exactly to confirm")
+    family = [lot, *descendants(db, lot.id)]
+    for member in family:
+        check_location(user, db, member.location_id)  # a portion issued to an outlet outside the user's locations is not theirs to delete
+    ids = {x.id for x in family}
+    readings = set(db.scalars(select(ReadingLot.reading_id).where(ReadingLot.lot_id.in_(ids))))
+    if readings:
+        shared = db.scalar(select(func.count()).select_from(ReadingLot).where(ReadingLot.reading_id.in_(readings), ReadingLot.lot_id.not_in(ids)))
+        if shared:
+            raise HTTPException(status.HTTP_409_CONFLICT, "A monitoring check also used another lot, so these lots cannot be deleted. Discard them instead")
+        used = _readings_blockers(db, readings)
+        if used:
+            raise HTTPException(status.HTTP_409_CONFLICT, f"Monitoring records made from these lots are used by {', '.join(used)}, so they cannot be deleted. Discard the lots instead")
+    for member in family:
+        used = blockers(db, member, frozenset({"lot_event", "lot_link", "reading_lot"}))
+        if used:
+            raise HTTPException(status.HTTP_409_CONFLICT, f"{member.code} is used by {', '.join(used)}, so it cannot be deleted. Discard it instead")
+    codes = [x.code for x in family]
+    db.execute(delete(ReadingLot).where(ReadingLot.lot_id.in_(ids)))
+    if readings:
+        db.execute(delete(TemperatureReading).where(TemperatureReading.id.in_(readings)))
+    db.execute(delete(LotEvent).where(LotEvent.lot_id.in_(ids)))
+    db.execute(delete(LotLink).where(or_(LotLink.parent_id.in_(ids), LotLink.child_id.in_(ids))))
+    for member in sorted(family, key=lambda x: x.id, reverse=True):
+        db.delete(member)
+    audit(db, user, "lot.erase", "lot", lot.id, {"code": lot.code, "lots": codes, "monitoring_records": len(readings)}, {"reason": _clean(body.reason)})
+    db.commit()
+    return {"deleted": codes, "monitoring_records": len(readings)}
 
 
 @router.post("/{lot_id}/status")
