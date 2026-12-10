@@ -112,7 +112,8 @@ def test_a_portion_never_outlives_its_parent_and_only_a_manager_may_extend_it(cl
     assert client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(use_by=sooner)]}).json()["lots"][0]["use_by"] == sooner
     later = (clock.now + timedelta(days=30)).isoformat() + "Z"
     assert client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(use_by=later)]}).status_code == 403
-    assert client.post(f"{LOTS}/{lot['id']}/split", headers=m, json={"parts": [part(use_by=later)]}).status_code == 201
+    over = client.post(f"{LOTS}/{lot['id']}/split", headers=m, json={"parts": [part(use_by=later)]})
+    assert over.status_code == 400 and "cannot be later than" in over.json()["detail"]             # not even a manager passes the supplier's date
     assert client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(use_by="2020-01-01T00:00:00Z")]}).status_code == 400
 
 
