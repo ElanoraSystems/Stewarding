@@ -181,7 +181,7 @@ def _lot(lot: Lot, maps: dict, now: datetime) -> dict:
             "expiry_on": lot.expiry_on.isoformat() if lot.expiry_on else None, "use_by": iso(lot.use_by),
             "past_use_by": bool(lot.use_by and lot.use_by < now), "temp_c": float(lot.temp_c) if lot.temp_c is not None else None,
             "qty": float(lot.qty) if lot.qty is not None else None, "unit": lot.unit, "waste_qty": float(lot.waste_qty) if lot.waste_qty is not None else None,
-            "pack_count": lot.pack_count,
+            "pack_count": lot.pack_count, "packs_used": lot.packs_used or 0, "packs_left": (lot.pack_count - (lot.packs_used or 0)) if lot.pack_count else None,
             "pack_description": lot.pack_description, "tag_number": lot.tag_number, "origin": lot.origin, "location_id": lot.location_id,
             "location": maps["location"].get(lot.location_id), "status": lot.status, "note": lot.note,
             "created_by_name": maps["user"].get(lot.created_by), "created_at": iso(lot.created_at), "thawed_at": iso(lot.thawed_at), "refrozen": bool(lot.refrozen)}
@@ -1403,6 +1403,35 @@ def erase_lot(lot_id: int, body: EraseIn, user: User = Depends(require("lot.mana
     return {"deleted": codes, "monitoring_records": len(readings)}
 
 
+class UseSomeIn(BaseModel):
+    packs: int = Field(ge=1, le=100000)
+    note: str | None = Field(default=None, max_length=200)
+
+
+@router.post("/{lot_id}/use")
+def use_some(lot_id: int, body: UseSomeIn, user: User = Depends(any_of("lot.split", "lot.manage")), db: Session = Depends(get_db)):
+    """Some packs of a portion lot are used up: the count of packs left goes down and the lot is marked used up when none are left."""
+    lot = _get(db, user, lot_id)
+    if lot.kind != "portion" or not lot.pack_count:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only a portion lot with a pack count can be used a few packs at a time")
+    if lot.status != "active":
+        raise HTTPException(status.HTTP_409_CONFLICT, f"{lot.code} is {lot.status.replace('_', ' ')}, so packs cannot be taken from it")
+    now = timeutil.utc_now()
+    left = lot.pack_count - (lot.packs_used or 0)
+    if body.packs > left:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Only {left} pack{'' if left == 1 else 's'} left of {lot.code}")
+    lot.packs_used = (lot.packs_used or 0) + body.packs
+    now_left = lot.pack_count - lot.packs_used
+    note = _clean(body.note)
+    db.add(LotEvent(lot_id=lot.id, kind="used", detail=f"Used {body.packs} of {left} pack{'' if left == 1 else 's'} left ({now_left} left)" + (f": {note}" if note else ""), user_id=user.id, at=now))
+    if now_left == 0:
+        lot.status = "used_up"
+        db.add(LotEvent(lot_id=lot.id, kind="status", detail="active to used up: no packs left", user_id=user.id, at=now))
+    audit(db, user, "lot.use", "lot", lot.id, {"packs_left": left}, {"used": body.packs, "packs_left": now_left, "note": note})
+    db.commit()
+    return _lot(lot, _maps(db), now)
+
+
 @router.post("/{lot_id}/status")
 def set_status(lot_id: int, body: StatusIn, user: User = Depends(any_of("lot.split", "lot.manage")), db: Session = Depends(get_db)):
     """Used up or discarded by the butcher or a manager; hold, release and reopening are for managers."""
@@ -1437,7 +1466,7 @@ def _uses(db: Session, lot_ids: list[int], maps: dict, codes: dict[int, str]) ->
              "tz": maps["tz"].get(r.location_id)} for r, eq, lot_id in rows]
 
 
-EVENT_TITLES = {"split": "Split", "thaw": "Defrosting started", "defrosted": "Defrosting finished", "defrost_check": "Defrost checked", "status": "Status changed", "issue": "Issued to outlet"}
+EVENT_TITLES = {"split": "Split", "thaw": "Defrosting started", "defrosted": "Defrosting finished", "defrost_check": "Defrost checked", "status": "Status changed", "issue": "Issued to outlet", "used": "Packs used"}
 
 
 def _timeline(db: Session, family: list[Lot], uses: list[dict], maps: dict) -> list[dict]:

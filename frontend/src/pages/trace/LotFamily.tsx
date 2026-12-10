@@ -15,6 +15,7 @@ export function Facts({ lot }: { lot: Lot }) {
       <span>Use by {lot.use_by ? fmtDateTime(lot.use_by) : '-'}</span>
       {lot.past_use_by && lot.status === 'active' && <Badge tone="critical">Past use-by</Badge>}
       {lot.status === 'active' && !lot.past_use_by && lot.use_by && new Date(lot.use_by).getTime() - Date.now() < 48 * 3600000 && <Badge tone="warn">Use-by soon</Badge>}
+      {!!lot.packs_used && lot.pack_count ? <Badge tone={lot.packs_left ? 'warn' : undefined}>{lot.packs_left} of {lot.pack_count} packs left</Badge> : null}
       {lot.marinated && <Badge>Marinated</Badge>}
       {lot.refrozen && <Badge tone="warn">Possible refreeze</Badge>}
       {lot.defrost_method && <span>Defrosted: {lot.defrost_method}</span>}

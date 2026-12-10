@@ -649,3 +649,20 @@ def test_a_manager_can_delete_a_received_lot_with_everything_made_from_it(client
     assert client.get(f"{LOTS}/{lot['id']}", headers=m).status_code == 404
     from app.models import AuditLog
     assert any(a.action == "lot.erase" for a in db.scalars(select(AuditLog)))   # the deletion itself stays on record
+
+
+def test_using_some_packs_counts_them_down_and_closes_the_lot_at_zero(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)          # the portion lot is 2 packs of 200 g
+    assert child["pack_count"] == 2 and child["packs_left"] == 2
+    assert client.post(f"{LOTS}/{lot['id']}/use", headers=cook, json={"packs": 1}).status_code == 409                      # a delivery has no packs to count
+    assert client.post(f"{LOTS}/{child['id']}/use", headers=cook, json={"packs": 3}).status_code == 409                    # more than are left
+    one = client.post(f"{LOTS}/{child['id']}/use", headers=cook, json={"packs": 1, "note": "Lunch service"})
+    assert one.status_code == 200, one.text
+    assert one.json()["packs_left"] == 1 and one.json()["status"] == "active" and one.json()["pack_count"] == 2 and one.json()["qty"] == 400
+    detail = client.get(f"{LOTS}/{child['id']}", headers=m).json()
+    assert detail["balance"]["left"] == 200                                       # one pack of 200 g is gone from what can still be issued or defrosted
+    assert any(e["kind"] == "used" and "Lunch service" in e["detail"] for e in detail["events"])
+    assert client.get(f"{LOTS}/{lot['id']}", headers=m).json()["balance"]["portioned"] == 0.4   # but it still counts as portioned from the delivery
+    last = client.post(f"{LOTS}/{child['id']}/use", headers=cook, json={"packs": 1}).json()
+    assert last["packs_left"] == 0 and last["status"] == "used_up"
+    assert client.post(f"{LOTS}/{child['id']}/use", headers=cook, json={"packs": 1}).status_code == 409                    # used up

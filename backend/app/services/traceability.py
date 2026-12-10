@@ -56,8 +56,9 @@ def balance(db: Session, lot: Lot) -> dict | None:
             lost += wasted[1] if wasted else 0
         else:
             unmeasured += 1
+    eaten = whole[1] * lot.packs_used / lot.pack_count if lot.packs_used and lot.pack_count else Decimal(0)  # packs already used from this lot are not there to issue or defrost
     return {"qty": float(lot.qty), "unit": lot.unit, "portioned": round(float(used / size), 2), "waste": round(float(lost / size), 2),
-            "left": round(float((whole[1] - used - lost) / size), 2), "unmeasured": unmeasured}
+            "left": round(float((whole[1] - used - lost - eaten) / size), 2), "unmeasured": unmeasured}
 
 
 def cold_chain_limits(db: Session) -> dict[str, float]:

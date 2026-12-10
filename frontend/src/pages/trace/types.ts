@@ -29,6 +29,8 @@ export interface Lot {
   waste_qty: number | null
   unit: string | null
   pack_count: number | null
+  packs_used?: number
+  packs_left?: number | null
   pack_description: string | null
   tag_number: string | null
   origin: string | null

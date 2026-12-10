@@ -10,6 +10,7 @@ import { useAuth } from '@/lib/auth'
 import { FOOD_GROUPS } from '@/lib/reportCatalog'
 import { qs, useApi } from '@/lib/useApi'
 import { BulkStatusModal } from '@/pages/trace/BulkStatusModal'
+import { UsedSomeModal } from '@/pages/trace/UsedSomeModal'
 import { LotFamily } from '@/pages/trace/LotFamily'
 import { STATUS_LABEL, type Lot } from '@/pages/trace/types'
 
@@ -37,6 +38,7 @@ export function LotsTab({ kind: initialKind }: { kind: 'received' | 'portion' | 
   const { me } = useAuth()
   const canClear = !!me && (me.permissions.includes('lot.split') || me.permissions.includes('lot.manage'))
   const [picked, setPicked] = useState<number[]>([])  // ticked lots, cleared together
+  const [usingSome, setUsingSome] = useState<Lot | null>(null)
   const [clearing, setClearing] = useState<{ ids: number[]; status: 'used_up' | 'discarded' } | null>(null)
   const navigate = useNavigate()
   const setOpen = (id: number) => navigate(`/traceability/lot/${id}`)
@@ -123,7 +125,10 @@ export function LotsTab({ kind: initialKind }: { kind: 'received' | 'portion' | 
                   onChange={(e) => setPicked((all) => (e.target.checked ? [...all, l.id] : all.filter((id) => id !== l.id)))} />
                 <div className="min-w-0 flex-1 space-y-1">
                   <LotFamily lot={l} onOpen={setOpen} showPortions={false} />
-                  <div className="flex justify-end"><Button type="button" size="sm" variant="outline" onClick={() => setClearing({ ids: [l.id], status: 'used_up' })}>Used up</Button></div>
+                  <div className="flex flex-wrap justify-end gap-2">
+                    {l.kind === 'portion' && (l.packs_left ?? 0) > 1 && <Button type="button" size="sm" variant="outline" onClick={() => setUsingSome(l)}>Used some</Button>}
+                    <Button type="button" size="sm" variant="outline" onClick={() => setClearing({ ids: [l.id], status: 'used_up' })}>Used up</Button>
+                  </div>
                 </div>
               </div>
             ) : <LotFamily lot={l} onOpen={setOpen} showPortions={false} />}
@@ -131,6 +136,7 @@ export function LotsTab({ kind: initialKind }: { kind: 'received' | 'portion' | 
         ))}
       </div>
       {data?.items.length === 0 && <EmptyState title={view === 'history' ? 'Nothing used up or discarded yet' : kind === 'received' ? 'No deliveries found' : kind === 'portion' ? 'No portioned lots found' : 'No lots found'} />}
+      {usingSome && <UsedSomeModal lot={usingSome} onClose={() => setUsingSome(null)} onDone={reload} />}
       {clearing && <BulkStatusModal ids={clearing.ids} status={clearing.status} onClose={() => setClearing(null)} onDone={() => { setPicked([]); reload() }} />}
       {data && <Pagination page={page} size={SIZE} total={data.total} onPage={setPage} />}
     </div>
