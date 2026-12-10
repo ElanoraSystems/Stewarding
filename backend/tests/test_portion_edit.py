@@ -630,3 +630,22 @@ def test_ticked_lots_can_be_marked_used_up_or_discarded_together(client, login, 
     assert client.get(f"{LOTS}/{child['id']}", headers=m).json()["lot"]["status"] == "used_up"
     again = client.post(f"{LOTS}/status-bulk", headers=cook, json={"ids": [child["id"]], "status": "discarded", "note": "Dropped on floor"}).json()
     assert again["changed"] == 0 and "Already used up" in again["skipped"][0]["why"]
+
+
+def test_a_manager_can_delete_a_received_lot_with_everything_made_from_it(client, login, db, clock):
+    from sqlalchemy import func, select
+    from app.models import Lot, LotEvent, LotLink
+    m, sup, cook, lot, child = setup(client, login, db)
+    assert client.post(f"{LOTS}/{lot['id']}/erase", headers=cook, json={"confirm_code": lot["code"], "reason": "test lot"}).status_code == 403          # managers only
+    assert client.post(f"{LOTS}/{child['id']}/erase", headers=m, json={"confirm_code": child["code"], "reason": "test lot"}).status_code == 409          # a portion goes with its delivery
+    assert client.post(f"{LOTS}/{lot['id']}/erase", headers=m, json={"confirm_code": "WRONG", "reason": "test lot"}).status_code == 400                # the code must be typed
+    assert client.post(f"{LOTS}/{lot['id']}/erase", headers=m, json={"confirm_code": lot["code"], "reason": "x"}).status_code == 422                   # a reason is needed
+    done = client.post(f"{LOTS}/{lot['id']}/erase", headers=m, json={"confirm_code": lot["code"].lower(), "reason": "Entered by mistake"})
+    assert done.status_code == 200, done.text
+    assert set(done.json()["deleted"]) == {lot["code"], child["code"]}
+    db.expire_all()
+    assert db.scalar(select(func.count()).select_from(Lot)) == 0
+    assert db.scalar(select(func.count()).select_from(LotEvent)) == 0 and db.scalar(select(func.count()).select_from(LotLink)) == 0
+    assert client.get(f"{LOTS}/{lot['id']}", headers=m).status_code == 404
+    from app.models import AuditLog
+    assert any(a.action == "lot.erase" for a in db.scalars(select(AuditLog)))   # the deletion itself stays on record

@@ -751,3 +751,30 @@ def test_a_portion_cannot_keep_the_supplier_date_because_cutting_it_opens_the_pa
     assert refused.status_code == 409 and "opens the pack" in refused.json()["detail"]
     asked = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part()]}).json()["lots"][0]
     assert asked["use_by"] == "2026-03-03T02:05:00Z"                                                   # the in-house limit, from the time of cutting
+
+
+def test_deleting_a_lot_removes_the_checks_made_only_from_it_but_not_ones_shared_with_another_lot(client, login, db, clock):
+    from sqlalchemy import func, select
+    from app.models import TemperatureReading
+    m, sup, steward = login(MGR), login(SUP), login(STEWARD)
+    item = food(client, m)
+    rule(client, m)
+    cook = butcher(client, db, m)
+    one = receive(client, sup, db, item).json()
+    two = receive(client, sup, db, item, supplier_lot="B-OTHER").json()
+    child = client.post(f"{LOTS}/{one['id']}/split", headers=cook, json={"parts": [part()]}).json()["lots"][0]
+    point, check = point_with_lots(client, m, db)
+    record = {"equipment_id": point["id"], "schedule_id": check["id"], "value": 82}
+    assert client.post("/api/monitoring/readings", headers=steward, json={**record, "lot_ids": [child["id"], two["id"]]}).status_code == 201
+    refused = client.post(f"{LOTS}/{one['id']}/erase", headers=m, json={"confirm_code": one["code"], "reason": "Test lot"})
+    assert refused.status_code == 409 and "another lot" in refused.json()["detail"]
+    db.expire_all()
+    assert db.scalar(select(func.count()).select_from(TemperatureReading)) == 1                                  # nothing was removed
+    assert client.post(f"{LOTS}/{two['id']}/erase", headers=m, json={"confirm_code": two["code"], "reason": "Test lot"}).status_code == 409
+    solo = receive(client, sup, db, item, supplier_lot="B-SOLO").json()
+    kid = client.post(f"{LOTS}/{solo['id']}/split", headers=cook, json={"parts": [part()]}).json()["lots"][0]
+    assert client.post("/api/monitoring/readings", headers=steward, json={**record, "lot_ids": [kid["id"]]}).status_code == 201
+    done = client.post(f"{LOTS}/{solo['id']}/erase", headers=m, json={"confirm_code": solo["code"], "reason": "Test lot"})
+    assert done.status_code == 200 and done.json()["monitoring_records"] == 1
+    db.expire_all()
+    assert db.scalar(select(func.count()).select_from(TemperatureReading)) == 1                                  # only the shared check is left
