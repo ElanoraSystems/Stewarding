@@ -266,3 +266,10 @@ def test_a_supervisor_of_another_outlet_cannot_read_or_change_a_capa_here(client
     assert client.post(f"/api/capa/{capa['id']}/verify", json={"decision": "approve", "note": "Not mine"}, headers=other).status_code == 403
     assert [c for c in client.get("/api/capa", headers=other).json()["items"] if c["id"] == capa["id"]] == []  # and the list leaves it out
     assert client.get(f"/api/capa/{capa['id']}", headers=login(SUP)).status_code == 200
+
+
+def test_a_nul_character_in_pasted_text_is_dropped_instead_of_refused(client, login, db):
+    m = login(MGR)
+    made = client.post("/api/capa", json={"source": "other", "title": "Pasted\x00text", "description": "a\x00b", "location_id": loc_id(db, "MK")}, headers=m)
+    assert made.status_code == 201, made.text
+    assert made.json()["title"] == "Pastedtext"
