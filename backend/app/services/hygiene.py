@@ -135,6 +135,84 @@ def alerts(db: Session, now: datetime) -> int:
                            body="Open it to acknowledge it, or to say you do not agree.", priority="high", location_id=check.location_id, link="/my-hygiene")
     return made
 
+CHART_KEY = "Key: tick = passed, amber tick = passed late, cross = failed, ! = missed (no check and not skipped), W = skipped, - = not due"
+POINTS_KEY = "Key: tick = passed every time in the period, cross = failed at least once (the number is how many times), - = not checked"
+WEEKS_PER_CHART = 20
+
+
+def _initials(name: str, legend: dict[str, str]) -> str:
+    base = "".join(part[0] for part in name.split()[:2]).upper() or "?"
+    code, n = base, 2
+    while legend.get(code, name) != name:
+        code, n = f"{base}{n}", n + 1
+    legend[code] = name
+    return code
+
+
+def charts(db: Session, place: int, name: str, staff: list[Employee], day_from: date, day_to: date, today: date) -> list[dict]:
+    """Tick charts for an outlet: each person against each week of the period (so a missed week in the past shows), and each person against each point checked."""
+    first, last = week_start(day_from), min(week_start(day_to), week_start(today))
+    weeks = [first + timedelta(weeks=k) for k in range((last - first).days // 7 + 1)] if first <= last else []
+    ids = [e.id for e in staff]
+    if not staff or not ids:
+        return []
+    checks: dict[tuple[int, date], HygieneCheck] = {}
+    for c in db.scalars(select(HygieneCheck).where(HygieneCheck.employee_id.in_(ids), HygieneCheck.week_start >= first, HygieneCheck.week_start <= max(last, first)).order_by(HygieneCheck.id)):
+        checks[(c.employee_id, c.week_start)] = c  # the latest check of the week
+    skipped = waivers(db, first, max(last, first), ids)
+    who = user_names(db)
+    legend: dict[str, str] = {}
+    out: list[dict] = []
+    for start in range(0, len(weeks), WEEKS_PER_CHART):
+        block = weeks[start:start + WEEKS_PER_CHART]
+        rows, counts = [], {"ok": 0, "fail": 0, "miss": 0, "waived": 0}
+        for e in staff:
+            row: dict = {"task": e.full_name}
+            for i, w in enumerate(block):
+                c = checks.get((e.id, w))
+                if c:
+                    state = "fail" if c.result == "fail" else "pending" if is_late(c) else "ok"
+                    row[f"d{i}"] = {"s": state, "by": _initials(who.get(c.checker_id, ""), legend) if who.get(c.checker_id) else ""}
+                    counts["fail" if c.result == "fail" else "ok"] += 1
+                elif (e.id, w) in skipped:
+                    row[f"d{i}"] = {"s": "waived"}
+                    counts["waived"] += 1
+                elif e.date_joined is not None and e.date_joined > w + timedelta(days=6):
+                    row[f"d{i}"] = {"s": "na"}
+                elif w == week_start(today):
+                    row[f"d{i}"] = {"s": "na"}  # this week is still open
+                else:
+                    row[f"d{i}"] = {"s": "miss"}
+                    counts["miss"] += 1
+            rows.append(row)
+        span = f"{block[0].strftime('%d %b %Y')} to {block[-1].strftime('%d %b %Y')}"
+        out.append({"title": f"Weekly checks chart: {name}" + (f" ({span})" if len(weeks) > WEEKS_PER_CHART else ""), "layout": "chart", "legend": CHART_KEY,
+                    "meta": [("Location", name), ("Columns", "Each column is a week, shown by its Monday"), ("Checked by", ", ".join(f"{k} = {v}" for k, v in sorted(legend.items())) or "-")],
+                    "columns": [("task", "Employee")] + [(f"d{i}", f"{w.strftime('%d')}\n{w.strftime('%b')}") for i, w in enumerate(block)], "rows": rows,
+                    "totals": [("Passed", counts["ok"]), ("Failed", counts["fail"]), ("Missed", counts["miss"]), ("Skipped", counts["waived"])]})
+    answers: dict[tuple[int, str], list[HygieneAnswer]] = {}
+    order: list[str] = []
+    in_period = [c for c in db.scalars(select(HygieneCheck).where(HygieneCheck.employee_id.in_(ids), HygieneCheck.week_start >= first, HygieneCheck.week_start <= max(last, first)))]
+    by_id = {c.id: c for c in in_period}
+    for a in db.scalars(select(HygieneAnswer).where(HygieneAnswer.check_id.in_(list(by_id))).order_by(HygieneAnswer.id)):
+        if a.label not in order:
+            order.append(a.label)
+        answers.setdefault((by_id[a.check_id].employee_id, a.label), []).append(a)
+    if order:
+        columns = [("task", "Employee")] + [(f"d{i}", str(i + 1)) for i in range(len(order))]
+        rows = []
+        for e in staff:
+            row = {"task": e.full_name}
+            for i, label in enumerate(order):
+                given = answers.get((e.id, label))
+                bad = sum(not a.ok for a in given) if given else 0
+                row[f"d{i}"] = {"s": "na"} if not given else {"s": "fail", "by": str(bad) if bad > 1 else ""} if bad else {"s": "ok"}
+            rows.append(row)
+        out.append({"title": f"Points checked chart: {name}", "layout": "chart", "legend": POINTS_KEY,
+                    "meta": [("Location", name), ("Points", "; ".join(f"{i + 1} = {label}" for i, label in enumerate(order)))],
+                    "columns": columns, "rows": rows, "totals": [("Employees", len(rows)), ("Points", len(order))]})
+    return out
+
 
 def groups(db: Session, locations: list[Location], day_from: date, day_to: date) -> list[dict]:
     """The register: every check in the period per outlet, then who was not checked at all in it."""
@@ -157,6 +235,7 @@ def groups(db: Session, locations: list[Location], day_from: date, day_to: date)
                     "empty": "No hygiene checks in this period."})
         if place:
             seen, staff = {c.employee_id for c in checks}, staff_at(db, place)
+            out = [*out[:-1], *charts(db, place, name, staff, day_from, day_to, timeutil.utc_now().date()), out[-1]]  # the charts come first, then the list
             skips = sorted(waivers(db, week_start(day_from), day_to, [e.id for e in staff]).values(), key=lambda w: (w.week_start, w.id))
             skipped = {w.employee_id for w in skips}
             gaps = behind(db, staff, week_start(timeutil.utc_now().date()))
