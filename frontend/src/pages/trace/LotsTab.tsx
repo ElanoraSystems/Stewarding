@@ -20,7 +20,7 @@ const dayHeading = (iso: string) => {
   const key = dayKey(iso)
   if (key === dayKey(new Date().toISOString())) return 'Today'
   if (key === dayKey(new Date(Date.now() - 86400000).toISOString())) return 'Yesterday'
-  return new Date(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+  return new Date(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
 }
 
 /** Deliveries (listed together by food group) or the portion lots cut from them, each on its own tab. */

@@ -4,6 +4,7 @@ import { WorkLocationSelect } from '@/components/WorkLocationSelect'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
 import { SignedNumberInput } from '@/components/ui/signed-number-input'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { ItemPicker } from '@/components/ItemPicker'
@@ -132,10 +133,10 @@ export function ReceiveLotForm({ onSaved }: { onSaved: () => void }) {
       )}
       {step === 2 && (
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Received on (date and time)"><Input type="datetime-local" max={now} value={form.received_at || now} onChange={(e) => set('received_at', e.target.value)} /></Field>
+          <Field label="Received on (date and time)"><DateInput withTime max={now} value={form.received_at || now} onChange={(v) => set('received_at', v)} /></Field>
           <Field label="Temperature on arrival (C)"><SignedNumberInput value={form.temp_c} onChange={(v) => set('temp_c', v)} /></Field>
-          <Field label="Production date"><Input type="date" value={form.produced_on} onChange={(e) => set('produced_on', e.target.value)} /></Field>
-          <Field label="Expiry date"><Input type="date" min={form.produced_on || undefined} value={form.expiry_on} onChange={(e) => set('expiry_on', e.target.value)} /></Field>
+          <Field label="Production date"><DateInput value={form.produced_on} onChange={(v) => set('produced_on', v)} /></Field>
+          <Field label="Expiry date"><DateInput min={form.produced_on || undefined} value={form.expiry_on} onChange={(v) => set('expiry_on', v)} /></Field>
           <Field label="Quantity received"><Input type="number" min={0} step="any" value={form.qty} onChange={(e) => set('qty', e.target.value)} /></Field>
           <Field label="Unit">
             <Select required={form.qty !== ''} value={form.unit} onChange={(e) => set('unit', e.target.value)}>
