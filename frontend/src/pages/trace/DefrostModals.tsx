@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
 import { Select } from '@/components/ui/select'
@@ -96,8 +97,8 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
           </Select>
         </Field>
         {method === 'other' && <Field label="Describe the method"><Input maxLength={30} value={methodOther} onChange={(e) => setMethodOther(e.target.value)} required /></Field>}
-        <Field label="Time in (date and time)"><Input type="datetime-local" value={startedAt || nowLocal} max={nowLocal} onChange={(e) => { setStartedAt(e.target.value); setChanged(true) }} /></Field>
-        <Field label="Time out (optional, only if it has already finished)"><Input type="datetime-local" max={nowLocal} value={finishedAt} onChange={(e) => setFinishedAt(e.target.value)} /></Field>
+        <Field label="Time in (date and time)"><DateInput withTime value={startedAt || nowLocal} max={nowLocal} onChange={(v) => { setStartedAt(v); setChanged(true) }} /></Field>
+        <Field label="Time out (optional, only if it has already finished)"><DateInput withTime max={nowLocal} value={finishedAt} onChange={setFinishedAt} /></Field>
         {finishedAt && <Field label="Core temperature at the time out (C)"><SignedNumberInput value={core} onChange={setCore} required /></Field>}
       </form>
     </Modal>

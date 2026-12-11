@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { ItemPicker } from '@/components/ItemPicker'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
 import { Select } from '@/components/ui/select'
@@ -54,7 +55,7 @@ export function EditLotModal({ lot, onClose, onSaved }: { lot: Lot; onClose: () 
     <Modal open size="lg" title={`Correct lot ${lot.code}`} description="Fix a mistake made when the delivery was entered. This is possible until the lot is portioned. A new supplier lot number renumbers the lot, so reprint its label." onClose={onClose}
       footer={<><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" form="edit-lot-form" disabled={!ready}>Save correction</Button></>}>
       <form id="edit-lot-form" onSubmit={save} className="grid gap-3 sm:grid-cols-2">
-        {manager && <Field label="Received on (date and time)"><Input type="datetime-local" max={nowLocal} value={form.received_at} onChange={(e) => set('received_at', e.target.value)} /></Field>}
+        {manager && <Field label="Received on (date and time)"><DateInput withTime max={nowLocal} value={form.received_at} onChange={(v) => set('received_at', v)} /></Field>}
         <Field label="Food item"><ItemPicker label="Food item" items={pickable} value={form.item} onChange={(id) => set('item', id)} /></Field>
         <Field label="How it arrived">
           <Select value={form.condition} onChange={(e) => set('condition', e.target.value)}>
@@ -70,8 +71,8 @@ export function EditLotModal({ lot, onClose, onSaved }: { lot: Lot; onClose: () 
         <Field label="Supplier lot or batch number"><Input maxLength={30} value={form.supplier_lot} onChange={(e) => set('supplier_lot', e.target.value)} /></Field>
         <Field label="Temperature on arrival (C)"><SignedNumberInput value={form.temp_c} onChange={(v) => set('temp_c', v)} /></Field>
         <Field label={needsOrigin ? 'Origin (country the meat comes from)' : 'Origin (optional)'}><Input maxLength={60} value={form.origin} onChange={(e) => set('origin', e.target.value)} /></Field>
-        <Field label="Production date"><Input type="date" value={form.produced_on} onChange={(e) => set('produced_on', e.target.value)} /></Field>
-        <Field label="Expiry date"><Input type="date" min={form.produced_on || undefined} value={form.expiry_on} onChange={(e) => set('expiry_on', e.target.value)} /></Field>
+        <Field label="Production date"><DateInput value={form.produced_on} onChange={(v) => set('produced_on', v)} /></Field>
+        <Field label="Expiry date"><DateInput min={form.produced_on || undefined} value={form.expiry_on} onChange={(v) => set('expiry_on', v)} /></Field>
         <Field label="Quantity received"><Input type="number" min={0} step="any" value={form.qty} onChange={(e) => set('qty', e.target.value)} /></Field>
         <Field label="Unit">
           <Select value={form.unit} onChange={(e) => set('unit', e.target.value)}>

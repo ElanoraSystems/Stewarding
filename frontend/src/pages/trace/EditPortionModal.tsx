@@ -2,6 +2,7 @@ import { TriangleAlert } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
 import { Select } from '@/components/ui/select'
@@ -56,9 +57,9 @@ export function EditPortionModal({ lot, onClose, onSaved }: { lot: Lot; onClose:
               </Select>
             </Field>
             {form.method === 'other' && <Field label="Describe the method"><Input maxLength={30} value={form.methodOther} onChange={(e) => set('methodOther', e.target.value)} required /></Field>}
-            <Field label="Time in: when did defrosting start?"><Input type="datetime-local" required value={form.thawedAt} onChange={(e) => set('thawedAt', e.target.value)} /></Field>
+            <Field label="Time in: when did defrosting start?"><DateInput withTime required value={form.thawedAt} onChange={(v) => set('thawedAt', v)} /></Field>
             <Field label="Temperature then (C), if known"><Input type="number" step="any" value={form.thawTemp} onChange={(e) => set('thawTemp', e.target.value)} /></Field>
-            <Field label="Time out: when did it finish? (optional)"><Input type="datetime-local" value={form.finishedAt} onChange={(e) => set('finishedAt', e.target.value)} /></Field>
+            <Field label="Time out: when did it finish? (optional)"><DateInput withTime value={form.finishedAt} onChange={(v) => set('finishedAt', v)} /></Field>
             {form.finishedAt && <Field label="Core temperature at the time out (C)"><Input type="number" step="any" required value={form.coreTemp} onChange={(e) => set('coreTemp', e.target.value)} /></Field>}
             <p className="text-sm text-muted-foreground">Use this when the portion was defrosted but the defrosting was never recorded before it was cut. The use-by counts from that time, the entry is marked as a late entry, and with a temperature it is also added to the Defrosting log.</p>
           </div>
@@ -81,11 +82,11 @@ export function EditPortionModal({ lot, onClose, onSaved }: { lot: Lot; onClose:
             {QTY_UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
           </Select>
         </Field>
-        <Field label="Production date"><Input type="date" value={form.produced} onChange={(e) => set('produced', e.target.value)} /></Field>
-        <Field label="Supplier expiry date"><Input type="date" value={form.expiry} onChange={(e) => set('expiry', e.target.value)} /></Field>
+        <Field label="Production date"><DateInput value={form.produced} onChange={(v) => set('produced', v)} /></Field>
+        <Field label="Supplier expiry date"><DateInput value={form.expiry} onChange={(v) => set('expiry', v)} /></Field>
         <div className="sm:col-span-2">
           <Field label="Use-by (date and time), set by hand">
-            <Input type="datetime-local" value={form.useBy} onChange={(e) => set('useBy', e.target.value)} />
+            <DateInput withTime value={form.useBy} onChange={(v) => set('useBy', v)} />
           </Field>
           <p className="mt-1 text-xs text-ink-muted">Leave empty to have it worked out from the storage and the dates above. Set by hand it can shorten the date, but never go past the supplier&apos;s date or the lot it was cut from. Now: {lot.use_by ? fmtDateTime(lot.use_by) : 'not set'}.</p>
         </div>

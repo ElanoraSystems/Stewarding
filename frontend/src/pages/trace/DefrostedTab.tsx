@@ -20,7 +20,7 @@ const dayHeading = (iso: string) => {
   const key = dayKey(iso)
   if (key === dayKey(new Date().toISOString())) return 'Today'
   if (key === dayKey(new Date(Date.now() - 86400000).toISOString())) return 'Yesterday'
-  return new Date(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+  return new Date(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
 }
 const since = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`)
 

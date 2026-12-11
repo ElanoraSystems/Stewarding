@@ -22,7 +22,7 @@ describe('defrosting', () => {
     render(<ThawModal lot={lot} limits={limits} onClose={() => {}} onDone={onDone} />)
     const start = screen.getByRole('button', { name: 'Start defrosting' }) as HTMLButtonElement
     expect(start.disabled).toBe(true)
-    await user.type(screen.getByRole('textbox'), '-10')
+    await user.type(screen.getByLabelText(/Temperature going in/), '-10')
     expect(screen.getByRole('alert').textContent).toContain('outside')
     expect(start.disabled).toBe(true)                                   // the method is chosen every time
     await user.selectOptions(screen.getByLabelText('Method of defrosting'), 'chiller')
@@ -69,14 +69,13 @@ describe('defrosting', () => {
   it('can enter an earlier time in and an already finished time out with its core temperature', async () => {
     const user = userEvent.setup()
     render(<ThawModal lot={lot} limits={limits} onClose={() => {}} onDone={() => {}} />)
-    await user.type(screen.getByRole('textbox'), '-20')
+    await user.type(screen.getByLabelText(/Temperature going in/), '-20')
     const timeIn = screen.getByLabelText('Time in (date and time)')
     fireEvent.change(timeIn, { target: { value: '2026-03-02T08:00' } })
-    await user.type(screen.getByLabelText('Time out (optional, only if it has already finished)'), '2026-03-02T09:00')
+    await user.type(screen.getByLabelText('Time out (optional, only if it has already finished)'), '02/03/2026 09:00')
     const start = screen.getByRole('button', { name: 'Start defrosting' }) as HTMLButtonElement
     expect(start.disabled).toBe(true)
-    const boxes = screen.getAllByRole('textbox')
-    await user.type(boxes[boxes.length - 1], '3')
+    await user.type(screen.getByLabelText('Core temperature at the time out (C)'), '3')
     await user.selectOptions(screen.getByLabelText('Method of defrosting'), 'chiller')
     await user.click(start)
     expect(mocks.api).toHaveBeenCalledWith('/lots/5/thaw', { method: 'POST', body: expect.objectContaining({ temp_c: -20, core_temp_c: 3, started_at: expect.any(String), finished_at: expect.any(String) }) })
