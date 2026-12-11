@@ -33,7 +33,7 @@ export const REPORTS: ReportDef[] = [
   { key: 'certificates', title: 'Certificates and health register', section: 'Food safety', filters: [],
     about: 'Supplier and staff certificates with their expiry dates and status, and illness exclusions that started in the period.' },
   { key: 'hygiene', title: 'Personal hygiene checks', section: 'Food safety', filters: [],
-    about: 'Every signed weekly hygiene check in the period with who was checked, who checked them and the result and points failed, then who was not checked at all.' },
+    about: 'Tick charts of every person against every week (so a missed past week shows) and against every point checked, then every signed weekly check with the result and points failed, and who was not checked.' },
   { key: 'cleaning', title: 'Cleaning schedule and record', section: 'Food safety', filters: [],
     about: 'Every cleaning task at each location with how it is done, how often and by when, and how many times it was done, done late or missed in the period. It is built from the checklists in the Cleaning category.' },
   { key: 'pest', title: 'Pest control log', section: 'Food safety', filters: [],

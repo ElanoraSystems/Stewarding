@@ -451,3 +451,25 @@ def test_a_person_whose_role_lacks_the_self_service_permission_can_still_open_an
     assert client.get("/api/hygiene/mine", headers=plain).json()[0]["response"] == "pending"
     done = client.post(f"/api/hygiene/checks/{made.json()['id']}/respond", json={"action": "acknowledge"}, headers=plain)
     assert done.status_code == 200 and done.json()["response"] == "acknowledged"
+
+
+def test_the_hygiene_report_has_tick_charts_for_every_week_and_every_point_so_a_missed_past_week_shows(client, login, db, clock):
+    sup, m = login(SUP), login(MGR)
+    items = client.get("/api/hygiene/items", headers=sup).json()
+    sid = emp_id(db, "E004")
+    clock.set(2026, 3, 3, 9, 0)
+    client.post("/api/hygiene/checks", json=body(client, sup, items, sid, bad={critical_id(items)}), headers=sup)  # week of 2 March: failed
+    clock.set(2026, 3, 23, 9, 0)  # the weeks of 9 and 16 March are not done
+    client.post("/api/hygiene/checks", json=body(client, sup, items, sid), headers=sup)  # week of 23 March: passed
+    rec = client.get("/api/reports/records/hygiene", params={"date_from": "2026-03-02", "date_to": "2026-03-29"}, headers=m)
+    assert rec.status_code == 200, rec.text
+    groups = rec.json()["groups"]
+    weekly = next(g for g in groups if g["title"].startswith("Weekly checks chart") and any(r["task"] == "Sid Steward" for r in g["rows"]))
+    sid_row = next(r for r in weekly["rows"] if r["task"] == "Sid Steward")
+    assert [sid_row[f"d{i}"]["s"] for i in range(4)] == ["fail", "miss", "miss", "ok"]
+    points = next(g for g in groups if g["title"].startswith("Points checked chart") and any(r["task"] == "Sid Steward" for r in g["rows"]))
+    cells = [next(r for r in points["rows"] if r["task"] == "Sid Steward")[c[0]]["s"] for c in points["columns"][1:]]
+    assert "fail" in cells and "ok" in cells
+    for fmt in ("pdf", "xlsx", "csv"):
+        out = client.get("/api/reports/records/hygiene/export", params={"fmt": fmt, "date_from": "2026-03-02", "date_to": "2026-03-29"}, headers=m)
+        assert out.status_code == 200, (fmt, out.text)

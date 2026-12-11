@@ -114,7 +114,7 @@ def _esc(value) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-FILLS = {"ok": "DCFCE7", "pending": "FEF3C7", "fail": "FEE2E2"}
+FILLS = {"ok": "DCFCE7", "pending": "FEF3C7", "fail": "FEE2E2", "miss": "FEE2E2"}
 WIDE = {"corrective_action": 3, "task": 3, "comment": 2, "approved_by": 2, "check": 1.8, "verified_by": 1.5, "limits": 1.4,
         "measure": 1.5, "date": 1.3, "time": 0.8, "result": 0.9, "value": 1.1}
 
@@ -135,7 +135,7 @@ def _weights(group: dict) -> list[float]:
 TONE_BG = {"ok": "#e7f5ec", "warn": "#fdf1cf", "bad": "#fbdcdc"}  # within the limit, close to it, outside it
 TONE_FILL = {"ok": "E7F5EC", "warn": "FDF1CF", "bad": "FBDCDC"}
 
-SYMBOLS = {"ok": "\u2713", "pending": "\u2713?", "fail": "\u2717", "waived": "W", "na": "-"}
+SYMBOLS = {"ok": "\u2713", "pending": "\u2713?", "fail": "\u2717", "waived": "W", "miss": "!", "na": "-"}
 COLORS = {"ok": "#15803d", "pending": "#b45309", "fail": "#b91c1c"}
 
 
@@ -183,7 +183,7 @@ def _mark(key: str, value, style) -> object:
         if state in COLORS:
             who = "/".join(part for part in (value.get("by"), value.get("ver")) if part)
             return [Mark(state), Paragraph(_esc(who), ParagraphStyle("tiny", parent=center, fontSize=4.5, leading=5))]
-        return Paragraph(f'<font color="#6b7280">{SYMBOLS[state]}</font>', center)
+        return Paragraph(f'<font color="{"#b91c1c" if state == "miss" else "#6b7280"}">{"<b>" if state == "miss" else ""}{SYMBOLS[state]}{"</b>" if state == "miss" else ""}</font>', center)
     if key == "value" and isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}\.(png|jpg|webp)", value):
         from ..api.uploads import upload_path
 

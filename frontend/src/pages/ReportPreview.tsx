@@ -2,7 +2,7 @@ import { Check, X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { EmptyState, Table, Td, Th } from '@/components/ui/table'
 
-type Cell = string | number | null | { s: 'ok' | 'pending' | 'fail' | 'waived' | 'na'; by?: string; ver?: string }
+type Cell = string | number | null | { s: 'ok' | 'pending' | 'fail' | 'waived' | 'miss' | 'na'; by?: string; ver?: string }
 
 export interface RecordGroup {
   title: string
@@ -40,6 +40,7 @@ function Mark({ cell }: { cell: Cell }) {
     )
   }
   if (cell.s === 'fail') return <X className="mx-auto h-4 w-4 text-danger" aria-label="Not done or rejected" />
+  if (cell.s === 'miss') return <span className="block text-center font-bold text-danger" aria-label="Missed">!</span>
   return <span className="block text-center text-ink-muted">{cell.s === 'waived' ? 'W' : '-'}</span>
 }
 
