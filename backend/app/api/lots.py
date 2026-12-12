@@ -1118,6 +1118,7 @@ class DefrostedIn(BaseModel):
 class IssueIn(BaseModel):
     location_id: int  # the outlet the food goes to
     qty: Decimal | None = Field(default=None, gt=0, le=1000000)  # in the lot's unit; empty is all that is left
+    packs: int | None = Field(default=None, ge=1, le=10000)  # with a lot counted in packs and no qty: how many packs to issue. With a qty: how many packs that amount is cut into
     note: str | None = Field(default=None, max_length=200)
 
 
@@ -1139,21 +1140,39 @@ def issue_lot(lot_id: int, body: IssueIn, user: User = Depends(require("lot.spli
     if lot.thawed_at is not None and not db.scalar(select(LotEvent.id).where(LotEvent.lot_id == lot.id, LotEvent.kind == "defrosted")):
         raise HTTPException(status.HTTP_409_CONFLICT, "Defrosting of this lot is not finished. Record the time out first, then issue it")
     left = balance(db, lot)
+    pack_size = Decimal(str(lot.qty)) / lot.pack_count if lot.qty and lot.pack_count and lot.pack_count > 1 else None  # the weight of one pack of a lot counted in packs
+    qty_in = body.qty
+    if body.packs is not None and qty_in is None:  # by the number of packs: the weight follows
+        if left is None or pack_size is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "This lot is not counted in packs of a known weight, so enter how much to issue")
+        packs_left = int(Decimal(str(left["left"])) / pack_size + Decimal("0.000001"))
+        if body.packs > packs_left:
+            raise HTTPException(status.HTTP_409_CONFLICT, f"Only {packs_left} pack{'s' if packs_left != 1 else ''} of this lot {'are' if packs_left != 1 else 'is'} left to issue")
+        qty_in = (pack_size * body.packs).quantize(Decimal("0.001"))
     if left is None:
-        if body.qty is not None:
+        if body.qty is not None or body.packs is not None:
             raise HTTPException(status.HTTP_409_CONFLICT, "This lot has no recorded quantity, so it can only be issued whole")
         amount, unit, finish = None, lot.unit, True
     else:
-        amount = body.qty if body.qty is not None else Decimal(str(left["left"]))
+        amount = qty_in if qty_in is not None else Decimal(str(left["left"]))
         if float(amount) <= 0:
             raise HTTPException(status.HTTP_409_CONFLICT, "Nothing is left of this lot to issue")
         if float(amount) > left["left"] + 1e-9:
             raise HTTPException(status.HTTP_409_CONFLICT, f"Only {left['left']:g} {left['unit']} of this lot is left to issue")
         unit, finish = lot.unit, float(amount) >= left["left"] - 1e-9
     said = f"{amount:g} {unit}" if amount is not None else "the whole lot"
+    packs, each = 1, None  # how many packs the issued food is in: asked for, or the packs of a lot counted in packs when everything left goes
+    if amount is not None and body.packs is not None and body.packs > 1:
+        packs = body.packs
+    elif amount is not None and body.packs is None and body.qty is None and pack_size is not None:
+        whole_packs = round(float(amount / pack_size))
+        packs = whole_packs if whole_packs > 1 and abs(float(amount) - whole_packs * float(pack_size)) < 0.005 else 1
+    if packs > 1:
+        each = float((amount / packs).quantize(Decimal("0.001")))
+        said = f"{amount:g} {unit} ({packs} packs of {each:g} {unit})"
     child = Lot(code=child_code(db, lot), kind="portion", food_item_id=lot.food_item_id, food_group=lot.food_group, condition=lot.condition, thawed_at=lot.thawed_at, thawed_by=lot.thawed_by,
                 supplier_id=lot.supplier_id, supplier_lot=lot.supplier_lot, produced_on=lot.produced_on, expiry_on=lot.expiry_on, use_by=lot.use_by, qty=amount, unit=unit,
-                pack_count=1, pack_description=f"{said} issued to {dest.name}"[:120], tag_number=lot.tag_number, origin=lot.origin, location_id=dest.id, created_by=user.id, created_at=now,
+                pack_count=packs, pack_description=f"{each:g} {unit}" if packs > 1 else f"{said} issued to {dest.name}"[:120], tag_number=lot.tag_number, origin=lot.origin, location_id=dest.id, created_by=user.id, created_at=now,
                 refrozen=lot.refrozen, vacuum_packed=lot.vacuum_packed, marinated=lot.marinated, defrost_method=lot.defrost_method)
     db.add(child)
     db.flush()
