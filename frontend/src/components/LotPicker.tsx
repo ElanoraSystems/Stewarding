@@ -91,7 +91,7 @@ export function LotPicker({ value, onChange, max = 20, allowCustom }: Props) {
           ))}
         </ul>
       )}
-      {allowCustom?.value && (
+      {allowCustom?.value && allowCustom.value !== text.trim().slice(0, 120) && (
         <ul className="flex flex-wrap gap-2" aria-label="Typed name">
           <li className="flex items-center gap-1 rounded-full bg-surface-muted py-1 pl-3 pr-1 text-sm font-medium">
             {allowCustom.value}
@@ -107,7 +107,11 @@ export function LotPicker({ value, onChange, max = 20, allowCustom }: Props) {
             aria-label="Lot code or food name"
             placeholder={allowCustom ? 'Type a food name, portion name or lot code' : 'Type a lot code, food name or portion name'}
             value={text}
-            onChange={(e) => { setText(e.target.value); setProblem(null); if (!e.target.value.trim()) setFound([]) }}
+            onChange={(e) => {
+              setText(e.target.value); setProblem(null)
+              if (!e.target.value.trim()) setFound([])
+              if (allowCustom && value.length === 0) allowCustom.onChange(e.target.value.trim().slice(0, 120))  // what is typed counts at once, so Save never waits for a tap on "Use as typed"
+            }}
             onKeyDown={(e) => {
               if (e.key !== 'Enter') return
               e.preventDefault()
@@ -142,7 +146,7 @@ export function LotPicker({ value, onChange, max = 20, allowCustom }: Props) {
           ))}
           {allowCustom && text.trim().length >= 2 && (
             <li>
-              <button type="button" className="w-full px-3 py-2 text-left text-sm font-medium text-brand-deep hover:bg-surface-muted" onClick={() => keepTyped(text)}>
+              <button type="button" className="w-full px-3 py-2 text-left text-sm font-medium text-brand-deep hover:bg-surface-muted" onMouseDown={(e) => { e.preventDefault(); keepTyped(text) }} onClick={() => keepTyped(text)}>
                 Use &quot;{text.trim()}&quot; as typed
               </button>
             </li>
