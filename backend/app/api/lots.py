@@ -1098,6 +1098,7 @@ class ThawIn(BaseModel):
     method_other: str | None = Field(default=None, max_length=30)
     temp_c: Decimal = Field(ge=-60, le=80)  # the lot's temperature as defrosting starts, as the defrosting log's time in
     qty: Decimal | None = Field(default=None, gt=0, le=1000000)  # how much of the lot is being thawed, in the lot's unit; empty is the whole lot
+    packs: int | None = Field(default=None, ge=1, le=10000)  # with a lot counted in packs and no qty: how many packs to defrost. With a qty: how many packs that amount is split into
     started_at: datetime | None = None  # when defrosting started, if earlier than now (entered late)
     finished_at: datetime | None = None  # optional: when it finished, if it already has
     core_temp_c: Decimal | None = Field(default=None, ge=-60, le=80)  # core temperature at the finish; needed with finished_at
@@ -1201,31 +1202,46 @@ def thaw_lot(lot_id: int, body: ThawIn, user: User = Depends(require("lot.split"
         warnings.append(f"{temp:g} C is outside the {limits['in_min']:g} to {limits['in_max']:g} C a frozen lot should be at when defrosting starts")
     left = balance(db, lot)
     partial = False
-    if body.qty is not None:
+    qty_in = body.qty
+    pack_size = Decimal(str(lot.qty)) / lot.pack_count if lot.qty and lot.pack_count and lot.pack_count > 1 else None  # the weight of one pack of a lot counted in packs
+    if body.packs is not None and qty_in is None:  # by the number of packs: the weight follows
+        if left is None or pack_size is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "This lot is not counted in packs of a known weight, so enter how much to defrost")
+        packs_left = int(Decimal(str(left["left"])) / pack_size + Decimal("0.000001"))
+        if body.packs > packs_left:
+            raise HTTPException(status.HTTP_409_CONFLICT, f"Only {packs_left} pack{'s' if packs_left != 1 else ''} of this lot {'are' if packs_left != 1 else 'is'} left to defrost")
+        qty_in = (pack_size * body.packs).quantize(Decimal("0.001"))
+    if qty_in is not None:
         if left is None:
             raise HTTPException(status.HTTP_409_CONFLICT, "This lot has no recorded quantity, so it can only be defrosted whole")
-        if float(body.qty) > left["left"] + 1e-9:
+        if float(qty_in) > left["left"] + 1e-9:
             raise HTTPException(status.HTTP_409_CONFLICT, f"Only {left['left']:g} {left['unit']} of this lot is left to defrost")
-        partial = float(body.qty) < left["left"] - 1e-9
+        partial = float(qty_in) < left["left"] - 1e-9
+    if body.packs is not None and body.packs > 1 and left is not None and not partial and pack_size is None and lot.qty and (lot.pack_count or 1) == 1:  # the whole container is defrosted and cut into packs: the lot is now counted in them
+        each = (Decimal(str(left["left"])) / body.packs).quantize(Decimal("0.001"))
+        lot.pack_count, lot.pack_description = body.packs, f"{each:g} {lot.unit}"[:120]
     if partial:  # part of the lot: that amount is split off as its own thawed lot and the rest stays frozen
         if lot.use_by and lot.use_by < use_by:
             use_by = lot.use_by
-        amount, unit = body.qty, lot.unit
+        amount, unit = qty_in, lot.unit
+        packs = body.packs or 1
+        each = (amount / packs).quantize(Decimal("0.001"))
+        split_text = f", {packs} packs of {each:g} {unit}" if packs > 1 else ""
         child = Lot(code=child_code(db, lot), kind="portion", food_item_id=lot.food_item_id, food_group=lot.food_group, condition="thawed", thawed_at=at, thawed_by=user.id,
                     supplier_id=lot.supplier_id, supplier_lot=lot.supplier_lot, produced_on=lot.produced_on, expiry_on=lot.expiry_on, use_by=use_by, qty=amount, unit=unit,
-                    pack_count=1, pack_description=f"{amount:g} {unit} defrosted", tag_number=lot.tag_number, origin=lot.origin, location_id=lot.location_id,
+                    pack_count=packs, pack_description=f"{each:g} {unit}" if packs > 1 else f"{amount:g} {unit} defrosted", tag_number=lot.tag_number, origin=lot.origin, location_id=lot.location_id,
                     created_by=user.id, created_at=now, temp_c=body.temp_c, defrost_method=method)
         db.add(child)
         db.flush()
         db.add(LotLink(parent_id=lot.id, child_id=child.id))
         db.add(LotEvent(lot_id=lot.id, kind="split", detail=f"Defrosted {amount:g} {unit} as {child.code}; the rest of {lot.code} stays frozen"[:300], user_id=user.id, at=now))
-        detail = f"Defrosting started at {temp:g} C{f', {method}' if method else ''} ({amount:g} {unit} taken from {lot.code}); use by {timeutil.local_text(use_by, tz)}" + (f". Warning: {warnings[0]}" if warnings else "")
+        detail = f"Defrosting started at {temp:g} C{f', {method}' if method else ''} ({amount:g} {unit}{split_text} taken from {lot.code}); use by {timeutil.local_text(use_by, tz)}" + (f". Warning: {warnings[0]}" if warnings else "")
         db.add(LotEvent(lot_id=child.id, kind="thaw", detail=detail[:300], user_id=user.id, at=at))
         audit(db, user, "lot.thaw", "lot", lot.id, None, {"child": child.code, "qty": float(amount), "unit": unit, "use_by": iso(use_by), "temp_c": temp, "warnings": warnings})
         log = _log_defrost(db, user, child, "start", body.temp_c, f"Defrosted from the lot: {amount:g} {unit} of {lot.code}" + (f". Method: {method}" if method else ""), at=at if at != now else None)
         fin = _finish(db, user, child, True, body.core_temp_c, fin_at, now) if fin_at else None
         db.commit()
-        return {**_lot(child, _maps(db), now), "warnings": warnings, "partial": True, "parent_code": lot.code, "monitoring": log, "finish": fin}
+        return {**_lot(child, _maps(db), now), "warnings": warnings, "partial": True, "packs": packs, "parent_code": lot.code, "monitoring": log, "finish": fin}
     was = lot.use_by
     lot.condition, lot.thawed_at, lot.thawed_by, lot.use_by, lot.defrost_method = "thawed", at, user.id, use_by, method
     detail = f"Defrosting started at {temp:g} C{f', {method}' if method else ''}; use by {timeutil.local_text(use_by, tz)}" + (f". Warning: {warnings[0]}" if warnings else "")
@@ -1234,7 +1250,7 @@ def thaw_lot(lot_id: int, body: ThawIn, user: User = Depends(require("lot.split"
     log = _log_defrost(db, user, lot, "start", body.temp_c, "Defrosted from the lot" + (f". Method: {method}" if method else ""), at=at if at != now else None)
     fin = _finish(db, user, lot, True, body.core_temp_c, fin_at, now) if fin_at else None
     db.commit()
-    return {**_lot(lot, _maps(db), now), "warnings": warnings, "partial": False, "monitoring": log, "finish": fin}
+    return {**_lot(lot, _maps(db), now), "warnings": warnings, "partial": False, "packs": lot.pack_count or 1, "monitoring": log, "finish": fin}
 
 
 def _finish(db: Session, user: User, lot: Lot, fully: bool, temp_c: Decimal, at: datetime | None, now: datetime, log: bool = True) -> dict:
