@@ -1,5 +1,5 @@
 import { QrCode, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { LotScanner } from '@/components/LotScanner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -38,6 +38,8 @@ export function LotPicker({ value, onChange, max = 20, allowCustom }: Props) {
   const [found, setFound] = useState<Suggestion[]>([])
   const [problem, setProblem] = useState<string | null>(null)
   const [scanning, setScanning] = useState(false)
+  const [confirmed, setConfirmed] = useState(false)  // the typed name was accepted with the button: it stays in the box, the box is not cleared under the phone keyboard
+  const box = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     const typed = text.trim()
@@ -49,7 +51,9 @@ export function LotPicker({ value, onChange, max = 20, allowCustom }: Props) {
   }, [text])
 
   function add(lot: LotChoice) {
+    box.current?.blur()  // ends the keyboard's word suggestion first, so it cannot type the old text back into the cleared box
     setProblem(null)
+    setConfirmed(false)
     setText('')
     setFound([])
     allowCustom?.onChange('')
@@ -58,9 +62,10 @@ export function LotPicker({ value, onChange, max = 20, allowCustom }: Props) {
   }
 
   function keepTyped(name: string) {
+    box.current?.blur()  // finishes the word being typed; the text stays in the box, so nothing is cleared while the keyboard is still correcting it
     setProblem(null)
-    setText('')
     setFound([])
+    setConfirmed(true)
     onChange([])
     allowCustom?.onChange(name.trim().slice(0, 120))
   }
@@ -91,11 +96,11 @@ export function LotPicker({ value, onChange, max = 20, allowCustom }: Props) {
           ))}
         </ul>
       )}
-      {allowCustom?.value && allowCustom.value !== text.trim().slice(0, 120) && (
+      {allowCustom?.value && (confirmed || allowCustom.value !== text.trim().slice(0, 120)) && (
         <ul className="flex flex-wrap gap-2" aria-label="Typed name">
           <li className="flex items-center gap-1 rounded-full bg-surface-muted py-1 pl-3 pr-1 text-sm font-medium">
             {allowCustom.value}
-            <button type="button" aria-label={`Remove ${allowCustom.value}`} className="rounded-full p-1 hover:bg-surface/60" onClick={() => allowCustom.onChange('')}>
+            <button type="button" aria-label={`Remove ${allowCustom.value}`} className="rounded-full p-1 hover:bg-surface/60" onClick={() => { allowCustom.onChange(''); setText(''); setConfirmed(false) }}>
               <X className="h-3.5 w-3.5" aria-hidden />
             </button>
           </li>
@@ -104,13 +109,14 @@ export function LotPicker({ value, onChange, max = 20, allowCustom }: Props) {
       {(max !== 1 || value.length === 0) && (
         <div className="flex gap-2">
           <Input
+            ref={box}
             aria-label="Lot code or food name"
             placeholder={allowCustom ? 'Type a food name, portion name or lot code' : 'Type a lot code, food name or portion name'}
             value={text}
             onChange={(e) => {
-              setText(e.target.value); setProblem(null)
+              setText(e.target.value); setProblem(null); setConfirmed(false)
               if (!e.target.value.trim()) setFound([])
-              if (allowCustom && value.length === 0) allowCustom.onChange(e.target.value.trim().slice(0, 120))  // what is typed counts at once, so Save never waits for a tap on "Use as typed"
+              if (allowCustom && value.length === 0 && (e.target.value.trim() !== '' || text.trim() !== '')) allowCustom.onChange(e.target.value.trim().slice(0, 120))  // what is typed counts at once, so Save never waits for a tap on "Use as typed"
             }}
             onKeyDown={(e) => {
               if (e.key !== 'Enter') return
@@ -124,10 +130,10 @@ export function LotPicker({ value, onChange, max = 20, allowCustom }: Props) {
       )}
       {problem && <p role="alert" className="text-sm text-danger">{problem}</p>}
       {!problem && text.trim().length >= 3 && found.length === 0 && !allowCustom && <p className="text-xs text-ink-muted">No lot to choose from matches. Press Enter to check this exact code.</p>}
-      {!problem && text.trim() !== '' && found.length === 0 && allowCustom && (
+      {!problem && text.trim() !== '' && found.length === 0 && allowCustom && !confirmed && (
         <Button type="button" variant="outline" className="w-full justify-start" onMouseDown={(e) => e.preventDefault()} onClick={() => keepTyped(text)}>Use &quot;{text.trim()}&quot; as the item</Button>
       )}
-      {text.trim() !== '' && found.length > 0 && (
+      {text.trim() !== '' && found.length > 0 && !confirmed && (
         <ul className="max-h-56 divide-y divide-border overflow-y-auto rounded-lg border border-border bg-surface">
           {found.map((lot) => (
             <li key={lot.id}>

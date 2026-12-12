@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { MonitoringRecordForm, type EquipmentItem } from '@/pages/MonitoringRecordForm'
@@ -84,6 +84,40 @@ describe('MonitoringRecordForm check choice', () => {
     expect(call[1].body.readings[0].recorded_at).toContain('2026-03-02')
   })
 
+  it('cooling can have each step after the time in entered with it, one after the other', async () => {
+    const user = userEvent.setup()
+    mocks.geofence = false
+    mocks.api.mockClear()
+    mocks.api.mockImplementation(async (path: string) => (path.startsWith('/monitoring/readings/batch') ? [{ id: 90 }] : path.startsWith('/monitoring/cooked') || path.startsWith('/lots/search') ? [] : {}))
+    const timeIn = { ...check(1, 'time_in', null, 'manual'), stage: 'Time in', phase: 'start', trace_lots: true, min_value: 60, max_value: 100 }
+    const two = { ...check(2, 'two_hours', null, 'manual'), stage: 'Within 2 hours', phase: 'finish', min_value: -5, max_value: 10 }
+    const four = { ...check(3, 'four_hours', null, 'manual'), stage: 'In storage within 4 hours', phase: 'finish', min_value: -5, max_value: 4 }
+    render(<MonitoringRecordForm equipment={[{ ...chiller([timeIn, two, four] as unknown as ReturnType<typeof check>[]), kind: 'Cooling' }]} prefill={null} onSaved={() => {}} onClearRetest={() => {}} />)
+    await user.selectOptions(screen.getByLabelText('Monitoring point'), '1')
+    await user.type(screen.getByLabelText('Temperature'), '70')
+    await user.type(screen.getByLabelText('Lot code or food name'), 'Tomato sauce')
+    const second = screen.getByLabelText('In storage within 4 hours: time (date and time)') as HTMLInputElement
+    expect(second.disabled).toBe(true)  // only once the step before it is filled in
+    fireEvent.change(screen.getByLabelText('Within 2 hours: time (date and time)'), { target: { value: '2026-03-02T09:00' } })
+    await user.type(screen.getByLabelText('Within 2 hours: core temperature (C)'), '8')
+    expect(second.disabled).toBe(false)
+    await user.click(screen.getByRole('button', { name: 'Record check' }))
+    const sent = mocks.api.mock.calls.filter((c) => String(c[0]).includes('/readings/batch')) as unknown as [string, { body: { start_reading_id?: number; readings: { schedule_id: number; value?: number; recorded_at?: string }[] } }][]
+    expect(sent).toHaveLength(2)  // the time in, then the first step; the second was left empty
+    expect(sent[1][1].body.start_reading_id).toBe(90)
+    expect(sent[1][1].body.readings[0]).toMatchObject({ schedule_id: 2, value: 8 })
+    expect(sent[1][1].body.readings[0].recorded_at).toContain('2026-03-02')
+  })
+
+  it('reheating says what is recorded next, since its clock runs from the time in', async () => {
+    mocks.api.mockClear()
+    const out = { ...check(1, 'out_of_fridge', null, 'manual'), stage: 'Out of refrigeration', phase: 'start', trace_lots: true, min_value: -5, max_value: 10 }
+    const after = { ...check(2, 'reheated', null, 'manual'), stage: 'Core temperature after reheating', phase: 'finish', min_value: 75, max_value: 120, max_open_minutes: 60 }
+    render(<MonitoringRecordForm equipment={[{ ...chiller([out, after] as unknown as ReturnType<typeof check>[]), kind: 'Reheating' }]} prefill={null} onSaved={() => {}} onClearRetest={() => {}} />)
+    await userEvent.setup().selectOptions(screen.getByLabelText('Monitoring point'), '1')
+    expect(screen.getByText(/Next step: after this, record "Core temperature after reheating" \(75 to 120 °C\) within 1 hour/)).toBeTruthy()
+  })
+
   it('lists each point with the check that is due, as the Monitoring page does', () => {
     render(<MonitoringRecordForm equipment={[chiller([check(1, 'morning_temperature', '08:00:00'), check(2, 'afternoon_temperature', '16:00:00')])]} prefill={null} onSaved={() => {}} onClearRetest={() => {}} />)
     expect(screen.getByRole('option', { name: 'Chiller #25 - Afternoon temperature at 16:00 (+1 more)' })).toBeTruthy()
@@ -156,7 +190,9 @@ describe('MonitoringRecordForm check choice', () => {
     render(<MonitoringRecordForm equipment={[cooling]} prefill={null} onSaved={() => {}} onClearRetest={() => {}} />)
     await user.selectOptions(screen.getByLabelText('Monitoring point'), '1')
     await user.type(screen.getByLabelText('Temperature'), '70')
-    await user.click(await screen.findByRole('button', { name: /Chicken curry/ }))
+    const chip = await screen.findByRole('button', { name: /Chicken curry/ })
+    expect(chip.textContent).toMatch(/3 Dec, /)  // the day it was cooked, not only the time
+    await user.click(chip)
     await user.click(screen.getByRole('button', { name: 'Record check' }))
     const call = mocks.api.mock.calls.find((c) => String(c[0]).includes('/readings/batch')) as unknown as [string, { body: { cooked_from_id: number; readings: { reference: string }[] } }]
     expect(call[1].body.cooked_from_id).toBe(41)
