@@ -381,3 +381,21 @@ def test_reheating_and_defrosting_join_the_cooled_batch_by_a_link_and_the_trace_
     assert trace["summary"]["cooked"] and trace["summary"]["cooled"] and trace["summary"]["reheated"] == 2 and trace["summary"]["failed"] == 0
     assert all(x["recorded_by_name"] for x in trace["steps"])
     assert client.get("/api/monitoring/batch-trace", params={"label": "nothing", "location_id": cooling["location_id"]}, headers=m).json()["steps"] == []
+
+
+def test_the_unlinked_list_finds_a_reheat_that_joined_no_cooled_batch_and_suggests_the_close_one(client, login, db, clock):
+    m = login(MGR)
+    clock.set(2026, 3, 2, 8, 30)
+    cooking, cooling, reheat = (make(client, m, db, k) for k in ("cooking", "cooling", "reheating"))
+    cook = cook_it(client, m, cooking, "Tomato sauce")
+    start = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": cooling["id"], "cooked_from_id": cook["id"], "readings": [{"schedule_id": c["id"], "value": 70} for c in checks(cooling, "start")]}).json()[0]
+    clock.advance(hours=24)
+    typo = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": reheat["id"], "readings": [{"schedule_id": c["id"], "value": 4, "reference": "Tomatto sauce"} for c in checks(reheat, "start")]})
+    assert typo.status_code == 201, typo.text
+    loc = cooling["location_id"]
+    rows = client.get("/api/monitoring/unlinked", params={"location_id": loc}, headers=m).json()
+    assert [(x["reference"], x["maybe"], x["maybe_id"], x["kind"]) for x in rows] == [("Tomatto sauce", start["reference"], start["id"], "Reheating")] and rows[0]["recorded_by_name"]
+    clock.advance(hours=3)
+    linked = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": reheat["id"], "cooked_from_id": start["id"], "readings": [{"schedule_id": c["id"], "value": 4, "reference": start["reference"]} for c in checks(reheat, "start")]})
+    assert linked.status_code == 201, linked.text
+    assert [x["reference"] for x in client.get("/api/monitoring/unlinked", params={"location_id": loc}, headers=m).json()] == ["Tomatto sauce"]  # a linked one is not listed
