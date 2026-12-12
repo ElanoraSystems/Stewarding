@@ -88,6 +88,20 @@ describe('LotPicker', () => {
     expect(screen.getByRole('list', { name: 'Chosen lots' })).toHaveTextContent('Chicken breast (POU-260302-01)')
   })
 
+  it('counts a typed name at once, so Save does not need a tap on "Use as typed" first', async () => {
+    function Typed() {
+      const [lots, setLots] = useState<LotChoice[]>([])
+      const [name, setName] = useState('')
+      return <><LotPicker value={lots} onChange={setLots} allowCustom={{ value: name, onChange: setName }} /><output data-testid="name">{name}</output></>
+    }
+    render(<Typed />)
+    fireEvent.change(screen.getByLabelText('Lot code or food name'), { target: { value: 'Chicken curry' } })
+    expect(screen.getByTestId('name').textContent).toBe('Chicken curry')
+    expect(screen.queryByRole('list', { name: 'Typed name' })).toBeNull()  // still being typed: no second copy above the box
+    fireEvent.change(screen.getByLabelText('Lot code or food name'), { target: { value: '' } })
+    expect(screen.getByTestId('name').textContent).toBe('')
+  })
+
   it('uses what was typed when Enter is pressed and no lot has that code', async () => {
     function Typed() {
       const [lots, setLots] = useState<LotChoice[]>([])
