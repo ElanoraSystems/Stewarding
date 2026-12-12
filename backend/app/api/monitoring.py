@@ -226,6 +226,16 @@ def batch_trace(label: str = Query(min_length=1, max_length=120), location_id: i
     return out
 
 
+@router.get("/unlinked")
+def unlinked_batches(location_id: int = Query(), days: int = Query(30, ge=1, le=120), user: User = Depends(require("temp.view")), db: Session = Depends(get_db)):
+    """Reheating and Defrosting entries naming a dish that is joined to no cooled batch, so a manager can find a typo or a dish cooked elsewhere."""
+    out = batches.unlinked(db, _visible_equipment(db, user, location_id), location_id, days)
+    names = _names(db, {x["recorded_by"] for x in out if x["recorded_by"]})
+    for item in out:
+        item["recorded_by_name"] = names.get(item.pop("recorded_by"))
+    return out
+
+
 @router.get("/cooked")
 def cooked_items(location_id: int | None = None, days: int = Query(2, ge=1, le=7), user: User = Depends(require("temp.view")), db: Session = Depends(get_db)):
     """Items recorded in a Cooking log recently, to choose from when they go into the Cooling log instead of typing the name again."""
