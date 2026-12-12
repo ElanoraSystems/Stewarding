@@ -385,7 +385,8 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
           </Field>
         )}
         {needsLots && (
-          <Field label="Food lot or lots, or type what it is">
+          <div role="group" aria-labelledby="lots-label" className="space-y-1.5 text-sm font-medium">{/* a div, not a Field: a label around the picker hands taps on its list to the first control inside it, which loses the tap on a phone */}
+            <span id="lots-label">Food lot or lots, or type what it is</span>
             <LotPicker value={lots} onChange={setLots} allowCustom={{ value: reference, onChange: setReference }} />
             {picksBatch && batches.length > 0 && (
               <div className="mt-2 space-y-1">
@@ -427,7 +428,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
               </p>
             )}
             {selected?.kind === 'Cooling' && <p className="mt-1 text-xs text-ink-muted">A name you type gets today&apos;s date and a number added, for example &quot;Chicken curry · 3 Dec 2026 · #1&quot;, so two batches of the same dish are never mixed up.</p>}
-          </Field>
+          </div>
         )}
       </div>
       {anyFail && (
