@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { SignedNumberInput } from '@/components/ui/signed-number-input'
 import { Input } from '@/components/ui/input'
 import { LotPicker, type LotChoice } from '@/components/LotPicker'
@@ -117,6 +118,15 @@ function firstOfEachCycle(schedules: Schedule[]): Schedule[] {
 const limitsText = (s: { min_value?: string | number | null; max_value?: string | number | null }) =>
   s.min_value != null && s.max_value != null ? ` ${Number(s.min_value)} to ${Number(s.max_value)}` : s.max_value != null ? ` max ${s.max_value}` : s.min_value != null ? ` min ${s.min_value}` : ''
 
+/** When a dish was cooked, kept short: "Today, 4:18 PM", "Yesterday, 9:15 PM", or "10 Dec, 5:14 PM". */
+function cookedWhen(iso: string, now = new Date()): string {
+  const at = new Date(iso)
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const gap = Math.round((day(now) - day(at)) / 86400000)
+  const time = at.toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true })
+  return `${gap === 0 ? 'Today' : gap === 1 ? 'Yesterday' : at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${time}`
+}
+
 export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetest, doneSchedules, closedSchedules }: RecordFormProps) {
   const run = useRun()
   const { me } = useAuth()
@@ -131,8 +141,8 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
   const [readyHours, setReadyHours] = useState('')  // a time in: how long this item takes, empty for the check's standard
   const [doneAt, setDoneAt] = useState('')  // defrosting and cooling: the time in (or out) as shown; sent only when it was changed from now
   const [doneAtChanged, setDoneAtChanged] = useState(false)
-  const [outAt, setOutAt] = useState('')  // defrosting: an optional time out entered together with the time in
-  const [outTemp, setOutTemp] = useState('')
+  const [outs, setOuts] = useState<Record<number, { at: string; temp: string }>>({})  // defrosting and cooling: optional time outs (time and core temperature, by stage) entered together with the time in
+  const setOut = (id: number, part: Partial<{ at: string; temp: string }>) => setOuts((o) => ({ ...o, [id]: { ...(o[id] ?? { at: '', temp: '' }), ...part } }))
   const [comment, setComment] = useState('')
   const [action, setAction] = useState('')
   const [file, setFile] = useState<File | null>(null)
@@ -173,6 +183,8 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
   const found = useApi<{ id: number; code: string; name: string; status: string }[]>(usesProbe && selected ? `/calibration/probes${qs({ location_id: selected.location_id })}` : null).data
   const probes = Array.isArray(found) ? found : []
   const untimed = selected?.kind === 'Defrosting' || selected?.kind === 'Cooling'
+  const outStages = untimed && timeInCheck && !prefill?.startReadingId ? schedules.filter((x) => x.phase === 'finish' && (x.value_type === 'number' || x.value_type === 'yes_no')) : []  // the steps after the time in that can be entered together with it
+  const nextStep = !untimed && timeInCheck && !prefill?.startReadingId ? schedules.find((x) => x.phase === 'finish') : undefined
   useEffect(() => {
     if (untimed && !doneAtChanged) setDoneAt(nowLocal())
   }, [untimed, doneAtChanged, equipmentId, scheduleId])
@@ -237,10 +249,12 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
           readings.push({ schedule_id: s.id, ...answer, ...common, ...(s.phase === 'start' && readyHours ? { ready_after_minutes: Number(readyHours) * 60 } : {}) })
         }
         const made = await api<{ id: number }[]>('/monitoring/readings/batch', { body: { ...body, ...where, readings } })
-        const finish = schedules.filter((c) => c.phase === 'finish' && (c.value_type === 'number' || c.value_type === 'yes_no'))
-        if (outAt && outTemp !== '' && timeInCheck && !prefill?.startReadingId && made?.[0] && finish.length > 0) {  // a time out given together with the time in
-          const outs = finish.map((c) => ({ schedule_id: c.id, ...(c.value_type === 'yes_no' ? { value: 1 } : { value: Number(outTemp) }), recorded_at: new Date(outAt).toISOString() }))
-          await api('/monitoring/readings/batch', { body: { equipment_id: Number(equipmentId), start_reading_id: made[0].id, probe_id: chosenProbe?.id ?? null, ...where, readings: outs } })
+        if (untimed && timeInCheck && !prefill?.startReadingId && made?.[0]) {  // time outs given together with the time in, one stage after the other and only while each earlier one is complete
+          for (const c of schedules.filter((x) => x.phase === 'finish' && (x.value_type === 'number' || x.value_type === 'yes_no'))) {
+            const out = outs[c.id]
+            if (!out?.at || out.temp === '') break
+            await api('/monitoring/readings/batch', { body: { equipment_id: Number(equipmentId), start_reading_id: made[0].id, probe_id: chosenProbe?.id ?? null, ...where, readings: [{ schedule_id: c.id, ...(c.value_type === 'yes_no' ? { value: 1 } : { value: Number(out.temp) }), recorded_at: new Date(out.at).toISOString() }] } })
+          }
         }
       }
     }, anyFail ? 'Failed check recorded - supervisor notified' : cycle.length > 1 ? 'Checks recorded' : 'Check recorded')
@@ -251,8 +265,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
       setLots([])
       setReadyHours('')
       setDoneAtChanged(false)
-      setOutAt('')
-      setOutTemp('')
+      setOuts({})
       setComment('')
       setAction('')
       setFile(null)
@@ -364,16 +377,28 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
         )}
         {untimed && (
           <Field label={prefill?.startReadingId ? 'Time out (date and time)' : 'Time in (date and time)'}>
-            <Input type="datetime-local" required max={nowLocal()} value={doneAt} onChange={(e) => { setDoneAt(e.target.value); setDoneAtChanged(true) }} />
+            <DateInput withTime required max={nowLocal()} value={doneAt} onChange={(v) => { setDoneAt(v); setDoneAtChanged(true) }} />
             <p className="mt-1 text-xs text-ink-muted">Filled with now. Change it if it was done earlier, because it was busy.</p>
           </Field>
         )}
-        {untimed && selected?.kind === 'Defrosting' && timeInCheck && !prefill?.startReadingId && (
+        {outStages.length > 0 && (
           <div className="space-y-2 rounded-md border border-border p-3">
-            <p className="text-sm font-medium">Time out (optional)</p>
-            <p className="text-xs text-ink-muted">Leave empty while it is still defrosting: it shows as defrosting with the time so far, and you record the time out when it is done.</p>
-            <Field label="Time out (date and time)"><Input type="datetime-local" max={nowLocal()} value={outAt} onChange={(e) => setOutAt(e.target.value)} /></Field>
-            {outAt && <Field label="Core temperature at the time out (C)"><SignedNumberInput required value={outTemp} onChange={setOutTemp} /></Field>}
+            <p className="text-sm font-medium">{outStages.length > 1 ? 'Time outs (optional)' : 'Time out (optional)'}</p>
+            <p className="text-xs text-ink-muted">{selected?.kind === 'Cooling' ? 'Leave empty while it is still cooling: you record each step from the open entry when it is done. Fill them in only if they are already done.' : 'Leave empty while it is still defrosting: it shows as defrosting with the time so far, and you record the time out when it is done.'}</p>
+            {outStages.map((c, i) => {
+              const ready = i === 0 || (!!outs[outStages[i - 1].id]?.at && (outs[outStages[i - 1].id]?.temp ?? '') !== '')
+              const out = outs[c.id]
+              const many = outStages.length > 1
+              return (
+                <div key={c.id} className="space-y-2">
+                  {many && <p className="text-sm font-medium">{c.stage}{c.min_value != null || c.max_value != null ? ` (${c.min_value ?? ''} to ${c.max_value ?? ''} ${c.unit ?? '°C'})` : ''}</p>}
+                  <Field label={many ? `${c.stage}: time (date and time)` : 'Time out (date and time)'}>
+                    <DateInput withTime max={nowLocal()} disabled={!ready} value={out?.at ?? ''} onChange={(v) => setOut(c.id, { at: v })} />
+                  </Field>
+                  {out?.at && <Field label={many ? `${c.stage}: core temperature (C)` : 'Core temperature at the time out (C)'}><SignedNumberInput required value={out.temp} onChange={(v) => setOut(c.id, { temp: v })} /></Field>}
+                </div>
+              )
+            })}
           </div>
         )}
         {timeInCheck && !untimed && !prefill?.startReadingId && (
@@ -384,8 +409,12 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
             </Select>
           </Field>
         )}
+        {nextStep && (
+          <p className="rounded-lg bg-surface-muted px-3 py-2 text-xs text-ink-muted">Next step: after this, record &quot;{nextStep.stage}&quot;{nextStep.min_value != null || nextStep.max_value != null ? ` (${nextStep.min_value ?? ''} to ${nextStep.max_value ?? ''} ${nextStep.unit ?? '°C'})` : ''}{nextStep.max_open_minutes ? ` within ${nextStep.max_open_minutes >= 60 && nextStep.max_open_minutes % 60 === 0 ? `${nextStep.max_open_minutes / 60} hour${nextStep.max_open_minutes === 60 ? '' : 's'}` : `${nextStep.max_open_minutes} minutes`}` : ''}. This entry stays open on the Monitoring page until you do, and is flagged if it is late.</p>
+        )}
         {needsLots && (
-          <Field label="Food lot or lots, or type what it is">
+          <div role="group" aria-labelledby="lots-label" className="space-y-1.5 text-sm font-medium">{/* a div, not a Field: a label around the picker hands taps on its list to the first control inside it, which loses the tap on a phone */}
+            <span id="lots-label">Food lot or lots, or type what it is</span>
             <LotPicker value={lots} onChange={setLots} allowCustom={{ value: reference, onChange: setReference }} />
             {picksBatch && batches.length > 0 && (
               <div className="mt-2 space-y-1">
@@ -413,7 +442,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
                       <button type="button" aria-pressed={chosenCooked?.id === c.id} onClick={() => { setLots([]); setReference(c.reference); setCookedFrom(c.id) }}
                         className={`flex flex-wrap items-center gap-1.5 rounded-full border px-3 py-1 text-sm ${chosenCooked?.id === c.id ? 'border-brand bg-brand-soft font-medium text-brand' : 'border-border bg-surface hover:bg-surface-muted'}`}>
                         {c.reference}
-                        <span className="text-xs text-ink-muted">{c.value} {c.unit ?? '°C'}, {new Date(c.recorded_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                        <span className="text-xs text-ink-muted">{c.value} {c.unit ?? '°C'}, {cookedWhen(c.recorded_at)}</span>
                         {c.cooling_started && <Badge tone="warn">Cooling started</Badge>}
                       </button>
                     </li>
@@ -427,7 +456,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
               </p>
             )}
             {selected?.kind === 'Cooling' && <p className="mt-1 text-xs text-ink-muted">A name you type gets today&apos;s date and a number added, for example &quot;Chicken curry · 3 Dec 2026 · #1&quot;, so two batches of the same dish are never mixed up.</p>}
-          </Field>
+          </div>
         )}
       </div>
       {anyFail && (

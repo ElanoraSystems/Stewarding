@@ -82,6 +82,7 @@ describe('LotPicker', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Use "house sauce" as typed' }))
     expect(screen.getByTestId('name').textContent).toBe('house sauce')
     expect(screen.getByRole('list', { name: 'Typed name' })).toHaveTextContent('house sauce')
+    expect((box as HTMLInputElement).value).toBe('house sauce')  // not cleared: a phone keyboard that is still correcting the word cannot undo it
     fireEvent.change(box, { target: { value: 'chicken' } })
     fireEvent.click(await screen.findByRole('button', { name: /POU-260302-01/ }))
     expect(screen.getByTestId('name').textContent).toBe('')

@@ -172,8 +172,11 @@ export function SplitLotForm({ onSaved, initialLot }: { onSaved: () => void; ini
           return (
             <div key={i} className="space-y-3 rounded-lg border border-border p-3">
               <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-                <Field label="Portion name">
+                {/* a div with a label only around the box: a label around the tappable names would hand taps on them to the box */}
+                <div className="space-y-1.5 text-sm font-medium">
+                  <label className="block space-y-1.5">Portion name
                   <Input required maxLength={100} placeholder="Pick a name or type a new one" value={p.name} onChange={(e) => patch(i, { name: e.target.value })} />
+                  </label>
                   {/* tappable names instead of a browser datalist, which phones do not let people pick from reliably */}
                   {suggested.filter((n) => n.name.toLowerCase() !== p.name.trim().toLowerCase() && n.name.toLowerCase().includes(p.name.trim().toLowerCase())).slice(0, 8).length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-2" aria-label="Portion names">
@@ -182,7 +185,7 @@ export function SplitLotForm({ onSaved, initialLot }: { onSaved: () => void; ini
                       ))}
                     </div>
                   )}
-                </Field>
+                </div>
                 <Field label="Stored as">
                   <Select value={storedAs(p)} onChange={(e) => patch(i, { condition: e.target.value })}>
                     {thawed ? <><option value="thawed">Defrosted</option><option value="frozen">Frozen again (flagged as possibly refrozen)</option></> : RECEIVED_CONDITIONS.map(([key, text]) => <option key={key} value={key}>{text}</option>)}

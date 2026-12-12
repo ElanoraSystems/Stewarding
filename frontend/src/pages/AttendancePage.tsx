@@ -6,6 +6,7 @@ import { SectionTabs } from '@/components/SectionTabs'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
 import { Pagination } from '@/components/ui/pagination'
@@ -254,7 +255,7 @@ export function AttendancePage() {
               ? <Field label="Shift worked"><Select value={shiftId} onChange={(e) => setShiftId(e.target.value)}><option value="">No shift</option>{(shifts ?? []).filter((s) => s.kind === 'work' && s.active).map((s) => <option key={s.id} value={s.id}>{s.name} ({s.start_time.slice(0, 5)} to {s.end_time.slice(0, 5)})</option>)}</Select></Field>
               : field === 'day_off'
               ? <p className="text-sm text-ink-muted">The check-in and check-out are removed and the day is recorded as a day off. They stay in the audit log with your reason.</p>
-              : <Field label="New time (your local time)"><Input required type="datetime-local" value={value} onChange={(e) => setValue(e.target.value)} /></Field>}
+              : <Field label="New time (your local time)"><DateInput withTime required value={value} onChange={setValue} /></Field>}
             <Field label="Reason"><Input required minLength={5} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
           </form>
         )}
