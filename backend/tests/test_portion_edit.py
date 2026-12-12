@@ -695,3 +695,35 @@ def test_a_weight_can_be_cut_into_packs_when_issuing_and_a_plain_weight_stays_on
     assert cut["pack_count"] == 3 and cut["qty"] == 600 and cut["pack_description"] == "200 g"
     plain = client.post(issue, headers=cook, json={"location_id": bq, "qty": 100}).json()
     assert plain["pack_count"] == 1
+
+def frozen_packs(client, cook, lot, count, size=200):
+    return client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(condition="frozen", size=size, unit="g", count=count)]}).json()["lots"][0]
+
+
+def test_defrosting_by_the_number_of_packs_keeps_the_pack_count_and_leaves_the_rest_frozen(client, login, db, clock):
+    m, sup, cook, lot, _ = setup(client, login, db)
+    frozen = frozen_packs(client, cook, lot, 5)
+    thaw = f"{LOTS}/{frozen['id']}/thaw"
+    assert client.post(thaw, headers=cook, json={"temp_c": -20, "packs": 9}).status_code == 409  # only 5 packs there
+    got = client.post(thaw, headers=cook, json={"temp_c": -20, "packs": 2})
+    assert got.status_code == 200, got.text
+    out = got.json()
+    assert out["partial"] and out["packs"] == 2 and out["pack_count"] == 2 and out["qty"] == 400 and out["condition"] == "thawed"
+    left = client.get(f"{LOTS}/{frozen['id']}", headers=cook).json()["balance"]["left"]
+    assert left == 600  # three packs are still frozen under the original label
+    labels = client.get(f"{LOTS}/labels", params={"ids": out["id"], "style": "pack"}, headers=cook)
+    assert labels.status_code == 200
+    rest = client.post(thaw, headers=cook, json={"temp_c": -20, "packs": 3})  # the three left, which is all of it
+    assert rest.status_code == 200 and rest.json()["partial"] is False and rest.json()["packs"] == 5
+
+
+def test_a_weight_can_be_split_into_packs_when_defrosting_and_a_whole_container_can_be_cut_into_packs(client, login, db, clock):
+    m, sup, cook, lot, _ = setup(client, login, db)
+    tub = frozen_packs(client, cook, lot, 1, size=1000)
+    got = client.post(f"{LOTS}/{tub['id']}/thaw", headers=cook, json={"temp_c": -20, "qty": 600, "packs": 3}).json()
+    assert got["partial"] and got["pack_count"] == 3 and got["qty"] == 600 and got["pack_description"].startswith("200")
+    whole = frozen_packs(client, cook, lot, 1, size=1000)
+    all_of_it = client.post(f"{LOTS}/{whole['id']}/thaw", headers=cook, json={"temp_c": -20, "qty": 1000, "packs": 4}).json()
+    assert all_of_it["partial"] is False and all_of_it["pack_count"] == 4 and all_of_it["id"] == whole["id"]
+    plain = frozen_packs(client, cook, lot, 1, size=500)  # a container with no packs: by packs alone is refused
+    assert client.post(f"{LOTS}/{plain['id']}/thaw", headers=cook, json={"temp_c": -20, "packs": 2}).status_code == 409

@@ -57,13 +57,41 @@ describe('defrosting', () => {
   it('asks how much is being defrosted and sends the amount when it is part of the lot', async () => {
     const user = userEvent.setup()
     render(<ThawModal lot={lot} limits={limits} left={12} unit="kg" onClose={() => {}} onDone={() => {}} />)
-    const boxes = screen.getAllByRole('textbox')
-    await user.clear(boxes[0])
-    await user.type(boxes[0], '6')
-    await user.type(boxes[1], '-20')
+    const amount = screen.getByLabelText(/How much are you defrosting/)
+    await user.clear(amount)
+    await user.type(amount, '6')
+    await user.type(screen.getByLabelText(/Temperature going in/), '-20')
     await user.selectOptions(screen.getByLabelText('Method of defrosting'), 'chiller')
     await user.click(screen.getByRole('button', { name: 'Start defrosting' }))
     expect(mocks.api).toHaveBeenCalledWith('/lots/5/thaw', { method: 'POST', body: { temp_c: -20, method: 'chiller', qty: 6 } })
+  })
+
+  it('a lot counted in packs is defrosted by the number of packs, and the rest stays frozen', async () => {
+    const user = userEvent.setup()
+    const packed = { ...lot, qty: 1000, unit: 'g', pack_count: 5 } as unknown as Lot
+    render(<ThawModal lot={packed} limits={limits} left={1000} unit="g" onClose={() => {}} onDone={() => {}} />)
+    const packs = screen.getByLabelText(/How many packs\?/)
+    await user.clear(packs)
+    await user.type(packs, '2')
+    expect(screen.getByText(/stays frozen under its original label/)).toBeTruthy()
+    await user.type(screen.getByLabelText(/Temperature going in/), '-20')
+    await user.selectOptions(screen.getByLabelText('Method of defrosting'), 'chiller')
+    await user.click(screen.getByRole('button', { name: 'Start defrosting' }))
+    expect(mocks.api).toHaveBeenCalledWith('/lots/5/thaw', { method: 'POST', body: { temp_c: -20, method: 'chiller', packs: 2 } })
+  })
+
+  it('a weight can be cut into packs, with a label for each pack', async () => {
+    const user = userEvent.setup()
+    render(<ThawModal lot={{ ...lot, qty: 1000, unit: 'g', pack_count: 1 } as unknown as Lot} limits={limits} left={1000} unit="g" onClose={() => {}} onDone={() => {}} />)
+    const amount = screen.getByLabelText(/How much are you defrosting/)
+    await user.clear(amount)
+    await user.type(amount, '600')
+    await user.type(screen.getByLabelText(/Cut into packs/), '3')
+    expect(screen.getByText(/3 packs of 200 g/)).toBeTruthy()
+    await user.type(screen.getByLabelText(/Temperature going in/), '-20')
+    await user.selectOptions(screen.getByLabelText('Method of defrosting'), 'chiller')
+    await user.click(screen.getByRole('button', { name: 'Start defrosting' }))
+    expect(mocks.api).toHaveBeenCalledWith('/lots/5/thaw', { method: 'POST', body: { temp_c: -20, method: 'chiller', qty: 600, packs: 3 } })
   })
 
   it('can enter an earlier time in and an already finished time out with its core temperature', async () => {

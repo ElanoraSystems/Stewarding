@@ -38,24 +38,35 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
   const [core, setCore] = useState('')
   const [method, setMethod] = useState('')  // how it is defrosted, chosen every time
   const [methodOther, setMethodOther] = useState('')
-  const [labelFor, setLabelFor] = useState<{ id: number; code: string } | null>(null)  // after saving: the new label to print, so the old frozen one is replaced
+  const [labelFor, setLabelFor] = useState<{ id: number; code: string; packs: number } | null>(null)  // after saving: the new label to print, so the old frozen one is replaced
   const nowLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)
   const measured = left != null && left > 0 && !!unit
+  const packSize = lot.pack_count && lot.pack_count > 1 && lot.qty ? lot.qty / lot.pack_count : null  // a lot counted in packs: the weight of one
+  const packsLeft = measured && packSize ? Math.floor(left! / packSize + 1e-6) : 0
+  const [by, setBy] = useState<'packs' | 'weight'>(packSize && packsLeft > 0 ? 'packs' : 'weight')
+  const [packsText, setPacksText] = useState(String(packsLeft))
+  const [splitText, setSplitText] = useState('')  // by weight: cut what is taken into this many packs
+  const packsMode = by === 'packs' && !!packSize && packsLeft > 0
+  const nPacks = Number(packsText)
   const [amount, setAmount] = useState(measured ? String(left) : '')
-  const qty = Number(amount)
-  const badAmount = measured && (!Number.isFinite(qty) || qty <= 0 || qty > left!)
-  const partial = measured && !badAmount && qty < left!
+  const qty = packsMode ? Math.round(nPacks * packSize! * 1000) / 1000 : Number(amount)
+  const split = Number(splitText)
+  const badSplit = !packsMode && splitText !== '' && (!Number.isInteger(split) || split < 1 || split > 1000)
+  const badAmount = measured && (packsMode ? !Number.isInteger(nPacks) || nPacks < 1 || nPacks > packsLeft : !Number.isFinite(qty) || qty <= 0 || qty > left!)
+  const partial = measured && !badAmount && qty < left! - 1e-9
+  const packsOut = packsMode ? (partial ? nPacks : packsLeft) : split > 1 ? split : 0  // how many packs the defrosted food is in, 0 for one container
   const value = Number(temp)
   const outside = temp !== '' && Number.isFinite(value) && (value < limits.in_min || value > limits.in_max)
 
   async function save(event: FormEvent) {
     event.preventDefault()
     let note = ''
-    let made: { id: number; code: string } = { id: lot.id, code: lot.code }
+    let made: { id: number; code: string; packs: number } = { id: lot.id, code: lot.code, packs: 0 }
     const ok = await run(async () => {
-      const got = (await api<{ id: number; code: string; monitoring?: { note: string } | null }>(`/lots/${lot.id}/thaw`, { method: 'POST', body: { temp_c: value, method, ...(method === 'other' ? { method_other: methodOther.trim() } : {}), ...(partial ? { qty } : {}), ...(startedAt && changed ? { started_at: new Date(startedAt).toISOString() } : {}), ...(finishedAt ? { finished_at: new Date(finishedAt).toISOString(), core_temp_c: Number(core) } : {}) } }))
+      const got = (await api<{ id: number; code: string; packs?: number; monitoring?: { note: string } | null }>(`/lots/${lot.id}/thaw`, { method: 'POST', body: { temp_c: value, method, ...(method === 'other' ? { method_other: methodOther.trim() } : {}), ...(packsMode ? (partial ? { packs: nPacks } : {}) : { ...(partial || split > 1 ? { qty: partial ? qty : left } : {}), ...(split > 1 ? { packs: split } : {}) }), ...(startedAt && changed ? { started_at: new Date(startedAt).toISOString() } : {}), ...(finishedAt ? { finished_at: new Date(finishedAt).toISOString(), core_temp_c: Number(core) } : {}) } }))
       note = got?.monitoring?.note ?? ''
-      if (got?.id) made = { id: got.id, code: got.code }
+      const whole = !partial && measured && left! < (lot.qty ?? 0) - 1e-9  // some of it went earlier: the pack numbers would not match
+      if (got?.id) made = { id: got.id, code: got.code, packs: whole ? 0 : (got.packs ?? 0) > 1 ? got.packs! : 0 }
     }, partial ? 'Defrosted part split off as its own lot: print its label' : 'Lot defrosted: reprint its label')
     if (ok) {
       toast('ok', `${note ? `${note}. ` : ''}Press "Defrosting finished" on the lot when it is fully defrosted`)
@@ -69,7 +80,7 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
       <Modal open onClose={onClose} size="md" title={`Print the new label for ${labelFor.code}`}
         description="The food is now defrosted with a new use-by. Print this label and take the old frozen label off."
         footer={<Button type="button" onClick={onClose}>Done</Button>}>
-        <LabelActions ids={[labelFor.id]} />
+        <LabelActions ids={[labelFor.id]} packs={labelFor.packs} />
       </Modal>
     )
   }
@@ -77,15 +88,34 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
   return (
     <Modal open onClose={onClose} size="md" title={`Start defrosting ${lot.code}`}
       description="Record the temperature as defrosting starts. The defrosted use-by counts from the time in. Portions frozen again afterwards are flagged as possibly refrozen."
-      footer={<><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" form="thaw-form" disabled={temp === '' || !Number.isFinite(value) || badAmount || method === '' || (method === 'other' && methodOther.trim() === '') || (finishedAt !== '' && (core === '' || !Number.isFinite(Number(core))))}>Start defrosting</Button></>}>
+      footer={<><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" form="thaw-form" disabled={temp === '' || !Number.isFinite(value) || badAmount || badSplit || method === '' || (method === 'other' && methodOther.trim() === '') || (finishedAt !== '' && (core === '' || !Number.isFinite(Number(core))))}>Start defrosting</Button></>}>
       <form id="thaw-form" onSubmit={save} className="space-y-3">
-        {measured && (
+        {measured && packSize && packsLeft > 0 && (
+          <div className="flex gap-1 rounded-lg border border-border p-1" role="group" aria-label="Defrost by">
+            {([['packs', 'By number of packs'], ['weight', 'By weight']] as const).map(([key, text]) => (
+              <button key={key} type="button" aria-pressed={by === key} onClick={() => setBy(key)} className={`min-h-9 flex-1 rounded-md px-3 text-sm font-medium ${by === key ? 'bg-brand text-brand-ink' : 'text-ink-muted hover:text-ink'}`}>{text}</button>
+            ))}
+          </div>
+        )}
+        {measured && packsMode && (
+          <Field label={`How many packs? ${packsLeft} left, ${Math.round(packSize! * 1000) / 1000} ${unit} each`}>
+            <input className="h-10 w-full rounded-md border border-border bg-surface px-3 text-sm" inputMode="numeric" value={packsText} onChange={(e) => setPacksText(e.target.value)} required />
+          </Field>
+        )}
+        {measured && !packsMode && (
           <Field label={`How much are you defrosting? (${unit}), ${left} ${unit} left`}>
             <input className="h-10 w-full rounded-md border border-border bg-surface px-3 text-sm" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required />
           </Field>
         )}
-        {badAmount && <p role="alert" className="text-sm text-danger">Enter an amount above 0 and up to {left} {unit}.</p>}
-        {partial && <p className="text-sm text-muted-foreground">{qty} {unit} is split off as its own defrosted lot. The other {Math.round((left! - qty) * 1000) / 1000} {unit} stays frozen.</p>}
+        {measured && !packsMode && (
+          <Field label="Cut into packs (optional): how many packs?">
+            <input className="h-10 w-full rounded-md border border-border bg-surface px-3 text-sm" inputMode="numeric" value={splitText} onChange={(e) => setSplitText(e.target.value)} placeholder="Leave empty for one container" />
+          </Field>
+        )}
+        {badAmount && <p role="alert" className="text-sm text-danger">{packsMode ? `Enter a whole number of packs from 1 to ${packsLeft}.` : `Enter an amount above 0 and up to ${left} ${unit}.`}</p>}
+        {badSplit && <p role="alert" className="text-sm text-danger">Enter a whole number of packs, or leave it empty.</p>}
+        {!badAmount && !badSplit && packsOut > 1 && <p className="text-sm text-muted-foreground">{packsMode ? `${nPacks} pack${nPacks === 1 ? '' : 's'}` : `${packsOut} packs of ${Math.round((qty / packsOut) * 1000) / 1000} ${unit}`}{packsMode ? ` (${qty} ${unit})` : ''} will be defrosted{partial ? ' as their own lot' : ''}, with a label for each pack.</p>}
+        {partial && <p className="text-sm text-muted-foreground">{qty} {unit} is split off as its own defrosted lot. The other {Math.round((left! - qty) * 1000) / 1000} {unit} stays frozen under its original label.</p>}
         <Field label={`Temperature going in (C), frozen is ${limits.in_min} to ${limits.in_max}`}>
           <SignedNumberInput value={temp} onChange={setTemp} required />
         </Field>
