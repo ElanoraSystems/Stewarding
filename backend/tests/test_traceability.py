@@ -194,6 +194,25 @@ def test_search_and_scanning_find_a_lot_by_code_and_say_when_it_may_not_be_used(
     assert client.get(f"{LOTS}/by-code/NOPE-1", headers=chef).status_code == 404
 
 
+def test_a_scanned_label_card_is_open_to_any_signed_in_person_and_shows_no_lot_system(client, login, db, clock):
+    m, sup = login(MGR), login(SUP)
+    item = food(client, m, "Salmon fillet", "seafood")
+    lot = receive(client, sup, db, item, expiry_on="2026-03-03").json()
+    outsider = login(SUP_RB)                                             # no access to this lot's place or to the lot system
+    assert client.get(f"{LOTS}/{lot['id']}", headers=outsider).status_code == 403
+    assert client.get(f"{LOTS}/by-code/{lot['code']}", headers=outsider).status_code == 403
+    card = client.get(f"{LOTS}/card/{lot['code'].lower()}", headers=outsider)
+    assert card.status_code == 200, card.text
+    body = card.json()
+    assert body["code"] == lot["code"] and body["item"] == "Salmon fillet" and body["blocked"] is None
+    assert [x["code"] for x in body["journey"]] == [lot["code"]]
+    assert not {"id", "qty", "created_by_name", "supplier_lot", "temp_c", "events", "note"} & set(body)  # nothing from the lot system itself
+    clock.advance(days=3)
+    assert "past its use-by" in client.get(f"{LOTS}/card/{lot['code']}", headers=outsider).json()["blocked"]
+    assert client.get(f"{LOTS}/card/NOPE-1", headers=outsider).status_code == 404
+    assert client.get(f"{LOTS}/card/{lot['code']}").status_code == 401
+
+
 def test_labels_show_the_facts_and_come_as_pdf_or_zpl(client, login, db, clock):
     m, sup = login(MGR), login(SUP)
     item = food(client, m)

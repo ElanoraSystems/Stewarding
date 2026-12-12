@@ -47,7 +47,7 @@ export interface Schedule {
 }
 
 interface CookedItem { id: number; reference: string; value: number; unit: string | null; passed: boolean; point: string; recorded_at: string; cooling_started: boolean }
-interface Batch { label: string; point: string; location_id: number; cooked_at: string; cooled: boolean; reheated: boolean }
+interface Batch { label: string; reading_id?: number; point: string; location_id: number; cooked_at: string; cooled: boolean; reheated: boolean }
 
 export interface EquipmentItem {
   id: number
@@ -194,6 +194,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
   const picksCooked = needsLots && !!selected && selected.kind === 'Cooling'  // a dish going into the cooling log is chosen from what was cooked today, so the two records stay joined
   const cookedList = useApi<CookedItem[]>(picksCooked && selected ? `/monitoring/cooked${qs({ location_id: selected.location_id, days: 2 })}` : null).data
   const cookedItems = Array.isArray(cookedList) ? cookedList : []
+  const chosenBatch = batches.find((b) => b.reading_id === cookedFrom && lots.length === 0 && b.label === reference)  // the cooling record a tapped batch comes from; typing something else drops the link
   const chosenCooked = cookedItems.find((c) => c.id === cookedFrom && lots.length === 0 && c.reference === reference)  // typing something else afterwards drops the link
   const unmatched = picksBatch && Array.isArray(cooked) && lots.length === 0 && reference.trim() !== '' && !batches.some((b) => b.label.toLowerCase() === reference.trim().toLowerCase())  // a typed name that is no cooled batch: its history cannot follow it
   const inDate = (p: { status: string }) => p.status === 'ok' || p.status === 'due_soon'
@@ -239,7 +240,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
       const evidence = file ? await uploadFile(file) : null
       const where = me?.geofence_monitoring ? await currentPosition() : {}  // logs are made inside the organization's work area, so the server needs the position
       const common = { ...where, comment: comment || null, evidence_path: evidence, corrective_action: action || null, reference: reference || null, food_type: foods ? foodType : null, lot_ids: lots.map((l) => l.id), ...(doneAt && doneAtChanged && untimed ? { recorded_at: new Date(doneAt).toISOString() } : {}) }
-      const body = { equipment_id: Number(equipmentId), start_reading_id: prefill?.startReadingId ?? null, cooked_from_id: chosenCooked?.id ?? null, probe_id: chosenProbe?.id ?? null }
+      const body = { equipment_id: Number(equipmentId), start_reading_id: prefill?.startReadingId ?? null, cooked_from_id: chosenCooked?.id ?? chosenBatch?.reading_id ?? null, probe_id: chosenProbe?.id ?? null }
       if (prefill?.retestOf) {
         await api('/monitoring/readings', { body: { equipment_id: Number(equipmentId), schedule_id: Number(scheduleId), ...answerOf(schedule, values[Number(scheduleId)]), retest_of_id: prefill.retestOf, probe_id: chosenProbe?.id ?? null, ...common } })
       } else {
@@ -428,7 +429,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
                 <ul className="flex flex-wrap gap-2" aria-label="Cooked in the kitchen">
                   {batches.map((b) => (
                     <li key={b.label}>
-                      <button type="button" aria-pressed={reference === b.label} onClick={() => { setLots([]); setReference(b.label) }}
+                      <button type="button" aria-pressed={reference === b.label} onClick={() => { setLots([]); setReference(b.label); setCookedFrom(b.reading_id ?? null) }}
                         className={`flex flex-wrap items-center gap-1.5 rounded-full border px-3 py-1 text-sm ${reference === b.label ? 'border-brand bg-brand-soft font-medium text-brand' : 'border-border bg-surface hover:bg-surface-muted'}`}>
                         {b.label}
                         {!b.cooled && <Badge tone="warn">Still cooling</Badge>}

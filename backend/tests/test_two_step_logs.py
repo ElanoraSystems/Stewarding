@@ -316,16 +316,68 @@ def test_a_cooling_time_in_can_come_from_a_cooking_record_and_keeps_the_link(cli
     assert cook.status_code == 201, cook.json()
     cook = cook.json()[0]
     pick = client.get("/api/monitoring/cooked", headers=m).json()
-    assert [(x["id"], x["reference"], x["cooling_started"]) for x in pick] == [(cook["id"], "Chicken curry", False)]
+    assert cook["reference"] == "Chicken curry · 2 Mar 2026 · #1"  # named with the day it was cooked and a number from the first step
+    assert [(x["id"], x["reference"], x["cooling_started"]) for x in pick] == [(cook["id"], "Chicken curry · 2 Mar 2026 · #1", False)]
     time_in = checks(cooling, "start")
     bad = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": cooling["id"], "cooked_from_id": 99999, "readings": [{"schedule_id": c["id"], "value": 70} for c in time_in]})
     assert bad.status_code == 400 and "Cooking log" in bad.json()["detail"]
     made = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": cooling["id"], "cooked_from_id": cook["id"], "readings": [{"schedule_id": c["id"], "value": 70} for c in time_in]})
     assert made.status_code == 201
     first = made.json()[0]
-    assert first["reference"].startswith("Chicken curry · ") and first["cooked_from_id"] == cook["id"]
-    assert first["cooked_from"]["value"] == 80 and first["cooked_from"]["reference"] == "Chicken curry"
+    assert first["reference"] == cook["reference"] and first["cooked_from_id"] == cook["id"]  # the same label, not a new one
+    assert first["cooked_from"]["value"] == 80 and first["cooked_from"]["reference"] == cook["reference"] and first["cooked_from"]["kind"] == "Cooking"
     assert client.get("/api/monitoring/cooked", headers=m).json()[0]["cooling_started"] is True
     assert [b["label"] for b in client.get("/api/monitoring/batches", headers=m).json()] == [first["reference"]]  # reheating picks the same label
     wrong = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": reheat["id"], "cooked_from_id": cook["id"], "readings": [{"schedule_id": c["id"], "value": 5, "reference": "x"} for c in checks(reheat, "start")]})
     assert wrong.status_code == 400
+
+
+def cook_it(client, m, cooking, name, value=80, which=0):
+    made = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": cooking["id"], "readings": [
+        {"schedule_id": cooking["schedules"][which]["id"], "value": value, "reference": name, "food_type": "Poultry"}]})
+    assert made.status_code == 201, made.text
+    return made.json()[0]
+
+
+def test_a_dish_is_named_with_the_day_and_a_number_at_cooking_and_cooling_keeps_the_cooking_day(client, login, db, clock):
+    m = login(MGR)
+    clock.set(2026, 3, 2, 14, 30)  # lunch cooking check open
+    cooking, cooling = make(client, m, db, "cooking"), make(client, m, db, "cooling")
+    first = cook_it(client, m, cooking, "Tomato sauce")
+    second = cook_it(client, m, cooking, "tomato sauce", 82, which=1)  # the dinner check, the same dish again
+    assert first["reference"] == "Tomato sauce · 2 Mar 2026 · #1" and second["reference"].endswith("#2")  # two batches the same day are told apart from the start
+    clock.set(2026, 3, 3, 1, 0)  # cooled after midnight, local time is the next day
+    time_in = [{"schedule_id": c["id"], "value": 70} for c in checks(cooling, "start")]
+    cooled = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": cooling["id"], "cooked_from_id": first["id"], "readings": time_in}).json()[0]
+    assert cooled["reference"] == "Tomato sauce · 2 Mar 2026 · #1"  # the day it was cooked, not the day it was cooled
+
+
+def test_reheating_and_defrosting_join_the_cooled_batch_by_a_link_and_the_trace_lists_every_step(client, login, db, clock):
+    m = login(MGR)
+    clock.set(2026, 3, 2, 8, 30)
+    cooking, cooling, reheat, defrost = (make(client, m, db, k) for k in ("cooking", "cooling", "reheating", "defrosting"))
+    cook = cook_it(client, m, cooking, "Tomato sauce")
+    start = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": cooling["id"], "cooked_from_id": cook["id"], "readings": [{"schedule_id": c["id"], "value": 70} for c in checks(cooling, "start")]}).json()[0]
+    clock.advance(minutes=90)
+    assert finish(client, m, cooling, start["id"]).status_code == 201
+    label = start["reference"]
+    batch = client.get("/api/monitoring/batches", headers=m).json()[0]
+    assert batch["reading_id"] == start["id"]
+    clock.advance(hours=24)
+    linked = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": reheat["id"], "cooked_from_id": batch["reading_id"], "readings": [{"schedule_id": c["id"], "value": 4, "reference": label} for c in checks(reheat, "start")]})
+    assert linked.status_code == 201, linked.text
+    assert linked.json()[0]["cooked_from_id"] == start["id"] and linked.json()[0]["cooked_from"]["kind"] == "Cooling"
+    clock.advance(minutes=30)
+    hot = [{"schedule_id": c["id"], "value": 80} for c in checks(reheat, "finish")]
+    assert client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": reheat["id"], "start_reading_id": linked.json()[0]["id"], "readings": hot}).status_code == 201
+    clock.advance(hours=3)
+    typed = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": reheat["id"], "readings": [{"schedule_id": c["id"], "value": 4, "reference": label.upper()} for c in checks(reheat, "start")]}).json()[0]
+    assert typed["cooked_from_id"] == start["id"]  # a typed name that is exactly the batch joins it too
+    wrong = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": reheat["id"], "cooked_from_id": cook["id"], "readings": [{"schedule_id": c["id"], "value": 4, "reference": "x"} for c in checks(reheat, "start")]})
+    assert wrong.status_code == 400 and "Cooling log" in wrong.json()["detail"]
+    trace = client.get("/api/monitoring/batch-trace", params={"label": label, "location_id": cooling["location_id"]}, headers=m).json()
+    order = [(x["kind"], x["phase"]) for x in trace["steps"]]
+    assert [a for i, a in enumerate(order) if i == 0 or a != order[i - 1]] == [("Cooking", None), ("Cooling", "start"), ("Cooling", "finish"), ("Reheating", "start"), ("Reheating", "finish"), ("Reheating", "start")]
+    assert trace["summary"]["cooked"] and trace["summary"]["cooled"] and trace["summary"]["reheated"] == 2 and trace["summary"]["failed"] == 0
+    assert all(x["recorded_by_name"] for x in trace["steps"])
+    assert client.get("/api/monitoring/batch-trace", params={"label": "nothing", "location_id": cooling["location_id"]}, headers=m).json()["steps"] == []
