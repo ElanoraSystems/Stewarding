@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { SignedNumberInput } from '@/components/ui/signed-number-input'
 import { Input } from '@/components/ui/input'
 import { LotPicker, type LotChoice } from '@/components/LotPicker'
@@ -376,7 +377,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
         )}
         {untimed && (
           <Field label={prefill?.startReadingId ? 'Time out (date and time)' : 'Time in (date and time)'}>
-            <Input type="datetime-local" required max={nowLocal()} value={doneAt} onChange={(e) => { setDoneAt(e.target.value); setDoneAtChanged(true) }} />
+            <DateInput withTime required max={nowLocal()} value={doneAt} onChange={(v) => { setDoneAt(v); setDoneAtChanged(true) }} />
             <p className="mt-1 text-xs text-ink-muted">Filled with now. Change it if it was done earlier, because it was busy.</p>
           </Field>
         )}
@@ -392,7 +393,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
                 <div key={c.id} className="space-y-2">
                   {many && <p className="text-sm font-medium">{c.stage}{c.min_value != null || c.max_value != null ? ` (${c.min_value ?? ''} to ${c.max_value ?? ''} ${c.unit ?? '°C'})` : ''}</p>}
                   <Field label={many ? `${c.stage}: time (date and time)` : 'Time out (date and time)'}>
-                    <Input type="datetime-local" max={nowLocal()} disabled={!ready} value={out?.at ?? ''} onChange={(e) => setOut(c.id, { at: e.target.value })} />
+                    <DateInput withTime max={nowLocal()} disabled={!ready} value={out?.at ?? ''} onChange={(v) => setOut(c.id, { at: v })} />
                   </Field>
                   {out?.at && <Field label={many ? `${c.stage}: core temperature (C)` : 'Core temperature at the time out (C)'}><SignedNumberInput required value={out.temp} onChange={(v) => setOut(c.id, { temp: v })} /></Field>}
                 </div>

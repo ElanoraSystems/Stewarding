@@ -76,9 +76,9 @@ describe('MonitoringRecordForm check choice', () => {
     expect(screen.queryByText('Ready after (when its time out is due)')).toBeNull()               // no running clock for defrosting
     expect(screen.queryByText('Check')).toBeNull()                                                 // the greyed check name is gone
     const timeField = screen.getByLabelText(/Time in \(date and time\)/) as HTMLInputElement
-    expect(timeField.value).not.toBe('')                                                              // filled with now
+    expect(timeField.value).toMatch(/^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}$/)                                       // filled with now, as dd/mm/yyyy
     await user.clear(timeField)
-    await user.type(timeField, '2026-03-02T08:00')
+    await user.type(timeField, '02/03/2026 08:00')
     await user.click(screen.getByRole('button', { name: 'Record check' }))
     const call = mocks.api.mock.calls.find((c) => String(c[0]).includes('/readings/batch')) as unknown as [string, { body: { readings: { recorded_at: string }[] } }]
     expect(call[1].body.readings[0].recorded_at).toContain('2026-03-02')
