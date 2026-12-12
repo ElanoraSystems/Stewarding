@@ -1,4 +1,4 @@
-"""The cooling log (60 °C or above, 10 °C within 2 hours, stored at 4 °C within 4 hours in all) and the hot-holding check."""
+"""The cooling log (60 °C or above, then 4 °C or below within 2.5 hours) and the hot-holding check."""
 from datetime import timedelta
 
 from sqlalchemy import select
@@ -30,13 +30,13 @@ def titles(db, kind="time_out_missing"):
     return db.scalars(select(Notification).where(Notification.kind == kind)).all()
 
 
-def test_the_cooling_template_is_a_critical_control_point_with_two_timed_stages(client, login, db, clock):
+def test_the_cooling_template_is_a_critical_control_point_with_one_time_in_and_one_time_out(client, login, db, clock):
     point = make(client, login(MGR), db, "cooling")
     assert point["control_level"] == "ccp"
-    start, first, second = (stage(point, n) for n in ("Time in", "Within 2 hours", "In storage within 4 hours"))
+    start, out = (stage(point, n) for n in ("Time in", "Cooled to 4 °C or below"))
     assert (float(start["min_value"]), start["phase"]) == (60.0, "start")
-    assert (float(first["max_value"]), first["max_open_minutes"], first["phase"]) == (10.0, 120, "finish")
-    assert (float(second["max_value"]), second["max_open_minutes"]) == (4.0, 240)
+    assert (float(out["min_value"]), float(out["max_value"]), out["max_open_minutes"], out["phase"]) == (-5.0, 4.0, 150, "finish")
+    assert [s["stage"] for s in point["schedules"]] == ["Time in", "Cooled to 4 °C or below"]
     assert start["trace_lots"] is True  # the item or batch is named by choosing its lot or typing what it is
     assert make(client, login(MGR), db, "hot_holding")["control_level"] == "ccp"
 
@@ -47,26 +47,23 @@ def test_the_item_name_is_required_for_a_time_in(client, login, db, clock):
     assert bare.status_code == 400
 
 
-def test_both_stages_met_in_order_closes_the_entry(client, login, db, clock):
+def test_the_time_out_at_4_degrees_closes_the_entry(client, login, db, clock):
     m = login(MGR)
     point = make(client, m, db, "cooling")
     start = go_in(client, m, point)
-    assert [p["stage"] for p in client.get("/api/monitoring/pending", headers=m).json()] == ["Within 2 hours"]
-    clock.advance(minutes=110)
-    assert check(client, m, point, "Within 2 hours", 8, start).json()[0]["passed"] is True
-    assert [p["stage"] for p in client.get("/api/monitoring/pending", headers=m).json()] == ["In storage within 4 hours"]  # still open for the second stage
-    clock.advance(minutes=100)
-    assert check(client, m, point, "In storage within 4 hours", 4, start).json()[0]["passed"] is True
+    assert [p["stage"] for p in client.get("/api/monitoring/pending", headers=m).json()] == ["Cooled to 4 °C or below"]
+    clock.advance(minutes=140)
+    assert check(client, m, point, "Cooled to 4 °C or below", 4, start).json()[0]["passed"] is True
     assert client.get("/api/monitoring/pending", headers=m).json() == []
     assert alerts.pending_time_outs(db, clock.now + timedelta(days=2)) == 0
 
 
-def test_the_second_stage_cannot_be_recorded_before_the_first(client, login, db, clock):
+def test_a_time_out_above_4_degrees_fails(client, login, db, clock):
     m = login(MGR)
     point = make(client, m, db, "cooling")
     start = go_in(client, m, point)
-    skipped = check(client, m, point, "In storage within 4 hours", 4, start)
-    assert skipped.status_code == 409 and "Within 2 hours" in skipped.json()["detail"]
+    clock.advance(minutes=100)
+    assert check(client, m, point, "Cooled to 4 °C or below", 6, start).json()[0]["passed"] is False
 
 
 def test_a_stage_over_its_limit_fails_with_a_corrective_action(client, login, db, clock):
@@ -74,7 +71,7 @@ def test_a_stage_over_its_limit_fails_with_a_corrective_action(client, login, db
     point = make(client, m, db, "cooling")
     start = go_in(client, m, point)
     clock.advance(minutes=100)
-    late = check(client, m, point, "Within 2 hours", 30, start).json()[0]
+    late = check(client, m, point, "Cooled to 4 °C or below", 30, start).json()[0]
     assert late["passed"] is False and late["corrective_action"]["status"] == "action_required"
     assert titles(db, "monitoring_failed")
 
@@ -89,7 +86,7 @@ def test_cooling_has_no_running_clock_so_late_entries_raise_no_missed_time_alert
     entry = client.get("/api/monitoring/pending", headers=m).json()[0]
     assert entry["limit_minutes"] is None and entry["minutes_left"] is None
     clock.advance(hours=5)
-    assert check(client, m, point, "Within 2 hours", 8, start).status_code == 201  # a late entry is accepted, and the stage order still holds
+    assert check(client, m, point, "Cooled to 4 °C or below", 3, start).status_code == 201  # a late entry is accepted, and the stage order still holds
 
 
 def test_hot_holding_is_63_degrees_every_two_hours_and_a_missed_check_is_critical(client, login, db, clock):
@@ -118,7 +115,7 @@ def test_a_dish_typed_at_time_in_gets_the_day_and_a_number_and_the_same_dish_aga
     first = go_in_typed(client, m, point, "Chicken curry")
     assert first.status_code == 201 and first.json()[0]["reference"] == "Chicken curry · 2 Mar 2026 · #1"
     start = first.json()[0]["id"]
-    assert check(client, m, point, "Within 2 hours", 8, start).json()[0]["reference"] == "Chicken curry · 2 Mar 2026 · #1"  # the later stages carry it
+    assert check(client, m, point, "Cooled to 4 °C or below", 3, start).json()[0]["reference"] == "Chicken curry · 2 Mar 2026 · #1"  # the later stages carry it
     other = make(client, m, db, "cooling", "BQ")
     assert go_in_typed(client, m, other, "chicken CURRY").json()[0]["reference"].endswith("#1")  # another outlet counts for itself
     second = go_in_typed(client, m, point, "Chicken curry", 71)
@@ -143,9 +140,7 @@ def test_batches_in_storage_are_listed_for_reheating_and_marked_when_reheated(cl
     listed = client.get("/api/monitoring/batches", headers=m).json()
     assert [(b["label"], b["cooled"], b["reheated"]) for b in listed] == [("Tomato sauce · 2 Mar 2026 · #1", False, False)]
     clock.advance(minutes=100)
-    check(client, m, point, "Within 2 hours", 8, start)
-    clock.advance(minutes=60)
-    check(client, m, point, "In storage within 4 hours", 3, start)
+    check(client, m, point, "Cooled to 4 °C or below", 3, start)
     assert client.get("/api/monitoring/batches", headers=m).json()[0]["cooled"] is True
     reheat = make(client, m, db, "reheating")
     out = stage(reheat, "Out of refrigeration")
@@ -154,3 +149,35 @@ def test_batches_in_storage_are_listed_for_reheating_and_marked_when_reheated(cl
     clock.advance(days=6)
     assert client.get("/api/monitoring/batches", headers=m).json() == []  # past the five days
     assert len(client.get("/api/monitoring/batches?days=30", headers=m).json()) == 1
+
+
+def test_the_migration_moves_an_existing_cooling_point_to_one_time_out_and_keeps_its_old_stage_for_past_readings(client, login, db, clock):
+    import importlib.util, pathlib
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from app.models import EquipmentSchedule
+    m = login(MGR)
+    point = make(client, m, db, "cooling")
+    new = db.get(EquipmentSchedule, stage(point, "Cooled to 4 °C or below")["id"])
+    new.stage, new.max_value, new.max_open_minutes = "Within 2 hours", 10, 120               # a point made before the change: two stages at the old limits
+    db.add(EquipmentSchedule(equipment_id=point["id"], stage="In storage within 4 hours", parameter="Temperature", unit="°C", value_type="number", phase="finish", source="independent_probe",
+                             timing="checkpoint", min_value=-5, max_value=4, max_open_minutes=240, active=True))
+    db.commit()
+    custom = make(client, m, db, "cooling", "BQ")                                             # a point whose limit was changed by hand keeps it
+    edited = db.get(EquipmentSchedule, stage(custom, "Cooled to 4 °C or below")["id"])
+    edited.stage, edited.max_value, edited.max_open_minutes = "Within 2 hours", 8, 90
+    db.commit()
+    path = pathlib.Path(__file__).parent.parent / "alembic" / "versions" / "k0a4c8e2f6b3_cooling_one_time_out.py"
+    spec = importlib.util.spec_from_file_location("cooling_one_out", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    for _ in range(2):                                                                         # running it twice changes nothing more
+        with Operations.context(MigrationContext.configure(db.connection())):
+            module.upgrade()
+        db.commit()
+        db.expire_all()
+    rows = {s.stage: s for s in db.scalars(select(EquipmentSchedule).where(EquipmentSchedule.equipment_id == point["id"]))}
+    assert rows["Cooled to 4 °C or below"].max_open_minutes == 150 and float(rows["Cooled to 4 °C or below"].max_value) == 4
+    assert rows["In storage within 4 hours"].active is False                                   # switched off, not deleted
+    still = db.get(EquipmentSchedule, edited.id)
+    assert still.stage == "Within 2 hours" and float(still.max_value) == 8

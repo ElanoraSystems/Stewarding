@@ -184,7 +184,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
   const probes = Array.isArray(found) ? found : []
   const untimed = selected?.kind === 'Defrosting' || selected?.kind === 'Cooling'
   const outStages = untimed && timeInCheck && !prefill?.startReadingId ? schedules.filter((x) => x.phase === 'finish' && (x.value_type === 'number' || x.value_type === 'yes_no')) : []  // the steps after the time in that can be entered together with it
-  const nextStep = !untimed && timeInCheck && !prefill?.startReadingId ? schedules.find((x) => x.phase === 'finish') : undefined
+  const reheated = selected?.kind === 'Reheating' && timeInCheck && !prefill?.startReadingId ? schedules.find((x) => x.phase === 'finish' && x.value_type === 'number') : undefined  // reheating: the core temperature after reheating is entered on the same page
   useEffect(() => {
     if (untimed && !doneAtChanged) setDoneAt(nowLocal())
   }, [untimed, doneAtChanged, equipmentId, scheduleId])
@@ -249,6 +249,9 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
           readings.push({ schedule_id: s.id, ...answer, ...common, ...(s.phase === 'start' && readyHours ? { ready_after_minutes: Number(readyHours) * 60 } : {}) })
         }
         const made = await api<{ id: number }[]>('/monitoring/readings/batch', { body: { ...body, ...where, readings } })
+        if (reheated && made?.[0] && (outs[reheated.id]?.temp ?? '') !== '') {  // reheating: the core temperature entered with the time in is recorded straight after it
+          await api('/monitoring/readings/batch', { body: { equipment_id: Number(equipmentId), start_reading_id: made[0].id, probe_id: chosenProbe?.id ?? null, ...where, readings: [{ schedule_id: reheated.id, value: Number(outs[reheated.id].temp) }] } })
+        }
         if (untimed && timeInCheck && !prefill?.startReadingId && made?.[0]) {  // time outs given together with the time in, one stage after the other and only while each earlier one is complete
           for (const c of schedules.filter((x) => x.phase === 'finish' && (x.value_type === 'number' || x.value_type === 'yes_no'))) {
             const out = outs[c.id]
@@ -384,7 +387,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
         {outStages.length > 0 && (
           <div className="space-y-2 rounded-md border border-border p-3">
             <p className="text-sm font-medium">{outStages.length > 1 ? 'Time outs (optional)' : 'Time out (optional)'}</p>
-            <p className="text-xs text-ink-muted">{selected?.kind === 'Cooling' ? 'Leave empty while it is still cooling: you record each step from the open entry when it is done. Fill them in only if they are already done.' : 'Leave empty while it is still defrosting: it shows as defrosting with the time so far, and you record the time out when it is done.'}</p>
+            <p className="text-xs text-ink-muted">{selected?.kind === 'Cooling' ? (outStages.length > 1 ? 'Leave empty while it is still cooling: you record each step from the open entry when it is done. Fill them in only if they are already done.' : 'Leave empty while it is still cooling: record the time out from the open entry when it is cooled.') : 'Leave empty while it is still defrosting: it shows as defrosting with the time so far, and you record the time out when it is done.'}</p>
             {outStages.map((c, i) => {
               const ready = i === 0 || (!!outs[outStages[i - 1].id]?.at && (outs[outStages[i - 1].id]?.temp ?? '') !== '')
               const out = outs[c.id]
@@ -401,7 +404,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
             })}
           </div>
         )}
-        {timeInCheck && !untimed && !prefill?.startReadingId && (
+        {timeInCheck && !untimed && !reheated && !prefill?.startReadingId && selected?.kind !== 'Reheating' && (
           <Field label="Ready after (when its time out is due)">
             <Select value={readyHours} onChange={(e) => setReadyHours(e.target.value)}>
               <option value="">{timeInCheck.max_open_minutes ? `Standard: ${timeInCheck.max_open_minutes / 60} hours` : 'Standard'}</option>
@@ -409,8 +412,11 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
             </Select>
           </Field>
         )}
-        {nextStep && (
-          <p className="rounded-lg bg-surface-muted px-3 py-2 text-xs text-ink-muted">Next step: after this, record &quot;{nextStep.stage}&quot;{nextStep.min_value != null || nextStep.max_value != null ? ` (${nextStep.min_value ?? ''} to ${nextStep.max_value ?? ''} ${nextStep.unit ?? '°C'})` : ''}{nextStep.max_open_minutes ? ` within ${nextStep.max_open_minutes >= 60 && nextStep.max_open_minutes % 60 === 0 ? `${nextStep.max_open_minutes / 60} hour${nextStep.max_open_minutes === 60 ? '' : 's'}` : `${nextStep.max_open_minutes} minutes`}` : ''}. This entry stays open on the Monitoring page until you do, and is flagged if it is late.</p>
+        {reheated && (
+          <Field label={`Core temperature after reheating (C)${reheated.min_value != null || reheated.max_value != null ? `, ${reheated.min_value ?? ''} to ${reheated.max_value ?? ''}` : ''}`}>
+            <SignedNumberInput value={outs[reheated.id]?.temp ?? ''} onChange={(v) => setOut(reheated.id, { temp: v })} />
+            <p className="mt-1 text-xs text-ink-muted">Leave empty if it is still being reheated: record it later from the open entry.</p>
+          </Field>
         )}
         {needsLots && (
           <div role="group" aria-labelledby="lots-label" className="space-y-1.5 text-sm font-medium">{/* a div, not a Field: a label around the picker hands taps on its list to the first control inside it, which loses the tap on a phone */}

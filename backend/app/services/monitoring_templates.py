@@ -52,10 +52,9 @@ TEMPLATES = [
         {"stage": "Out of refrigeration", **TEMP, **at(12), **LOTS, **START, "min_value": -5, "max_value": 10, "source": "independent_probe"},
         {"stage": "Core temperature after reheating", **TEMP, "timing": "checkpoint", **FINISH, "min_value": 75, "max_value": 120,
          "source": "independent_probe", "max_open_minutes": 60}]},
-    {"key": "cooling", "name": "Cooling", "prefix": "CL", "type": "Cooling", "level": "ccp", "checks": [  # CXC 39-1993 7.7: centre from 60 °C to 10 °C in under 2 hours, then stored at 4 °C
+    {"key": "cooling", "name": "Cooling", "prefix": "CL", "type": "Cooling", "level": "ccp", "checks": [  # cooled from 60 °C or above to 4 °C or below within 2.5 hours; one time in and one time out
         {"stage": "Time in", **TEMP, **at(14), **LOTS, **START, "min_value": 60, "max_value": 100, "source": "independent_probe"},
-        {"stage": "Within 2 hours", **TEMP, "timing": "checkpoint", **FINISH, "min_value": -5, "max_value": 10, "source": "independent_probe", "max_open_minutes": 120},
-        {"stage": "In storage within 4 hours", **TEMP, "timing": "checkpoint", **FINISH, "min_value": -5, "max_value": 4, "source": "independent_probe", "max_open_minutes": 240}]},  # the Code says "immediately" with no minutes: 4 hours is the longest food may stay between 60 and 10 °C
+        {"stage": "Cooled to 4 °C or below", **TEMP, "timing": "checkpoint", **FINISH, "min_value": -5, "max_value": 4, "source": "independent_probe", "max_open_minutes": 150}]},  # one time out: at the centre, 4 °C or below within 2.5 hours of the time in (limits set by the business)
     {"key": "hot_holding", "name": "Hot holding", "prefix": "HH", "type": "Hot holding", "level": "ccp", "checks": [  # 63 °C or above, checked every 2 hours while the food is held
         {"stage": "Holding temperature", **TEMP, "timing": "interval", "interval_minutes": 120, "time_of_day": time(11, 0),
          "min_value": 63, "max_value": 100, "source": "independent_probe"}]},
