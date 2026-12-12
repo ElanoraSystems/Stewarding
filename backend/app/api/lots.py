@@ -1225,7 +1225,7 @@ def thaw_lot(lot_id: int, body: ThawIn, user: User = Depends(require("lot.split"
             use_by = lot.use_by
         amount, unit = qty_in, lot.unit
         packs = body.packs or 1
-        each = (amount / packs).quantize(Decimal("0.001"))
+        each = float((amount / packs).quantize(Decimal("0.001")))
         split_text = f", {packs} packs of {each:g} {unit}" if packs > 1 else ""
         child = Lot(code=child_code(db, lot), kind="portion", food_item_id=lot.food_item_id, food_group=lot.food_group, condition="thawed", thawed_at=at, thawed_by=user.id,
                     supplier_id=lot.supplier_id, supplier_lot=lot.supplier_lot, produced_on=lot.produced_on, expiry_on=lot.expiry_on, use_by=use_by, qty=amount, unit=unit,
