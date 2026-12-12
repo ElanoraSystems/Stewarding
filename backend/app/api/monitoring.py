@@ -171,7 +171,7 @@ def _cooked_from(db: Session, reading_id: int | None) -> dict | None:
     src = db.get(TemperatureReading, reading_id)
     if src is None:
         return None
-    return {"id": src.id, "reference": src.reference, "value": float(src.value) if src.value is not None else None, "unit": src.unit,
+    return {"id": src.id, "kind": db.scalar(select(Equipment.kind).where(Equipment.id == src.equipment_id)), "reference": src.reference, "value": float(src.value) if src.value is not None else None, "unit": src.unit,
             "recorded_at": iso(src.recorded_at), "passed": src.passed, "point": db.scalar(select(Equipment.name).where(Equipment.id == src.equipment_id))}
 
 
@@ -214,6 +214,16 @@ def in_house_batches(location_id: int | None = None, days: int = Query(batches.S
                      db: Session = Depends(get_db)):
     """Dishes cooked in house and cooled recently, to choose from when they are reheated or defrosted instead of typing the name again."""
     return batches.in_storage(db, _visible_equipment(db, user, location_id), days)
+
+
+@router.get("/batch-trace")
+def batch_trace(label: str = Query(min_length=1, max_length=120), location_id: int = Query(), user: User = Depends(require("temp.view")), db: Session = Depends(get_db)):
+    """One dish from the Cooking log through Cooling, Defrosting and Reheating, in order, with how each step was joined to it."""
+    out = batches.trace(db, _visible_equipment(db, user, location_id), location_id, label)
+    names = _names(db, {x["recorded_by"] for x in out["steps"] if x["recorded_by"]})
+    for step in out["steps"]:
+        step["recorded_by_name"] = names.get(step.pop("recorded_by"))
+    return out
 
 
 @router.get("/cooked")
@@ -313,18 +323,34 @@ def _record(db: Session, user: User, body: ReadingIn, at: datetime | None = None
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "The time must be within the last 7 days and after the time in")
         at = moment
     cooked = None
+    cooked_day = None  # a cooling time in that comes from a cooking record is named with the day it was cooked, not the day it was cooled
     if body.cooked_from_id is not None:
         cooked = db.get(TemperatureReading, body.cooked_from_id)
-        if eq.kind != batches.BATCH_KIND or sched.phase != "start":
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Only a cooling time in can come from a cooking record")
-        if not cooked or cooked.rejected_at or cooked.location_id != eq.location_id or db.scalar(select(Equipment.kind).where(Equipment.id == cooked.equipment_id)) != "Cooking":
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose an item from the Cooking log of this location")
-        if not body.reference and not body.lot_ids:
-            body.reference = cooked.reference
+        follows = eq.kind in batches.FOLLOW_KINDS  # a reheating or defrosting time in continues a cooled batch; a cooling time in comes from a cooking record
+        if sched.phase != "start" or not (follows or eq.kind == batches.BATCH_KIND):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Only a time in can come from an earlier record")
+        source = db.execute(select(Equipment.kind, EquipmentSchedule.phase).select_from(TemperatureReading).join(Equipment, Equipment.id == TemperatureReading.equipment_id).join(
+            EquipmentSchedule, EquipmentSchedule.id == TemperatureReading.schedule_id).where(TemperatureReading.id == body.cooked_from_id)).first()
+        if follows:
+            if not cooked or cooked.rejected_at or cooked.location_id != eq.location_id or source != (batches.BATCH_KIND, "start"):
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose a batch from the Cooling log of this location")
+            body.reference = body.reference or cooked.reference
+        else:
+            if not cooked or cooked.rejected_at or cooked.location_id != eq.location_id or not source or source[0] != batches.COOKING_KIND:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose an item from the Cooking log of this location")
+            if not body.lot_ids:
+                body.reference = cooked.reference  # the cooking record's own name, so the two steps cannot drift apart
+            cooked_day = cooked.recorded_at
     lots = _lots_used(db, user, sched, body, start)
     reference = ", ".join(lot.code for lot in lots)[:120] if lots else (start.reference if start else (body.reference or "").strip() or None)
+    if reference and not lots and sched.phase is None and eq.kind == batches.COOKING_KIND and body.retest_of_id is None:
+        reference = batches.label_for(db, eq.location_id, reference, at or timeutil.utc_now())  # a dish cooked in house: name, day cooked and a number, from the start
     if reference and not lots and sched.phase == "start" and eq.kind == batches.BATCH_KIND and body.retest_of_id is None:
-        reference = batches.label_for(db, eq.location_id, reference, timeutil.utc_now())  # a dish cooked in house: name, day made and a number
+        reference = batches.label_for(db, eq.location_id, reference, cooked_day or at or timeutil.utc_now())  # a dish cooked in house: name, day made and a number
+    if reference and not lots and sched.phase == "start" and eq.kind in batches.FOLLOW_KINDS and cooked is None and body.retest_of_id is None:
+        found = batches.start_of_batch(db, eq.location_id, reference)  # a typed name that is exactly a cooled batch joins it
+        if found:
+            cooked = found
     if sched.require_reference and reference is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Enter the batch, lot or product reference for this check")
     if body.evidence_path and not is_valid_evidence(body.evidence_path):

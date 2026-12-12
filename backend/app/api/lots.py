@@ -437,6 +437,25 @@ def by_code(code: str, user: User = Depends(any_of("lot.view", "lot.split", "tem
     return {**_lot(lot, _maps(db), now), "blocked": usable(lot, now)}
 
 
+@router.get("/card/{code:path}")
+def card(code: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """What a label's QR code shows anyone signed in, kitchen or outlet: the item, its dates and where it has been, and nothing from the lot system itself."""
+    lot = db.scalar(select(Lot).where(Lot.code == lot_code(code)))
+    if not lot:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No lot has that code")
+    now, maps = timeutil.utc_now(), _maps(db)
+    path = [*ancestors(db, lot.id), lot]  # oldest first, ending with this lot
+
+    def step(x: Lot) -> dict:
+        d = _lot(x, maps, now)
+        return {"code": d["code"], "kind": d["kind"], "item": d["item"], "condition_label": d["condition_label"], "location": d["location"], "at": d["created_at"],
+                "produced_on": d["produced_on"], "expiry_on": d["expiry_on"], "use_by": d["use_by"], "supplier": d["supplier"], "pack_description": d["pack_description"],
+                "thawed_at": d["thawed_at"], "refrozen": d["refrozen"]}
+    here = step(lot)
+    return {**here, "group_label": GROUPS[lot.food_group][0], "origin": lot.origin, "status": lot.status, "past_use_by": bool(lot.use_by and lot.use_by < now),
+            "pack_count": lot.pack_count, "blocked": usable(lot, now), "journey": [step(x) for x in path]}
+
+
 MAX_LABELS = 200
 ORIGIN_REQUIRED = {"poultry", "red_meat"}  # the label must say where meat came from
 
