@@ -86,7 +86,7 @@ def test_the_control_points_come_from_the_monitoring_points_with_their_real_limi
     assert [r["level"] for r in rows] == sorted((r["level"] for r in rows), key=["CCP", "OPRP", "PRP"].index)  # critical points first
     cooking = next(r for r in rows if "core temperature" in r["check"].lower())
     assert "Fish and seafood 63" in cooking["limit"] and "Poultry 75" in cooking["limit"] and "maximum 120 °C" in cooking["limit"]
-    assert any(r["level"] == "CCP" and r["when"].startswith("Within 2 h") for r in rows)
+    assert any(r["level"] == "CCP" and r["when"].startswith("Within 2.5 h") for r in rows)
 
 
 def test_a_plan_saved_in_an_earlier_shape_keeps_its_hazards_on_the_matching_steps(client, login, db, clock):

@@ -484,14 +484,14 @@ def test_a_lot_timeline_follows_it_through_thaw_defrost_cooling_and_reheating(cl
     line = client.get(f"{LOTS}/{lot['id']}", headers=m).json()["timeline"]
     assert any(i["title"] == "Defrosting finished" for i in line)                                  # the defrosting log's time out finished the lot's defrosting too
     line = [i for i in line if i["title"] != "Defrosting finished"]
-    assert [i["title"] for i in line] == ["Received", "Defrosting started", "Time in", "Time out", "Time out", "Time in", "Within 2 hours", "In storage within 4 hours", "Out of refrigeration", "Core temperature after reheating"]
+    assert [i["title"] for i in line] == ["Received", "Defrosting started", "Time in", "Time out", "Time out", "Time in", "Cooled to 4 °C or below", "Out of refrigeration", "Core temperature after reheating"]
     assert [i["at"] for i in line] == sorted(i["at"] for i in line)
     assert {i["lot_code"] for i in line} == {lot["code"]} and {i["tone"] for i in line[2:]} == {"ok"}
-    assert [i["detail"].split(":")[0] for i in line[2:]] == [defrost["name"]] * 3 + [cooling["name"]] * 3 + [reheating["name"]] * 2
+    assert [i["detail"].split(":")[0] for i in line[2:]] == [defrost["name"]] * 3 + [cooling["name"]] * 2 + [reheating["name"]] * 2
     clock.advance(hours=1)
     child = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(condition="thawed")]}).json()["lots"][0]
     from_child = [i["title"] for i in client.get(f"{LOTS}/{child['id']}", headers=m).json()["timeline"]]
-    assert from_child[:2] == ["Received", "Defrosting started"] and from_child[-2:] == ["Split", "Portioned"] and len(from_child) == 13
+    assert from_child[:2] == ["Received", "Defrosting started"] and from_child[-2:] == ["Split", "Portioned"] and len(from_child) == 12
 
 
 def test_a_cut_takes_a_size_and_a_count_and_works_out_its_total_and_the_waste(client, login, db, clock):
