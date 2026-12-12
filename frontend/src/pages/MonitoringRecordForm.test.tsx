@@ -152,7 +152,7 @@ describe('MonitoringRecordForm check choice', () => {
     const user = userEvent.setup()
     mocks.geofence = false
     mocks.api.mockClear()
-    const batch = { label: 'Chicken curry · 3 Dec 2026 · #1', point: 'Cooling', location_id: 1, cooked_at: '2026-12-03T10:00:00Z', cooled: true, reheated: false }
+    const batch = { label: 'Chicken curry · 3 Dec 2026 · #1', reading_id: 77, point: 'Cooling', location_id: 1, cooked_at: '2026-12-03T10:00:00Z', cooled: true, reheated: false }
     mocks.api.mockImplementation(async (path: string) => (path.startsWith('/monitoring/batches') ? [batch, { ...batch, label: 'Tomato sauce · 2 Dec 2026 · #1', cooled: false, reheated: true }] : path.startsWith('/lots/search') ? [] : {}))
     const timeIn = { ...check(1, 'out_of_refrigeration', null, 'manual'), phase: 'start', trace_lots: true, min_value: -5, max_value: 10 }
     const reheating = { ...chiller([timeIn as unknown as ReturnType<typeof check>]), kind: 'Reheating' } as unknown as EquipmentItem
@@ -170,8 +170,9 @@ describe('MonitoringRecordForm check choice', () => {
     await user.click(screen.getByRole('button', { name: /Chicken curry · 3 Dec 2026 · #1/ }))
     expect(screen.queryByRole('alert')).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Record check' }))
-    const call = mocks.api.mock.calls.find((c) => String(c[0]).includes('/readings/batch')) as unknown as [string, { body: { readings: { reference: string; lot_ids: number[] }[] } }]
+    const call = mocks.api.mock.calls.find((c) => String(c[0]).includes('/readings/batch')) as unknown as [string, { body: { cooked_from_id: number | null; readings: { reference: string; lot_ids: number[] }[] } }]
     expect(call[1].body.readings[0]).toMatchObject({ reference: 'Chicken curry · 3 Dec 2026 · #1', lot_ids: [] })
+    expect(call[1].body.cooked_from_id).toBe(77)  // the tapped batch is joined to its cooling record, not only by its name
     unmount()
     const cooling = { ...chiller([timeIn as unknown as ReturnType<typeof check>]), kind: 'Cooling' } as unknown as EquipmentItem
     render(<MonitoringRecordForm equipment={[cooling]} prefill={null} onSaved={() => {}} onClearRetest={() => {}} />)

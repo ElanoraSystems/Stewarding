@@ -6,6 +6,7 @@ import { RequireModule } from '@/components/RequireModule'
 import { useAuth } from '@/lib/auth'
 import { ChangePasswordPage } from '@/pages/ChangePasswordPage'
 import { DashboardPage } from '@/pages/DashboardPage'
+import { LabelCard } from '@/pages/LabelCard'
 import { LoginPage } from '@/pages/LoginPage'
 
 // every page except the first screens loads on demand, so the first download is small
@@ -39,9 +40,11 @@ const MonitoringPage = lazyPage(() => import('@/pages/MonitoringPage').then((m) 
 const TrainingCoursePage = lazyPage(() => import('@/pages/training/TrainingCoursePage').then((m) => ({ default: m.TrainingCoursePage })))
 const TrainingPage = lazyPage(() => import('@/pages/training/TrainingPage').then((m) => ({ default: m.TrainingPage })))
 
-/** The address in a label's QR code: opens that lot in Food Traceability. */
+/** The address in a label's QR code: people with Food Traceability open that lot there; everyone else sees only the read-only label card. */
 function LotLink() {
   const { code = '' } = useParams()
+  const { me } = useAuth()
+  if (!me?.modules.some((m) => m.key === 'traceability')) return <LabelCard />
   return <Navigate to={`/traceability?tab=lots&lot=${encodeURIComponent(code)}`} replace />
 }
 
@@ -80,7 +83,7 @@ export default function App() {
         <Route path="smallware" element={<Navigate to="/inventory" replace />} />
         <Route path="stock-movements" element={<RequireModule module="stock-movements"><StockMovementsPage /></RequireModule>} />
         <Route path="breakage" element={<RequireModule module="breakage"><BreakagePage /></RequireModule>} />
-        <Route path="l/:code" element={<RequireModule module="traceability"><LotLink /></RequireModule>} />
+        <Route path="l/:code" element={<LotLink />} />
         <Route path="traceability/lot/:id" element={<RequireModule module="traceability"><LotPage /></RequireModule>} />
         <Route path="traceability" element={<RequireModule module="traceability"><TraceabilityPage /></RequireModule>} />
         <Route path="training" element={<RequireModule module="training"><TrainingPage /></RequireModule>} />

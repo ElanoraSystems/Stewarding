@@ -14,6 +14,7 @@ import { useAuth } from '@/lib/auth'
 import { fmtDateTime, fmtLate, label } from '@/lib/format'
 import { useRun } from '@/lib/toast'
 import { qs, useApi } from '@/lib/useApi'
+import { BatchTraceModal, LABELLED } from '@/pages/BatchTraceModal'
 import type { EquipmentItem } from '@/pages/MonitoringRecordForm'
 
 interface Reading {
@@ -43,7 +44,7 @@ interface Reading {
   corrective_action: { status: string } | null
   capa?: { id: number; number: string } | null
   late_minutes?: number | null
-  cooked_from?: { reference: string | null; value: number | null; unit: string | null; recorded_at: string; point: string | null } | null
+  cooked_from?: { kind?: string; reference: string | null; value: number | null; unit: string | null; recorded_at: string; point: string | null } | null
 }
 
 const SIZE = 15
@@ -67,6 +68,7 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
   const [to, setTo] = useState('')
   const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<number[]>([])
+  const [tracing, setTracing] = useState<string | null>(null)
   const [deciding, setDeciding] = useState<{ ids: number[]; initial: Decision } | null>(null)
   const timezone = me?.locations.find((l) => l.id === locationId)?.timezone
   const names = new Map(equipment.map((e) => [e.id, e.name]))
@@ -148,8 +150,8 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
             <dl className="grid grid-cols-2 gap-3 text-sm">
               <div><dt className="text-xs text-ink-muted">Value</dt><dd className="font-medium">{valueOf(r)}</dd></div>
               <div><dt className="text-xs text-ink-muted">Limits</dt><dd>{limitsOf(r)}</dd></div>
-              {r.reference && <div><dt className="text-xs text-ink-muted">Reference</dt><dd>{referenceOf(r)}</dd></div>}
-              {r.cooked_from && <div><dt className="text-xs text-ink-muted">Cooked</dt><dd>{r.cooked_from.value ?? '-'} {r.cooked_from.unit ?? '°C'} core, {fmtDateTime(r.cooked_from.recorded_at, timezone)}{r.cooked_from.point ? ` (${r.cooked_from.point})` : ''}</dd></div>}
+              {r.reference && <div><dt className="text-xs text-ink-muted">Reference</dt><dd>{referenceOf(r)}{r.reference && LABELLED.test(r.reference) && <> <button type="button" className="text-xs font-medium text-brand underline" onClick={() => setTracing(r.reference)}>Trace this batch</button></>}</dd></div>}
+              {r.cooked_from && <div><dt className="text-xs text-ink-muted">{r.cooked_from.kind === 'Cooling' ? 'Cooled' : 'Cooked'}</dt><dd>{r.cooked_from.value ?? '-'} {r.cooked_from.unit ?? '°C'}{r.cooked_from.kind === 'Cooling' ? ' at time in,' : ' core,'} {fmtDateTime(r.cooked_from.recorded_at, timezone)}{r.cooked_from.point ? ` (${r.cooked_from.point})` : ''}</dd></div>}
               <div><dt className="text-xs text-ink-muted">Recorded by</dt><dd>{r.recorded_by_name}</dd></div>
             </dl>
             <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
@@ -176,7 +178,7 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
               <Td className="font-medium">{names.get(r.equipment_id)}</Td>
               <Td>{label(r.stage)}{r.retest_of_id && <Badge className="ml-1">Retest</Badge>}</Td>
               <Td>{r.value_type === 'signature' || r.value_type === 'image' ? <AuthImage name={r.display} alt={r.value_type === 'signature' ? 'Signature' : 'Image'} /> : r.display}</Td>
-              <Td>{referenceOf(r) ?? '-'}</Td>
+              <Td>{referenceOf(r) ?? '-'}{r.reference && LABELLED.test(r.reference) && <> <button type="button" className="text-xs font-medium text-brand underline" onClick={() => setTracing(r.reference)}>Trace</button></>}</Td>
               <Td>{r.value_type === 'yes_no' ? 'Must be Yes' : r.value_type === 'number' ? `${r.min_limit ?? '-'} to ${r.max_limit ?? '-'}` : '-'}</Td>
               <Td>
                 <Badge tone={!r.passed ? 'critical' : r.warning ? 'warn' : 'ok'}>{!r.passed ? 'Fail' : r.warning ? 'Approaching limit' : 'Pass'}</Badge>
@@ -201,6 +203,7 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
       </Table>
       </div>
       {data?.items.length === 0 && <EmptyState title="No checks recorded for this selection" />}
+      <BatchTraceModal label={tracing} locationId={locationId} timezone={timezone} onClose={() => setTracing(null)} />
       <DecisionDialog open={deciding !== null} initial={deciding?.initial} title={`Approve or reject ${deciding?.ids.length ?? 0} reading${deciding?.ids.length === 1 ? '' : 's'}`}
         subject="A rejected reading is recorded again by the person who took it, and the check shows as due until they do." onClose={() => setDeciding(null)} onDecide={decide} />
       {data && <Pagination page={page} size={SIZE} total={data.total} onPage={setPage} />}
