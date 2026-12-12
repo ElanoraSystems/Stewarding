@@ -666,3 +666,32 @@ def test_using_some_packs_counts_them_down_and_closes_the_lot_at_zero(client, lo
     last = client.post(f"{LOTS}/{child['id']}/use", headers=cook, json={"packs": 1}).json()
     assert last["packs_left"] == 0 and last["status"] == "used_up"
     assert client.post(f"{LOTS}/{child['id']}/use", headers=cook, json={"packs": 1}).status_code == 409                    # used up
+
+
+def test_issuing_by_the_number_of_packs_keeps_the_pack_count_and_a_whole_issue_keeps_the_packs(client, login, db, clock):
+    from .helpers import loc_id
+    m, sup, cook, lot, _ = setup(client, login, db)
+    bq = loc_id(db, "BQ")
+    frozen = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(condition="frozen", size=200, unit="g", count=5)]}).json()["lots"][0]
+    issue = f"{LOTS}/{frozen['id']}/issue"
+    assert client.post(issue, headers=cook, json={"location_id": bq, "packs": 9}).status_code == 409   # only 5 packs there
+    got = client.post(issue, headers=cook, json={"location_id": bq, "packs": 2})
+    assert got.status_code == 201, got.text
+    out = got.json()
+    assert out["pack_count"] == 2 and out["qty"] == 400 and out["condition"] == "frozen" and out["pack_description"] == "200 g"
+    assert client.get(f"{LOTS}/labels", params={"ids": out["id"], "style": "pack", "fmt": "html"}, headers=cook).status_code == 200
+    rest = client.post(issue, headers=cook, json={"location_id": bq}).json()   # everything that is left goes: 3 packs of 200 g
+    assert rest["pack_count"] == 3 and rest["parent_used_up"] is True
+
+
+def test_a_weight_can_be_cut_into_packs_when_issuing_and_a_plain_weight_stays_one_container(client, login, db, clock):
+    from .helpers import loc_id
+    m, sup, cook, lot, _ = setup(client, login, db)
+    bq = loc_id(db, "BQ")
+    tub = client.post(f"{LOTS}/{lot['id']}/split", headers=cook, json={"parts": [part(condition="frozen", size=1000, unit="g", count=1)]}).json()["lots"][0]
+    issue = f"{LOTS}/{tub['id']}/issue"
+    assert client.post(issue, headers=cook, json={"location_id": bq, "packs": 2}).status_code == 409   # a container with no packs needs a weight
+    cut = client.post(issue, headers=cook, json={"location_id": bq, "qty": 600, "packs": 3}).json()
+    assert cut["pack_count"] == 3 and cut["qty"] == 600 and cut["pack_description"] == "200 g"
+    plain = client.post(issue, headers=cook, json={"location_id": bq, "qty": 100}).json()
+    assert plain["pack_count"] == 1

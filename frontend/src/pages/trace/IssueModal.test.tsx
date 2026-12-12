@@ -27,6 +27,27 @@ describe('IssueModal', () => {
     expect(screen.getByText('labels for 12')).toBeTruthy()
   })
 
+  it('a lot counted in packs is issued by the number of packs, and a weight can be cut into packs', async () => {
+    const user = userEvent.setup()
+    const packed = { id: 5, code: 'F1', location_id: 1, qty: 1000, unit: 'g', pack_count: 5 } as unknown as Lot
+    const { unmount } = render(<IssueModal lot={packed} left={1000} unit="g" onClose={() => {}} onDone={() => {}} />)
+    await user.selectOptions(screen.getByLabelText('Issue to'), '3')
+    await user.clear(screen.getByLabelText(/How many packs\?/))
+    await user.type(screen.getByLabelText(/How many packs\?/), '2')
+    await user.click(screen.getByRole('button', { name: 'Issue' }))
+    expect(mocks.api).toHaveBeenCalledWith('/lots/5/issue', { body: { location_id: 3, packs: 2 } })
+    unmount()
+    mocks.api.mockClear()
+    render(<IssueModal lot={{ ...packed, pack_count: 1 } as unknown as Lot} left={1000} unit="g" onClose={() => {}} onDone={() => {}} />)
+    await user.selectOptions(screen.getByLabelText('Issue to'), '3')
+    await user.clear(screen.getByLabelText(/How much/))
+    await user.type(screen.getByLabelText(/How much/), '600')
+    await user.type(screen.getByLabelText(/Cut into packs/), '3')
+    expect(screen.getByText(/3 packs of 200 g/)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Issue' }))
+    expect(mocks.api).toHaveBeenCalledWith('/lots/5/issue', { body: { location_id: 3, qty: 600, packs: 3 } })
+  })
+
   it('falls back to the user\'s own locations and says so when the outlet list cannot be loaded', () => {
     state.outlets = { data: null, error: 'Not found' }
     render(<IssueModal lot={{ id: 5, code: 'F1', location_id: 1 } as unknown as Lot} left={400} unit="g" onClose={() => {}} onDone={() => {}} />)
