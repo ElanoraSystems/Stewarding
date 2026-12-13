@@ -12,7 +12,7 @@ import { Skeleton } from '@/components/ui/table'
 import { api, ApiError } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { loadFaceModels, type Step } from '@/lib/face'
-import { fmtTime } from '@/lib/format'
+import { fmtTime, plural } from '@/lib/format'
 import { currentPosition } from '@/lib/geo'
 import { useToast } from '@/lib/toast'
 import { useApi } from '@/lib/useApi'
@@ -310,7 +310,7 @@ export function MyShiftCard({ onChange }: { onChange?: () => void }) {
           <div className="ci-slide-up absolute inset-x-0 bottom-0 mx-auto max-w-md rounded-t-[28px] bg-surface p-6 pb-8 shadow-2xl">
             <span aria-hidden className="mx-auto mb-4 block h-1.5 w-11 rounded-full bg-border" />
             <h2 className="text-2xl font-bold">Tasks still open</h2>
-            <p className="mb-4 mt-1.5 text-[15px] leading-snug text-ink-muted">{data.incomplete_task_count} mandatory task(s) not finished. Say why you are leaving. Your manager will see the reason.</p>
+            <p className="mb-4 mt-1.5 text-[15px] leading-snug text-ink-muted">{plural(data.incomplete_task_count, 'mandatory task')} not finished. Say why you are leaving. Your manager will see the reason.</p>
             <Field label="Reason">
               <Input value={reason} onChange={(e) => setReason(e.target.value)} className="h-12 text-base" />
             </Field>

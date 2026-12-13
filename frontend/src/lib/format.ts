@@ -68,3 +68,8 @@ export function weekdaysText(days: number[]): string {
 export function fmtLate(minutes: number): string {
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min`
 }
+
+/** "1 task", "3 tasks": the count with the word in the right number. Pass the plural when adding "s" is wrong ("1 delivery", "2 deliveries"). */
+export function plural(count: number, one: string, many = `${one}s`): string {
+  return `${count} ${count === 1 ? one : many}`
+}

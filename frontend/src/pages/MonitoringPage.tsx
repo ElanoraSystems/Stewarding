@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Modal } from '@/components/ui/modal'
 import { EmptyState } from '@/components/ui/table'
 import { useAuth } from '@/lib/auth'
-import { fmtTime } from '@/lib/format'
+import { fmtTime, plural } from '@/lib/format'
 import { cycleOf } from '@/lib/monitoring'
 import { qs, useApi } from '@/lib/useApi'
 import { useTick } from '@/lib/useTick'
@@ -149,7 +149,7 @@ export function MonitoringPage() {
 
       {lateCards > 0 && (
         <div role="alert" className="flex items-center gap-2 rounded-xl border border-danger/20 border-l-4 border-l-danger bg-danger-soft px-4 py-3 text-sm font-medium text-danger">
-          <AlertTriangle className="h-4 w-4" aria-hidden /> {lateCards} check(s) overdue
+          <AlertTriangle className="h-4 w-4" aria-hidden /> {plural(lateCards, 'check')} overdue
         </div>
       )}
 

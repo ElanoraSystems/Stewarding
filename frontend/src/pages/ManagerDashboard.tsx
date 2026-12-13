@@ -15,7 +15,7 @@ import { Select } from '@/components/ui/select'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { EmptyState, Skeleton } from '@/components/ui/table'
 import { useAuth } from '@/lib/auth'
-import { label } from '@/lib/format'
+import { label, plural } from '@/lib/format'
 import { qs, useApi } from '@/lib/useApi'
 
 interface Compliance {
@@ -128,8 +128,8 @@ export function ManagerDashboard() {
           ...(show('people') ? [{ label: `${k.checked_in} of ${k.scheduled_today} checked in` }] : []),
           ...(show('checklists') ? [{ label: `Today's checklists ${pct(k.daily_completion)}` }] : []),
           ...(show('monitoring') ? [{ label: `${k.monitoring_checks.done} of ${k.monitoring_checks.due} checks recorded` }] : []),
-          ...(k.failed_checks > 0 ? [{ label: `${k.failed_checks} failed check(s)`, urgent: true }] : []),
-          ...(k.overdue_tasks > 0 ? [{ label: `${k.overdue_tasks} overdue task(s)`, urgent: true }] : []),
+          ...(k.failed_checks > 0 ? [{ label: plural(k.failed_checks, 'failed check'), urgent: true }] : []),
+          ...(k.overdue_tasks > 0 ? [{ label: plural(k.overdue_tasks, 'overdue task'), urgent: true }] : []),
         ] : []}
       />
 
@@ -168,10 +168,10 @@ export function ManagerDashboard() {
         <div role="alert" className="rounded-xl border border-danger/20 border-l-4 border-l-danger bg-danger-soft px-4 py-3 text-sm text-danger">
           <p className="flex items-center gap-2 font-semibold"><AlertTriangle className="h-4 w-4" aria-hidden /> Needs attention now</p>
           <ul className="mt-1 list-inside list-disc">
-            {k.failed_checks > 0 && <li><Link className="underline" to="/monitoring">{k.failed_checks} failed check(s) today</Link></li>}
-            {k.overdue_tasks > 0 && <li><Link className="underline" to="/checklists?view=overdue">{k.overdue_tasks} overdue task(s)</Link></li>}
-            {k.equipment_attention > 0 && <li><Link className="underline" to="/equipment">{k.equipment_attention} monitoring point(s) need attention</Link></li>}
-            {(k.capa?.overdue ?? 0) > 0 && <li><Link className="underline" to="/capa">{k.capa?.overdue} CAPA(s) past their due date</Link></li>}
+            {k.failed_checks > 0 && <li><Link className="underline" to="/monitoring">{plural(k.failed_checks, 'failed check')} today</Link></li>}
+            {k.overdue_tasks > 0 && <li><Link className="underline" to="/checklists?view=overdue">{plural(k.overdue_tasks, 'overdue task')}</Link></li>}
+            {k.equipment_attention > 0 && <li><Link className="underline" to="/equipment">{plural(k.equipment_attention, 'monitoring point')} {k.equipment_attention === 1 ? 'needs' : 'need'} attention</Link></li>}
+            {(k.capa?.overdue ?? 0) > 0 && <li><Link className="underline" to="/capa">{plural(k.capa?.overdue ?? 0, 'corrective action')} past {k.capa?.overdue === 1 ? 'its' : 'their'} due date</Link></li>}
           </ul>
         </div>
       )}
@@ -181,9 +181,9 @@ export function ManagerDashboard() {
           {k.awaiting_approval.tasks + k.awaiting_approval.readings + k.awaiting_approval.breakage > 0 && (
             <Link to="/tasks" className="flex flex-wrap items-center gap-x-6 gap-y-1 rounded-xl border border-warn/25 border-l-4 border-l-warn bg-warn-soft px-4 py-3 text-sm">
               <span className="font-semibold">Waiting for approval</span>
-              {approves('tasks') && <span>{k.awaiting_approval.tasks} checklist task(s)</span>}
-              {approves('readings') && <span>{k.awaiting_approval.readings} monitoring reading(s)</span>}
-              {approves('breakage') && <span>{k.awaiting_approval.breakage} breakage report(s)</span>}
+              {approves('tasks') && <span>{plural(k.awaiting_approval.tasks, 'checklist task')}</span>}
+              {approves('readings') && <span>{plural(k.awaiting_approval.readings, 'monitoring reading')}</span>}
+              {approves('breakage') && <span>{plural(k.awaiting_approval.breakage, 'breakage report')}</span>}
               <span className="ml-auto underline">Review</span>
             </Link>
           )}

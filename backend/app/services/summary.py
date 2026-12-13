@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..text import plural
 from .. import timeutil
 from ..models import (AttendanceRecord, BreakageIncident, ChecklistInstance, ChecklistTask, CorrectiveAction, Employee,
                       Equipment, InventoryTransfer, Location, Shift, TemperatureReading)
@@ -94,7 +95,7 @@ def pending_items(db: Session, location_ids: set[int] | None, now: datetime, hid
             .where(Equipment.active.is_(True), TemperatureReading.location_id.in_(locations), TemperatureReading.reviewed_at.is_(None), TemperatureReading.rejected_at.is_(None),
                    TemperatureReading.retest_of_id.is_(None), TemperatureReading.recorded_at >= cutoff, Equipment.id.not_in(not_mine_p or {0}))
             .group_by(TemperatureReading.location_id)):
-        add("monitoring_review", loc_id, "normal", "Supervisor or manager", f"{count} monitoring reading(s) awaiting approval",
+        add("monitoring_review", loc_id, "normal", "Supervisor or manager", f"{plural(count, 'monitoring reading')} awaiting approval",
             oldest, "/monitoring")
 
     for incident in db.scalars(select(BreakageIncident).where(

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { plural } from '@/lib/format'
 import { LocationSelect } from '@/components/LocationSelect'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
@@ -94,7 +95,7 @@ export function ReconciliationTab() {
       </div>
       {data && data.variance.counted_items > 0 && (
         <div role="status" className={`flex flex-wrap items-center gap-3 rounded-md border px-3 py-2 text-sm ${data.variance.shortage_items + data.variance.surplus_items ? 'border-warn/25 border-l-4 border-l-warn bg-warn-soft' : 'border-ok/25 border-l-4 border-l-ok bg-ok-soft'}`}>
-          <span className="font-medium">{data.variance.counted_items} item(s) counted</span>
+          <span className="font-medium">{plural(data.variance.counted_items, 'item')} counted</span>
           {data.variance.shortage_items + data.variance.surplus_items === 0 ? <span>No variances: every count matched the system.</span> : (
             <>
               <Badge tone="critical">{data.variance.shortage_items} short ({data.variance.shortage_units} units)</Badge>

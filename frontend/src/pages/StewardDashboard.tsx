@@ -4,7 +4,7 @@ import { greeting, HeroCard } from '@/components/HeroCard'
 import { Skeleton } from '@/components/ui/table'
 import { DefrostingNow } from '@/pages/DefrostingNow'
 import { useAuth } from '@/lib/auth'
-import { fmtTime } from '@/lib/format'
+import { fmtTime, plural } from '@/lib/format'
 import { useApi } from '@/lib/useApi'
 import { MyShiftCard } from '@/pages/MyShiftCard'
 import { MyWorkList, type MyWork } from '@/pages/MyWorkList'
@@ -48,8 +48,8 @@ export function StewardDashboard() {
 
       {data && shows('monitoring') && data.unresolved_issues > 0 && (
         <div role="alert" className="rounded-xl border border-danger/20 border-l-4 border-l-danger bg-danger-soft px-4 py-3 text-sm text-danger">
-          <p className="flex items-center gap-2 font-semibold"><AlertTriangle className="h-4 w-4" aria-hidden /> Safety checks need you</p>
-          <p className="mt-1"><Link className="underline" to="/monitoring">{data.unresolved_issues} failed check(s) still open</Link></p>
+          <p className="flex items-center gap-2 font-semibold"><AlertTriangle className="h-4 w-4" aria-hidden /> Safety checks need your attention</p>
+          <p className="mt-1"><Link className="underline" to="/monitoring">{plural(data.unresolved_issues, 'failed check')} still open</Link></p>
         </div>
       )}
     </div>

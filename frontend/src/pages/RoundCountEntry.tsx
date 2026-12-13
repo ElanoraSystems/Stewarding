@@ -9,7 +9,7 @@ import { Select } from '@/components/ui/select'
 import { Skeleton, Table, Td, Th } from '@/components/ui/table'
 import { api, tokenStore } from '@/lib/api'
 import { downloadFile } from '@/lib/download'
-import { fmtDateTime } from '@/lib/format'
+import { fmtDateTime, plural } from '@/lib/format'
 import { useRun } from '@/lib/toast'
 import { qs, useApi } from '@/lib/useApi'
 
@@ -198,7 +198,7 @@ export function RoundCountEntry({ roundId, locationId, locationName, onBack }: {
           {problems[0] && <p role="alert" className="text-sm text-danger">{problems[0]}</p>}
           {toRecount.length > 0 && (
             <p role="status" className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">
-              The manager asked for {toRecount.length} item(s) to be counted again here. Count them, or press Confirm if the number shown is right. They are marked below.
+              The manager asked for {plural(toRecount.length, 'item')} to be counted again here. Count them, or press Confirm if the number shown is right. They are marked below.
             </p>
           )}
           <Card>
@@ -206,7 +206,7 @@ export function RoundCountEntry({ roundId, locationId, locationName, onBack }: {
               <p className="text-xs text-ink-muted" aria-live="polite">
                 {counted} counted, {shown.length} of {sheet.data.items.length} items shown. Leave an item empty if there is none here.{' '}
                 {failed ? <span className="font-medium text-danger">Could not save: {failed}. Your numbers are still here, press Save to try again.</span>
-                  : dirty.size > 0 ? <span className="font-medium text-warn">{saving ? 'Saving...' : `${dirty.size} change(s) not saved yet.`}</span>
+                  : dirty.size > 0 ? <span className="font-medium text-warn">{saving ? 'Saving...' : `${plural(dirty.size, 'change')} not saved yet.`}</span>
                     : saved ? <span className="font-medium text-ok">All changes saved at {saved}. You can close this page and come back to carry on.</span> : 'Your numbers are saved as you type.'}
               </p>
               <Table>

@@ -204,7 +204,7 @@ export function FormBuilderModal({ initialLocation, onClose, onCreated }: FormBu
             </div>
           ) : (
             <fieldset>
-              <legend className="mb-1 text-sm font-medium">At what time(s)?</legend>
+              <legend className="mb-1 text-sm font-medium">At what times?</legend>
               <div className="space-y-2">
                 {times.map((t, i) => (
                   <div key={i} className="flex items-center gap-2">

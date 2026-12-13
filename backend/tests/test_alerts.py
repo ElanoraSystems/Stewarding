@@ -77,7 +77,7 @@ def test_checklist_reminder_overdue_and_escalation_timeline(client, login, db, c
     run(db, clock)
     soon = notes(db, "task_due_soon")
     assert emails(db, soon) == {"steward.mk@example.test", "sup.mk@example.test"}
-    assert "14 task(s) due at 13:30" in soon[0].title
+    assert "14 tasks due at 13:30" in soon[0].title
     assert notes(db, "task_overdue") == []
     clock.set(2026, 3, 2, 9, 31)
     run(db, clock)

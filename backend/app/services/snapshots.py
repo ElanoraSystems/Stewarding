@@ -9,6 +9,7 @@ from decimal import Decimal
 from sqlalchemy import delete, func, insert, select
 from sqlalchemy.orm import Session
 
+from ..text import plural
 from .. import timeutil
 from ..models import Location, StockSnapshot, StockTransaction
 from ..permissions import MANAGER
@@ -114,6 +115,6 @@ def refresh(db: Session, now: datetime) -> dict[str, int]:
                 notify(db, recipients(db, None, MANAGER, category="stock"), "snapshot_mismatch",
                        f"Stock snapshot for {location.name} {month} did not match the ledger",
                        key=f"snapshot:{location.id}:{month}:{now.date().isoformat()}", priority="high", location_id=location.id,
-                       body=f"{len(wrong)} item(s) differed. The snapshot was dropped and is rebuilt from the ledger.")
+                       body=f"{plural(len(wrong), 'item')} differed. The snapshot was dropped and is rebuilt from the ledger.")
                 break
     return {"built": built, "healed": healed}

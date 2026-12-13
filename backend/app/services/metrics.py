@@ -7,6 +7,7 @@ from typing import NamedTuple
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
+from ..text import plural
 from .. import timeutil
 from ..models import (AbsenceRecord, AttendanceRecord, BreakageIncident, ChecklistInstance, ChecklistTask, ChecklistTemplate,
                       CorrectiveAction, Employee, Equipment, EquipmentSchedule, InventoryBalance, InventoryCategory, InventoryItem,
@@ -465,7 +466,7 @@ def stock_insights(db: Session, wins: list[Win], d_from: date, d_to: date, date_
     return {"range": {"from": d_from.isoformat(), "to": d_to.isoformat(), "grain": "month" if monthly else "day"},
             "movement": list(moves.values()), "movement_by_type": [{"label": k.replace("_", " ").capitalize(), "value": v} for k, v in by_type.most_common()],
             "breakage_trend": list(breakage.values()), "breakage_by_reason": top(reasons), "breakage_top_items": top(top_items),
-            "transfers": transfers, "transfer_routes": [{"label": k, "value": v["qty"], "sub": f"{v['count']} transfer(s)"} for k, v in sorted(routes.items(), key=lambda kv: -kv[1]["qty"])[:6]],
+            "transfers": transfers, "transfer_routes": [{"label": k, "value": v["qty"], "sub": plural(v['count'], 'transfer')} for k, v in sorted(routes.items(), key=lambda kv: -kv[1]["qty"])[:6]],
             "totals": {"in": sum(m["in"] for m in moves.values()), "out": sum(m["out"] for m in moves.values()),
                        "breakage_units": sum(b["qty"] for b in breakage.values()), "breakage_cost": round(sum(b["est_cost"] for b in breakage.values()), 3)}}
 
