@@ -727,3 +727,54 @@ def test_a_weight_can_be_split_into_packs_when_defrosting_and_a_whole_container_
     assert all_of_it["partial"] is False and all_of_it["pack_count"] == 4 and all_of_it["id"] == whole["id"]
     plain = frozen_packs(client, cook, lot, 1, size=500)  # a container with no packs: by packs alone is refused
     assert client.post(f"{LOTS}/{plain['id']}/thaw", headers=cook, json={"temp_c": -20, "packs": 2}).status_code == 409
+
+
+def test_a_manager_undoes_a_whole_defrost_while_the_lot_is_unused(client, login, db, clock):
+    from sqlalchemy import select
+    from app.models import AuditLog, LotEvent, TemperatureReading
+    from .test_two_step_logs import make
+    m, sup, cook, lot, child = setup(client, login, db)
+    make(client, m, db, "defrosting")
+    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="UD1", temp_c=-19, qty=4, unit="kg", expiry_on="2026-12-10").json()
+    thawed = client.post(f"{LOTS}/{frozen['id']}/thaw", headers=cook, json={"temp_c": -20}).json()
+    assert thawed["condition"] == "thawed" and thawed["use_by"] != frozen["use_by"]
+    clock.advance(hours=1)
+    assert client.post(f"{LOTS}/{frozen['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3}).json()["monitoring"]["recorded"] is True
+    assert client.post(f"{LOTS}/{frozen['id']}/undo-defrost", headers=cook, json={"reason": "Wrong lot"}).status_code == 403   # a manager only
+    assert client.post(f"{LOTS}/{frozen['id']}/undo-defrost", headers=m, json={"reason": "x"}).status_code == 422
+    back = client.post(f"{LOTS}/{frozen['id']}/undo-defrost", headers=m, json={"reason": "Wrong lot"})
+    assert back.status_code == 200, back.text
+    assert back.json()["condition"] == "frozen" and back.json()["use_by"] == frozen["use_by"] and back.json()["thawed_at"] is None and back.json()["restored"] == "frozen"
+    kinds = [e.kind for e in db.scalars(select(LotEvent).where(LotEvent.lot_id == frozen["id"]))]
+    assert "thaw" not in kinds and "defrosted" not in kinds and "undo" in kinds
+    assert [r.rejected_at is not None for r in db.scalars(select(TemperatureReading).where(TemperatureReading.recorded_by.is_not(None)).order_by(TemperatureReading.id))].count(True) == 2  # time in and time out
+    assert db.scalars(select(AuditLog).where(AuditLog.action == "lot.undo_defrost")).first() is not None
+    assert client.post(f"{LOTS}/{frozen['id']}/undo-defrost", headers=m, json={"reason": "Again"}).status_code == 409   # it is frozen now
+    again = client.post(f"{LOTS}/{frozen['id']}/thaw", headers=cook, json={"temp_c": -20})
+    assert again.status_code == 200 and again.json()["condition"] == "thawed"                                            # and can be defrosted properly
+
+
+def test_undoing_a_part_defrost_cancels_the_part_and_gives_the_quantity_back(client, login, db, clock):
+    from app.services.traceability import balance
+    from app.models import Lot
+    m, sup, cook, lot, child = setup(client, login, db)
+    big = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="UD2", temp_c=-19, qty=12, unit="kg", expiry_on="2026-12-10").json()
+    part_ = client.post(f"{LOTS}/{big['id']}/thaw", headers=cook, json={"temp_c": -20, "qty": 5}).json()
+    assert balance(db, db.get(Lot, big["id"]))["left"] == 7
+    done = client.post(f"{LOTS}/{part_['id']}/undo-defrost", headers=m, json={"reason": "Defrosted the wrong lot"})
+    assert done.status_code == 200, done.text
+    assert done.json()["code"] == big["code"] and done.json()["undone"] == part_["code"] and done.json()["restored"] == "quantity"
+    db.expire_all()
+    assert db.get(Lot, part_["id"]) is None and balance(db, db.get(Lot, big["id"]))["left"] == 12
+    assert client.get(f"{LOTS}/{part_['id']}", headers=m).status_code == 404
+
+
+def test_a_defrost_cannot_be_undone_once_the_lot_was_used(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    whole = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="UD3", temp_c=-19, qty=4, unit="kg", expiry_on="2026-12-10").json()
+    client.post(f"{LOTS}/{whole['id']}/thaw", headers=cook, json={"temp_c": -20})
+    split = client.post(f"{LOTS}/{whole['id']}/split", headers=cook, json={"parts": [part(condition="thawed", size=200, unit="g", count=2)]})
+    assert split.status_code == 201, split.text
+    blocked = client.post(f"{LOTS}/{whole['id']}/undo-defrost", headers=m, json={"reason": "Wrong lot"})
+    assert blocked.status_code == 409 and "already portioned or issued" in blocked.json()["detail"]
+    assert client.post(f"{LOTS}/{lot['id']}/undo-defrost", headers=m, json={"reason": "Not defrosted"}).status_code == 409

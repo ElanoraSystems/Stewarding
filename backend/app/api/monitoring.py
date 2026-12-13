@@ -599,6 +599,16 @@ def _undo_effects(db: Session, reading: TemperatureReading, now: datetime) -> No
         previous_id = db.scalar(select(TemperatureReading.retest_of_id).where(TemperatureReading.id == previous_id))
 
 
+def void_reading(db: Session, user: User, reading: TemperatureReading, reason: str, now: datetime) -> None:
+    """Rejects one reading with a reason, as a reviewer would, for a record that a manager's correction has made wrong (for example an undone defrost)."""
+    if reading.rejected_at:
+        return
+    reading.rejected_by, reading.rejected_at, reading.reject_reason = user.id, now, reason.strip()[:300]
+    record_decision(db, user, "reading", reading.id, False, reason)
+    _undo_effects(db, reading, now)
+    capa.note_rejected(db, reading, user, now)
+
+
 class RejectManyIn(ReviewManyIn):
     reason: str = Field(min_length=5, max_length=300)
 
