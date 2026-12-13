@@ -27,7 +27,7 @@ def label_for(db: Session, location_id: int, typed: str, now: datetime) -> str:
     day = timeutil.local_date(now, db.get(Location, location_id).timezone)
     stem = f"{name[:90]}{SEP}{day.day} {day:%b %Y}{SEP}#"
     taken = [r for r in db.scalars(select(TemperatureReading.reference).join(Equipment, Equipment.id == TemperatureReading.equipment_id).where(
-        Equipment.location_id == location_id, TemperatureReading.reference.like(stem.replace("%", r"\%") + "%", escape="\\"),
+        Equipment.location_id == location_id, TemperatureReading.reference.ilike(stem.replace("%", r"\%") + "%", escape="\\"),
         TemperatureReading.rejected_at.is_(None)))]
     numbers = [int(m.group(1)) for r in taken if (m := re.search(r"#(\d+)$", r)) and r.lower().startswith(stem.lower())]
     return f"{stem}{max(numbers, default=0) + 1}"
