@@ -76,6 +76,8 @@ export interface Trace {
   can_edit: boolean
   edit_blocked: string | null
   portion_edit_blocked?: string | null
+  undo_defrost_blocked?: string | null
+  undo_defrost_part?: boolean
   defrost?: { limits: { in_min: number; in_max: number; out_min: number; out_max: number }; finished_at: string | null }
   balance: Balance | null
   timeline: TimelineItem[]

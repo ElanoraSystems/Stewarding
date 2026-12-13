@@ -16,7 +16,7 @@ from ..services.deletion import blockers, delete_if_unused
 from ..db import Base, get_db
 from ..deps import check_location, current_user, permissions_of, require, scoped_locations
 from ..updates import changes
-from ..models import (Employee, Equipment, EquipmentSchedule, FoodItem, Location, Lot, LotEvent, LotLink, PortionName, ReadingLot, Setting, ShelfLifeRule, Supplier,
+from ..models import (AuditLog, Employee, Equipment, EquipmentSchedule, FoodItem, Location, Lot, LotEvent, LotLink, PortionName, ReadingLot, Setting, ShelfLifeRule, Supplier,
                       TemperatureReading, User)
 from ..pagination import iso, paginate
 from ..services import exporters, labels
@@ -1255,6 +1255,7 @@ def thaw_lot(lot_id: int, body: ThawIn, user: User = Depends(require("lot.split"
         if float(qty_in) > left["left"] + 1e-9:
             raise HTTPException(status.HTTP_409_CONFLICT, f"Only {left['left']:g} {left['unit']} of this lot is left to defrost")
         partial = float(qty_in) < left["left"] - 1e-9
+    was_packs = (lot.pack_count, lot.pack_description)  # kept in the audit so an undone defrost can put the lot back as it was
     if body.packs is not None and body.packs > 1 and left is not None and not partial and pack_size is None and lot.qty and (lot.pack_count or 1) == 1:  # the whole container is defrosted and cut into packs: the lot is now counted in them
         each = (Decimal(str(left["left"])) / body.packs).quantize(Decimal("0.001"))
         lot.pack_count, lot.pack_description = body.packs, f"{each:g} {lot.unit}"[:120]
@@ -1284,7 +1285,7 @@ def thaw_lot(lot_id: int, body: ThawIn, user: User = Depends(require("lot.split"
     lot.condition, lot.thawed_at, lot.thawed_by, lot.use_by, lot.defrost_method = "thawed", at, user.id, use_by, method
     detail = f"Defrosting started at {temp:g} C{f', {method}' if method else ''}; use by {timeutil.local_text(use_by, tz)}" + (f". Warning: {warnings[0]}" if warnings else "")
     db.add(LotEvent(lot_id=lot.id, kind="thaw", detail=detail[:300], user_id=user.id, at=at))
-    audit(db, user, "lot.thaw", "lot", lot.id, {"use_by": iso(was)}, {"use_by": iso(use_by), "temp_c": temp, "warnings": warnings})
+    audit(db, user, "lot.thaw", "lot", lot.id, {"use_by": iso(was), "pack_count": was_packs[0], "pack_description": was_packs[1]}, {"use_by": iso(use_by), "temp_c": temp, "warnings": warnings})
     log = _log_defrost(db, user, lot, "start", body.temp_c, "Defrosted from the lot" + (f". Method: {method}" if method else ""), at=at if at != now else None)
     fin = _finish(db, user, lot, True, body.core_temp_c, fin_at, now) if fin_at else None
     db.commit()
@@ -1329,10 +1330,11 @@ def defrost_from_log(db: Session, user: User, lots: list[Lot], temp_c: Decimal |
             continue
         if use_by is not None and use_by <= now:
             continue
+        was_use_by = lot.use_by
         lot.condition, lot.thawed_at, lot.thawed_by, lot.use_by = "thawed", when, user.id, use_by
         said = f" at {float(temp_c):g} C" if temp_c is not None else ""
         db.add(LotEvent(lot_id=lot.id, kind="thaw", detail=f"Defrosting started{said} (Defrosting log); use by {timeutil.local_text(use_by, tz)}"[:300], user_id=user.id, at=when))
-        audit(db, user, "lot.thaw", "lot", lot.id, None, {"use_by": iso(use_by), "temp_c": float(temp_c) if temp_c is not None else None, "from": "defrosting log"})
+        audit(db, user, "lot.thaw", "lot", lot.id, {"use_by": iso(was_use_by), "pack_count": lot.pack_count, "pack_description": lot.pack_description}, {"use_by": iso(use_by), "temp_c": float(temp_c) if temp_c is not None else None, "from": "defrosting log"})
 
 
 def finish_from_log(db: Session, user: User, lots: list[Lot], temp_c: Decimal | None, at: datetime | None) -> None:
@@ -1358,6 +1360,88 @@ def finish_defrosting(lot_id: int, body: DefrostedIn, user: User = Depends(requi
     done = _finish(db, user, lot, body.fully_defrosted, body.temp_c, None, now)
     db.commit()
     return {**_lot(lot, _maps(db), now), **done}
+
+
+class UndoDefrostIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=200)
+
+
+def _defrost_readings(db: Session, lot: Lot) -> list[TemperatureReading]:
+    """The Defrosting log entries made for a lot: its time in (which names the lot) and the time outs that point back at it."""
+    starts = list(db.scalars(select(TemperatureReading).join(ReadingLot, ReadingLot.reading_id == TemperatureReading.id).join(Equipment, Equipment.id == TemperatureReading.equipment_id).where(
+        ReadingLot.lot_id == lot.id, Equipment.kind == "Defrosting", TemperatureReading.rejected_at.is_(None))))
+    ends = list(db.scalars(select(TemperatureReading).where(TemperatureReading.start_reading_id.in_([x.id for x in starts]), TemperatureReading.rejected_at.is_(None)))) if starts else []
+    return [*starts, *ends]
+
+
+def _cut_from(db: Session, lot: Lot) -> Lot | None:
+    """The frozen lot a defrosted part was taken from, or None when the whole lot itself was defrosted."""
+    parent = db.scalar(select(Lot).join(LotLink, LotLink.parent_id == Lot.id).where(LotLink.child_id == lot.id))
+    return parent if parent and db.scalar(select(LotEvent.id).where(LotEvent.lot_id == parent.id, LotEvent.kind == "split", LotEvent.detail.like(f"Defrosted % as {lot.code};%"))) else None
+
+
+def _defrost_used(db: Session, lot: Lot) -> str | None:
+    """Why a defrost can no longer be undone, or None while the lot is still just defrosted: nothing has been made from it, issued, used or checked with it."""
+    if lot.status == "on_hold" and db.scalar(select(LotEvent.id).where(LotEvent.lot_id == lot.id, LotEvent.kind == "status")):
+        return f"{lot.code} was put on hold, so its defrost can no longer be undone"
+    if lot.status not in ("active", "on_hold"):
+        return f"{lot.code} is {lot.status.replace('_', ' ')}, so its defrost can no longer be undone"
+    if lot.packs_used:
+        return f"Packs of {lot.code} were already used, so its defrost can no longer be undone"
+    if db.scalar(select(func.count()).select_from(LotLink).where(LotLink.parent_id == lot.id)):
+        return f"{lot.code} was already portioned or issued, so its defrost can no longer be undone"
+    if db.scalar(select(func.count()).select_from(ReadingLot).join(TemperatureReading, TemperatureReading.id == ReadingLot.reading_id).join(Equipment, Equipment.id == TemperatureReading.equipment_id).where(
+            ReadingLot.lot_id == lot.id, Equipment.kind != "Defrosting", TemperatureReading.rejected_at.is_(None))):
+        return f"A monitoring check already used {lot.code}, so its defrost can no longer be undone"
+    return None
+
+
+@router.post("/{lot_id}/undo-defrost")
+def undo_defrost(lot_id: int, body: UndoDefrostIn, user: User = Depends(require("lot.manage")), db: Session = Depends(get_db)):
+    """A manager takes back a defrost entered by mistake, while the lot has not been used. A whole lot goes back to frozen with its old use-by; a part that was defrosted off a frozen lot is cancelled
+    and its quantity goes back to that lot. The lot's defrost history is removed from its timeline, the Defrosting log entries are rejected with the reason, and the undo is kept in the audit log."""
+    from .monitoring import void_reading
+    lot = _get(db, user, lot_id)
+    now, reason = timeutil.utc_now(), _clean(body.reason)
+    if lot.condition != "thawed" or lot.thawed_at is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only a defrosted lot can have its defrost undone")
+    blocked = _defrost_used(db, lot)
+    if blocked:
+        raise HTTPException(status.HTTP_409_CONFLICT, blocked)
+    parent = cut = _cut_from(db, lot)
+    for reading in _defrost_readings(db, lot):
+        void_reading(db, user, reading, f"Defrost undone by a manager: {reason}", now)
+    if cut:  # a part was defrosted off a frozen lot: the part is cancelled and the frozen lot has its quantity back
+        used = blockers(db, lot, frozenset({"lot_event", "lot_link", "reading_lot"}))
+        if used:
+            raise HTTPException(status.HTTP_409_CONFLICT, f"{lot.code} is used by {', '.join(used)}, so its defrost cannot be undone")
+        db.execute(delete(ReadingLot).where(ReadingLot.lot_id == lot.id))
+        db.execute(delete(LotEvent).where(LotEvent.lot_id == lot.id))
+        db.execute(delete(LotLink).where(LotLink.child_id == lot.id))
+        code = lot.code
+        db.delete(lot)
+        db.add(LotEvent(lot_id=parent.id, kind="undo", detail=f"Defrost of {code} undone by a manager: {reason}. Its quantity is back with {parent.code}"[:300], user_id=user.id, at=now))
+        audit(db, user, "lot.undo_defrost", "lot", parent.id, {"cancelled": code}, {"reason": reason})
+        db.commit()
+        return {**_lot(parent, _maps(db), now), "undone": code, "restored": "quantity"}
+    old = db.scalar(select(AuditLog).where(AuditLog.entity == "lot", AuditLog.entity_id == lot.id, AuditLog.action == "lot.thaw").order_by(AuditLog.id.desc()))
+    before = (old.before if old and old.before else {}) or {}
+    tz = db.get(Location, lot.location_id).timezone
+    if before.get("use_by"):
+        use_by = _moment(before["use_by"])
+    else:  # defrosted before the old date was kept: counted again from when the lot was made
+        use_by = use_by_for(db, lot.food_group, "frozen", lot.created_at, lot.expiry_on, tz, rule_required=False, vacuum=bool(lot.vacuum_packed))
+    was = lot.use_by
+    lot.condition, lot.thawed_at, lot.thawed_by, lot.defrost_method, lot.use_by = "frozen", None, None, None, use_by
+    if "pack_count" in before:
+        lot.pack_count, lot.pack_description = before["pack_count"], before["pack_description"]
+    if lot.status == "on_hold":  # the hold came from a too-warm core temperature at the end of this defrost
+        lot.status = "active"
+    db.execute(delete(LotEvent).where(LotEvent.lot_id == lot.id, LotEvent.kind.in_(("thaw", "defrosted", "defrost_check"))))
+    db.add(LotEvent(lot_id=lot.id, kind="undo", detail=f"Defrost undone by a manager: {reason}. Back to frozen, use by {timeutil.local_text(use_by, tz) if use_by else 'not set'}"[:300], user_id=user.id, at=now))
+    audit(db, user, "lot.undo_defrost", "lot", lot.id, {"use_by": iso(was), "condition": "thawed"}, {"use_by": iso(use_by), "condition": "frozen", "reason": reason})
+    db.commit()
+    return {**_lot(lot, _maps(db), now), "undone": lot.code, "restored": "frozen"}
 
 
 class BulkStatusIn(BaseModel):
@@ -1520,7 +1604,7 @@ def _uses(db: Session, lot_ids: list[int], maps: dict, codes: dict[int, str]) ->
              "tz": maps["tz"].get(r.location_id)} for r, eq, lot_id in rows]
 
 
-EVENT_TITLES = {"split": "Split", "thaw": "Defrosting started", "defrosted": "Defrosting finished", "defrost_check": "Defrost checked", "status": "Status changed", "issue": "Issued to outlet", "used": "Packs used"}
+EVENT_TITLES = {"split": "Split", "thaw": "Defrosting started", "defrosted": "Defrosting finished", "defrost_check": "Defrost checked", "status": "Status changed", "issue": "Issued to outlet", "used": "Packs used", "undo": "Defrost undone"}
 
 
 def _timeline(db: Session, family: list[Lot], uses: list[dict], maps: dict) -> list[dict]:
@@ -1574,6 +1658,7 @@ def _trace(db: Session, lot: Lot) -> dict:
     family = {"root_id": top.id, "lots": [_lot(x, maps, now) for x in whole],
               "links": [[a, b] for a, b in db.execute(select(LotLink.parent_id, LotLink.child_id).where(LotLink.child_id.in_(ids)))]}
     return {"family": family, "lot": _lot(lot, maps, now), "can_edit": blocked is None, "edit_blocked": blocked, "portion_edit_blocked": portion_edit_block(db, lot) if lot.kind == "portion" else None,
+            "undo_defrost_part": _cut_from(db, lot) is not None, "undo_defrost_blocked": (_defrost_used(db, lot) if lot.condition == "thawed" and lot.thawed_at else "Not defrosted"),
             "defrost": {"limits": defrost_limits(db, lot.location_id), "finished_at": iso(db.scalar(select(LotEvent.at).where(LotEvent.lot_id == lot.id, LotEvent.kind == "defrosted")))}, "balance": balance(db, lot), "back": [_lot(x, maps, now) for x in back], "forward": [_lot(x, maps, now) for x in forward],
             "uses_back": uses_back, "uses_forward": uses_forward, "timeline": _timeline(db, [*back, lot, *forward], [*uses_back, *uses_forward], maps),
             "events": [{"kind": e.kind, "detail": e.detail, "by": maps["user"].get(e.user_id), "at": iso(e.at)}
