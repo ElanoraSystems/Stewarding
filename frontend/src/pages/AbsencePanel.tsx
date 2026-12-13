@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
 import { Select } from '@/components/ui/select'
@@ -181,8 +182,8 @@ export function AbsencePanel({ canRecord = true }: { canRecord?: boolean }) {
                 {employees.data?.items.map((e) => <option key={e.id} value={e.id}>{e.full_name}</option>)}
               </Select>
             </Field>
-            <Field label="From"><Input required type="date" value={day} onChange={(e) => setDay(e.target.value)} /></Field>
-            <Field label="To (optional)"><Input type="date" value={dayTo} min={day} onChange={(e) => setDayTo(e.target.value)} /></Field>
+            <Field label="From"><DateInput required value={day} onChange={(v) => setDay(v)} /></Field>
+            <Field label="To (optional)"><DateInput value={dayTo} min={day} onChange={(v) => setDayTo(v)} /></Field>
             <Field label="Type">
               <Select value={kind} onChange={(e) => setKind(e.target.value)}>{ABSENCE_TYPES.map((t) => <option key={t} value={t}>{label(t)}</option>)}</Select>
             </Field>

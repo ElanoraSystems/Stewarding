@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
 import { CardGrid, RecordCard } from '@/components/ui/record-card'
@@ -303,8 +304,8 @@ export function RosterPage() {
                   {shifts.data?.filter((s) => s.active).map((s) => <option key={s.id} value={s.id}>{s.kind === 'weekoff' ? `${s.name} (week off)` : `${s.name} (${s.start_time.slice(0, 5)}-${s.end_time.slice(0, 5)})`}</option>)}
                 </Select>
               </Field>
-              <Field label="Valid from"><Input required type="date" value={draft.valid_from} onChange={(e) => setDraft({ ...draft, valid_from: e.target.value })} /></Field>
-              <Field label="Valid until (optional)"><Input type="date" min={draft.valid_from || undefined} value={draft.valid_to} onChange={(e) => setDraft({ ...draft, valid_to: e.target.value })} /></Field>
+              <Field label="Valid from"><DateInput required value={draft.valid_from} onChange={(v) => setDraft({ ...draft, valid_from: v })} /></Field>
+              <Field label="Valid until (optional)"><DateInput min={draft.valid_from || undefined} value={draft.valid_to} onChange={(v) => setDraft({ ...draft, valid_to: v })} /></Field>
             </div>
             <fieldset>
               <legend className="mb-2 text-sm font-medium">Days</legend>

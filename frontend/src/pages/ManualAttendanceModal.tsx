@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { LocationSelect } from '@/components/LocationSelect'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
 import { Select } from '@/components/ui/select'
@@ -52,7 +53,7 @@ export function ManualAttendanceModal({ onClose, onSaved }: { onClose: () => voi
           </Field>
         </div>
         <div className="grid gap-5 sm:grid-cols-3">
-          <Field label="Date"><Input required type="date" value={day} onChange={(e) => setDay(e.target.value)} /></Field>
+          <Field label="Date"><DateInput required value={day} onChange={(v) => setDay(v)} /></Field>
           <Field label="Punch in"><Input required type="time" value={checkIn} onChange={(e) => setCheckIn(e.target.value)} /></Field>
           <Field label={`Punch out${checkIn && checkOut && checkOut < checkIn ? ' (next day)' : ''}`}><Input required type="time" value={checkOut} onChange={(e) => setCheckOut(e.target.value)} /></Field>
         </div>

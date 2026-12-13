@@ -5,6 +5,7 @@ import { SignaturePad } from '@/components/SignaturePad'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
 import { Select } from '@/components/ui/select'
@@ -141,7 +142,7 @@ function SkipModal({ row, week, mode, onClose, onSaved }: { row: Row; week: stri
     <Modal open title={`Skip weeks: ${row.employee}`} onClose={onClose} footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={!from || (reason === 'other' && note.trim().length < 3)} onClick={save}>Skip {count} {count === 1 ? 'week' : 'weeks'}</Button></>}>
       <div className="space-y-4">
         <p className="text-sm text-ink-muted">The skipped weeks no longer count as missed and stop the reminders. Who skipped them, and why, is kept and shown on the report. You can skip up to 12 weeks back and 12 weeks ahead, for a planned holiday.</p>
-        <Field label="Starting with the week of"><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
+        <Field label="Starting with the week of"><DateInput value={from} onChange={(v) => setFrom(v)} /></Field>
         <Field label="How many weeks in a row"><Input type="number" min={1} max={12} value={weeks} onChange={(e) => setWeeks(Number(e.target.value))} /></Field>
         <Field label="Why"><Select value={reason} onChange={(e) => setReason(e.target.value as typeof reason)}>{REASONS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</Select></Field>
         <Field label={reason === 'other' ? 'Note (required)' : 'Note (optional)'}><Input maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} /></Field>

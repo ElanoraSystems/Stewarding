@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
 import { api } from '@/lib/api'
@@ -28,7 +29,7 @@ export function OpeningDateModal({ txn, onClose, onDone }: { txn: { id: number; 
       description={txn ? `Now dated ${fmtDateTime(txn.occurred_at)}. It must come before the other movements of this item here. Quantities do not change; costs and month-end figures follow the new date.` : undefined}
       footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={!ready} onClick={save}>Change the date</Button></>}>
       <div className="space-y-3">
-        <Field label="New date"><Input aria-label="New date" type="date" value={day} onChange={(e) => setDay(e.target.value)} /></Field>
+        <Field label="New date"><DateInput aria-label="New date" value={day} onChange={(v) => setDay(v)} /></Field>
         <Field label="Reason (at least 5 characters)"><Input aria-label="Reason" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
       </div>
     </Modal>

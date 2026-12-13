@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight, Search, X } from 'lucide-react'
 import { Fragment, useEffect, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Pagination } from '@/components/ui/pagination'
 import { Select } from '@/components/ui/select'
@@ -113,9 +114,9 @@ export function AuditPage() {
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
           <div className="flex items-center gap-2">
-            <Input aria-label="From date" type="date" className="w-40" value={range[0]} max={range[1] || undefined} onChange={(e) => narrow(setRange)([e.target.value, range[1]])} />
+            <DateInput aria-label="From date" className="w-40" value={range[0]} max={range[1] || undefined} onChange={(v) => narrow(setRange)([v, range[1]])} />
             <span aria-hidden className="text-ink-muted">to</span>
-            <Input aria-label="To date" type="date" className="w-40" value={range[1]} min={range[0] || undefined} onChange={(e) => narrow(setRange)([range[0], e.target.value])} />
+            <DateInput aria-label="To date" className="w-40" value={range[1]} min={range[0] || undefined} onChange={(v) => narrow(setRange)([range[0], v])} />
           </div>
           <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Quick date ranges">
             {PRESETS.filter((p) => QUICK.includes(p.key)).map((p) => (

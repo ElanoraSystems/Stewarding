@@ -4,7 +4,7 @@ import { ExportButtons } from '@/components/ExportButtons'
 import { ItemPicker } from '@/components/ItemPicker'
 import { LocationSelect } from '@/components/LocationSelect'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { DateInput } from '@/components/ui/date-input'
 import { Pagination } from '@/components/ui/pagination'
 import { Select } from '@/components/ui/select'
 import { EmptyState, SkeletonRows, Table, Td, Th } from '@/components/ui/table'
@@ -64,8 +64,8 @@ function Transactions() {
         </Select>
         <div className="w-72"><ItemPicker items={allItems} value={itemId} onChange={(id) => { setItemId(id); setPage(1) }} label="Filter by item" placeholder="All items - type to find one" /></div>
         {itemId && <Button variant="ghost" size="sm" onClick={() => { setItemId(''); setPage(1) }}>Clear item</Button>}
-        <Input aria-label="From date" type="date" className="w-auto" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1) }} />
-        <Input aria-label="To date" type="date" className="w-auto" value={to} onChange={(e) => { setTo(e.target.value); setPage(1) }} />
+        <DateInput aria-label="From date" className="w-auto" value={from} onChange={(v) => { setFrom(v); setPage(1) }} />
+        <DateInput aria-label="To date" className="w-auto" value={to} onChange={(v) => { setTo(v); setPage(1) }} />
         {me?.permissions.includes('stock.approve') && <Button variant="outline" className="ml-auto" onClick={() => setAdjusting(true)}>Adjust stock</Button>}
       </div>
       <AdjustStockModal open={adjusting} onClose={() => setAdjusting(false)} onDone={reload} />

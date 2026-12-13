@@ -2,7 +2,7 @@ import { Download } from 'lucide-react'
 import { useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { DateInput } from '@/components/ui/date-input'
 import { Modal } from '@/components/ui/modal'
 import { Select } from '@/components/ui/select'
 import { Skeleton, Table, Td, Th } from '@/components/ui/table'
@@ -74,8 +74,8 @@ export function ItemHistory({ item, onClose }: { item: { id: number; code: strin
           {([['all', 'All time', ''], ['year', 'This year', yearStart], ['month', 'This month', monthStart]] as const).map(([key, label, start]) => (
             <Button key={key} size="sm" variant={range === key ? 'default' : 'outline'} aria-pressed={range === key} onClick={() => pick(start)}>{label}</Button>
           ))}
-          <Input aria-label="From date" type="date" className="w-auto" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1) }} />
-          <Input aria-label="To date" type="date" className="w-auto" value={to} onChange={(e) => { setTo(e.target.value); setPage(1) }} />
+          <DateInput aria-label="From date" className="w-auto" value={from} onChange={(v) => { setFrom(v); setPage(1) }} />
+          <DateInput aria-label="To date" className="w-auto" value={to} onChange={(v) => { setTo(v); setPage(1) }} />
           <Button variant="outline" size="sm" onClick={download}><Download className="h-4 w-4" /> Download</Button>
         </div>
         {error ? <p role="alert" className="text-sm text-danger">{error}</p> : !data ? <Skeleton className="h-64 w-full" /> : (

@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { LocationSelect } from '@/components/LocationSelect'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/table'
@@ -119,7 +120,7 @@ function PlanForm({ plan, versions, reload }: { plan: Plan; versions: VersionRow
             </div>
             <div className="grid gap-2 sm:grid-cols-3">
               <Field label="Reference texts consulted (for example Codex CXC codes)"><Input aria-label={`${p.name} references`} maxLength={300} disabled={!canEdit} value={p.references} onChange={(e) => proc(pi, { references: e.target.value })} /></Field>
-              <Field label="Flow checked on site on"><Input aria-label={`${p.name} confirmed on`} type="date" disabled={!canEdit} value={p.confirmed_on} onChange={(e) => proc(pi, { confirmed_on: e.target.value })} /></Field>
+              <Field label="Flow checked on site on"><DateInput aria-label={`${p.name} confirmed on`} disabled={!canEdit} value={p.confirmed_on} onChange={(v) => proc(pi, { confirmed_on: v })} /></Field>
               <Field label="Checked by"><Input aria-label={`${p.name} confirmed by`} maxLength={120} disabled={!canEdit} value={p.confirmed_by} onChange={(e) => proc(pi, { confirmed_by: e.target.value })} /></Field>
             </div>
             <ol className="flex flex-wrap items-center gap-x-1 gap-y-2" aria-label={`Flow preview of ${p.name}`}>

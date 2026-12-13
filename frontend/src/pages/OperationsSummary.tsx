@@ -4,7 +4,7 @@ import { LocationSelect } from '@/components/LocationSelect'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
+import { DateInput } from '@/components/ui/date-input'
 import { Select } from '@/components/ui/select'
 import { EmptyState, Skeleton, Table, Td, Th } from '@/components/ui/table'
 import { useAuth } from '@/lib/auth'
@@ -64,7 +64,7 @@ export function OperationsSummary() {
           <option value="weekly">Weekly</option>
           <option value="monthly">Monthly</option>
         </Select>
-        <Input aria-label="Report date" type="date" className="w-auto" value={anchor} onChange={(e) => setAnchor(e.target.value)} />
+        <DateInput aria-label="Report date" className="w-auto" value={anchor} onChange={(v) => setAnchor(v)} />
         <LocationSelect allowAll value={locationId} onChange={setLocationId} />
       </div>
 
