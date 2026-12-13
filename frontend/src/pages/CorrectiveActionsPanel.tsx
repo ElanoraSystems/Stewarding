@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { DecisionButtons } from '@/components/DecisionButtons'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field } from '@/components/ui/field'
@@ -81,10 +82,7 @@ export function CorrectiveActionsPanel({ locationId, equipment, refreshKey, onRe
                     <Button size="sm" onClick={() => onRetest(a.equipment_id, a.reading_id, a.stage)}>Record retest</Button>
                   )}
                   {can('temp.review') && a.taken_by !== me?.id && a.status !== 'action_required' && (
-                    <>
-                      <Button size="sm" variant="outline" onClick={() => send(`${a.id}/decision`, { decision: 'approve' }, 'Action approved')}>Approve</Button>
-                      <Button size="sm" variant="danger" onClick={() => setDialog({ kind: 'reject', row: a })}>Reject</Button>
-                    </>
+                    <DecisionButtons compact onApprove={() => send(`${a.id}/decision`, { decision: 'approve' }, 'Action approved')} onReject={() => setDialog({ kind: 'reject', row: a })} />
                   )}
                 </div>
               </li>

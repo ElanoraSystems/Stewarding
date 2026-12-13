@@ -2,6 +2,7 @@ import { ChevronRight } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
+import { DecisionButtons } from '@/components/DecisionButtons'
 import { Button } from '@/components/ui/button'
 import { fmtDateTime } from '@/lib/format'
 import { groupNotes, KIND_TITLE, needsAcknowledging, needsDecision, type Note } from '@/lib/notes'
@@ -32,10 +33,7 @@ function Buttons({ n, canDecide, onRead, onAcknowledge, onDecide }: { n: Note } 
       {n.link && <Button asChild size="sm" variant="outline"><Link to={n.link}>Open</Link></Button>}
       {!n.read_at && !needsAcknowledging(n) && <Button size="sm" variant="ghost" onClick={() => onRead(n.id)}>Mark read</Button>}
       {canDecide && needsAcknowledging(n) && <Button size="sm" onClick={() => onAcknowledge([n.id])}>Acknowledge</Button>}
-      {canDecide && needsDecision(n) && <>
-        <Button size="sm" onClick={() => onDecide([n.id], 'approved')}>Approve</Button>
-        <Button size="sm" variant="outline" className="text-danger" onClick={() => onDecide([n.id], 'rejected')}>Reject</Button>
-      </>}
+      {canDecide && needsDecision(n) && <DecisionButtons onApprove={() => onDecide([n.id], 'approved')} onReject={() => onDecide([n.id], 'rejected')} />}
     </div>
   )
 }

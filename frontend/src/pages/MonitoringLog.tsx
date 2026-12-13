@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { AuthImage } from '@/components/AuthImage'
 import { DecisionDialog, type Decision } from '@/components/DecisionDialog'
 import { Badge } from '@/components/ui/badge'
+import { DecisionButtons } from '@/components/DecisionButtons'
 import { Button } from '@/components/ui/button'
 import { DateInput } from '@/components/ui/date-input'
 import { Pagination } from '@/components/ui/pagination'
@@ -101,10 +102,7 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
     r.reviewed_at ? <Badge tone="ok">Approved by {r.reviewed_by_name}</Badge>
       : r.rejected_at ? <span><Badge tone="critical">Rejected by {r.rejected_by_name}</Badge><span className="mt-1 block text-xs text-ink-muted">{r.reject_reason}</span></span>
       : canReview && r.recorded_by !== me?.id ? (
-        <span className="flex gap-1">
-          <Button size="sm" variant="outline" onClick={() => setDeciding({ ids: [r.id], initial: 'approved' })}>Approve</Button>
-          <Button size="sm" variant="ghost" className="text-danger" onClick={() => setDeciding({ ids: [r.id], initial: 'rejected' })}>Reject</Button>
-        </span>
+        <DecisionButtons onApprove={() => setDeciding({ ids: [r.id], initial: 'approved' })} onReject={() => setDeciding({ ids: [r.id], initial: 'rejected' })} />
       ) : <Badge title={r.recorded_by === me?.id ? 'You recorded this, so someone else approves it' : 'Waiting for a supervisor or manager'}>Awaiting approval</Badge>
   )
 
@@ -194,10 +192,7 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
                 {r.reviewed_at ? <Badge tone="ok">Approved by {r.reviewed_by_name}</Badge>
                   : r.rejected_at ? <span><Badge tone="critical">Rejected by {r.rejected_by_name}</Badge><span className="mt-1 block text-xs text-ink-muted">{r.reject_reason}</span></span>
                   : canReview && r.recorded_by !== me?.id ? (
-                    <span className="flex gap-1">
-                      <Button size="sm" variant="outline" onClick={() => setDeciding({ ids: [r.id], initial: 'approved' })}>Approve</Button>
-                      <Button size="sm" variant="ghost" className="text-danger" onClick={() => setDeciding({ ids: [r.id], initial: 'rejected' })}>Reject</Button>
-                    </span>
+                    <DecisionButtons compact onApprove={() => setDeciding({ ids: [r.id], initial: 'approved' })} onReject={() => setDeciding({ ids: [r.id], initial: 'rejected' })} />
                   ) : <Badge title={r.recorded_by === me?.id ? 'You recorded this, so someone else approves it' : 'Waiting for a supervisor or manager'}>Awaiting approval</Badge>}
               </Td>
             </tr>
