@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { LocationSelect } from '@/components/LocationSelect'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
+import { DateInput } from '@/components/ui/date-input'
 import { PRESETS, type Range } from '@/lib/dates'
 import { downloadFile } from '@/lib/download'
 import { useToast } from '@/lib/toast'
@@ -42,8 +42,8 @@ export function InspectorPack({ canExport }: { canExport: boolean }) {
         ))}
       </div>
       <div className="flex flex-wrap items-end gap-3">
-        <Field label="From"><Input type="date" value={range[0]} max={range[1] || undefined} onChange={(e) => setRange([e.target.value, range[1]])} /></Field>
-        <Field label="To"><Input type="date" value={range[1]} min={range[0]} onChange={(e) => setRange([range[0], e.target.value])} /></Field>
+        <Field label="From"><DateInput value={range[0]} max={range[1] || undefined} onChange={(v) => setRange([v, range[1]])} /></Field>
+        <Field label="To"><DateInput value={range[1]} min={range[0]} onChange={(v) => setRange([range[0], v])} /></Field>
         <Field label="Location"><LocationSelect allowAll value={locationId} onChange={setLocationId} /></Field>
       </div>
       {canExport ? (

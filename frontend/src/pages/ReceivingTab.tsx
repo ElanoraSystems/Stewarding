@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
 import { Pagination } from '@/components/ui/pagination'
@@ -265,8 +266,8 @@ export function ReceivingTab() {
             </Field>
             <WorkLocationSelect label="Location" fill value={locationId} onChange={setLocationId} />
             <Field label={docType === 'receipt' ? 'Invoice number' : 'Credit note number'}><Input value={invoice} onChange={(e) => setInvoice(e.target.value)} /></Field>
-            <Field label="Received on"><Input type="date" max={iso(new Date())} value={receivedOn} onChange={(e) => { setReceivedOn(e.target.value); if (!invoiceDateTouched) setInvoiceDate(e.target.value) }} /></Field>
-            <Field label="Invoice date"><Input type="date" max={iso(new Date())} value={invoiceDate} onChange={(e) => { setInvoiceDate(e.target.value); setInvoiceDateTouched(true) }} /></Field>
+            <Field label="Received on"><DateInput max={iso(new Date())} value={receivedOn} onChange={(v) => { setReceivedOn(v); if (!invoiceDateTouched) setInvoiceDate(v) }} /></Field>
+            <Field label="Invoice date"><DateInput max={iso(new Date())} value={invoiceDate} onChange={(v) => { setInvoiceDate(v); setInvoiceDateTouched(true) }} /></Field>
             <div className="sm:col-span-2"><Field label="Note"><Input value={note} onChange={(e) => setNote(e.target.value)} /></Field></div>
           </div>
           {suppliers.data?.length === 0 && <p className="text-sm text-warn">No suppliers yet. A manager adds them under Settings, Suppliers.</p>}
@@ -374,8 +375,8 @@ export function ReceivingTab() {
           <option value="invoice">By invoice date</option>
           <option value="received">By received date</option>
         </Select>
-        <Input aria-label="From date" type="date" className="w-auto" value={filterFrom} onChange={(e) => { setFilterFrom(e.target.value); setPage(1) }} />
-        <Input aria-label="To date" type="date" className="w-auto" value={filterTo} onChange={(e) => { setFilterTo(e.target.value); setPage(1) }} />
+        <DateInput aria-label="From date" className="w-auto" value={filterFrom} onChange={(v) => { setFilterFrom(v); setPage(1) }} />
+        <DateInput aria-label="To date" className="w-auto" value={filterTo} onChange={(v) => { setFilterTo(v); setPage(1) }} />
       </div>
       <ExportButtons kind="receipts" from={filterFrom} to={filterTo}
         filters={{ supplier_id: filterSupplier, status: filterStatus, q: search, date_by: dateBy }} />
@@ -417,8 +418,8 @@ export function ReceivingTab() {
       >
         <form id="edit-doc-form" onSubmit={saveEdit} className="grid gap-5 sm:grid-cols-2">
           <Field label="Invoice number"><Input required maxLength={60} value={edit.invoice} onChange={(e) => setEdit({ ...edit, invoice: e.target.value })} /></Field>
-          <Field label="Received on"><Input required type="date" max={iso(new Date())} value={edit.receivedOn} onChange={(e) => setEdit({ ...edit, receivedOn: e.target.value })} /></Field>
-          <Field label="Invoice date"><Input type="date" max={iso(new Date())} value={edit.invoiceDate} onChange={(e) => setEdit({ ...edit, invoiceDate: e.target.value })} /></Field>
+          <Field label="Received on"><DateInput required max={iso(new Date())} value={edit.receivedOn} onChange={(v) => setEdit({ ...edit, receivedOn: v })} /></Field>
+          <Field label="Invoice date"><DateInput max={iso(new Date())} value={edit.invoiceDate} onChange={(v) => setEdit({ ...edit, invoiceDate: v })} /></Field>
           <Field label="Note"><Input maxLength={1000} value={edit.note} onChange={(e) => setEdit({ ...edit, note: e.target.value })} /></Field>
         </form>
       </Modal>

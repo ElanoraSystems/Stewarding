@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { LocationSelect } from '@/components/LocationSelect'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
 import { Select } from '@/components/ui/select'
@@ -48,7 +49,7 @@ export function DayOffModal({ onClose, onSaved }: { onClose: () => void; onSaved
             {employees.data?.items.map((p) => <option key={p.id} value={p.id}>{p.full_name}</option>)}
           </Select>
         </Field>
-        <Field label="Date"><Input required type="date" value={day} onChange={(e) => setDay(e.target.value)} /></Field>
+        <Field label="Date"><DateInput required value={day} onChange={(v) => setDay(v)} /></Field>
         <Field label="Note (optional)"><Input maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
       </form>
     </Modal>

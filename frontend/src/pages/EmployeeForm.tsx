@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { PasswordInput } from '@/components/ui/password-input'
 import { Modal } from '@/components/ui/modal'
@@ -146,7 +147,7 @@ export function EmployeeForm({ open, employee, supervisors, onClose, onSaved }: 
               <Input maxLength={120} value={form.company} onChange={(e) => set('company', e.target.value)} />
             </Field>
             <Field label="Date of joining">
-              <Input type="date" value={form.date_joined} onChange={(e) => set('date_joined', e.target.value)} />
+              <DateInput value={form.date_joined} onChange={(v) => set('date_joined', v)} />
             </Field>
             <Field label="Phone">
               <Input type="tel" value={form.phone} onChange={(e) => set('phone', e.target.value)} />

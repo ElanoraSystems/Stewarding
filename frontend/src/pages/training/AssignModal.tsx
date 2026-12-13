@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
 import { api } from '@/lib/api'
@@ -102,7 +103,7 @@ export function AssignModal({ course, onClose, onDone }: { course: CourseRow; on
           </section>
         </div>
         <div className="max-w-xs">
-          <Field label="Due date (optional)"><Input type="date" min={today} value={due} onChange={(e) => setDue(e.target.value)} /></Field>
+          <Field label="Due date (optional)"><DateInput min={today} value={due} onChange={(v) => setDue(v)} /></Field>
         </div>
       </form>
     </Modal>

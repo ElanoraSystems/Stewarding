@@ -6,6 +6,7 @@ import { WorkLocationSelect } from '@/components/WorkLocationSelect'
 import { DecisionDialog } from '@/components/DecisionDialog'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
 import { Select } from '@/components/ui/select'
@@ -120,7 +121,7 @@ export function ChecklistsPage() {
                 </button>
               ))}
             </div>
-            {view !== 'overdue' && <Input aria-label="Date" type="date" className="w-auto" value={day} onChange={(e) => setDay(e.target.value)} />}
+            {view !== 'overdue' && <DateInput aria-label="Date" className="w-auto" value={day} onChange={(v) => setDay(v)} />}
             <Button type="button" variant="outline" size="sm" className="md:hidden" aria-expanded={moreFilters} onClick={() => setMoreFilters((m) => !m)}>
               {moreFilters ? 'Fewer filters' : `More filters${[frequency, status].filter(Boolean).length ? ` (${[frequency, status].filter(Boolean).length})` : ''}`}
             </Button>

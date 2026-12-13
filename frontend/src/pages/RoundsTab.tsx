@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { EmptyState, Skeleton } from '@/components/ui/table'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
@@ -82,7 +83,7 @@ export function RoundsTab() {
           <CardContent>
             <form onSubmit={start} className="grid gap-4 sm:grid-cols-2">
               <Field label="Name"><Input required minLength={2} maxLength={80} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-              <Field label="Finish counting by (optional)"><Input type="date" min={iso(new Date())} value={form.deadline} onChange={(e) => setForm({ ...form, deadline: e.target.value })} /></Field>
+              <Field label="Finish counting by (optional)"><DateInput min={iso(new Date())} value={form.deadline} onChange={(v) => setForm({ ...form, deadline: v })} /></Field>
               <fieldset className="sm:col-span-2">
                 <legend className="mb-1 text-sm font-medium">Locations to count</legend>
                 <div className="flex flex-wrap gap-x-5 gap-y-2">

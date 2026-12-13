@@ -10,7 +10,7 @@ import { CompliancePanel } from '@/pages/CompliancePanel'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
+import { DateInput } from '@/components/ui/date-input'
 import { Select } from '@/components/ui/select'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { EmptyState, Skeleton } from '@/components/ui/table'
@@ -140,8 +140,8 @@ export function ManagerDashboard() {
         </Button>
       </div>
       {moreFilters && <div className="filter-bar">
-        <Input aria-label="From date" type="date" className="w-auto" value={from} onChange={(e) => setFrom(e.target.value)} />
-        <Input aria-label="To date" type="date" className="w-auto" value={to} onChange={(e) => setTo(e.target.value)} />
+        <DateInput aria-label="From date" className="w-auto" value={from} onChange={(v) => setFrom(v)} />
+        <DateInput aria-label="To date" className="w-auto" value={to} onChange={(v) => setTo(v)} />
         {show('people') && (
           <Select aria-label="Employee" className="w-auto" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
             <option value="">All employees</option>

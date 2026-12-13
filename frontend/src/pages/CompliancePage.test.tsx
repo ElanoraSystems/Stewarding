@@ -45,7 +45,7 @@ describe('CompliancePage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Return to work' }))
     const clear = screen.getByRole('button', { name: 'Clear to return' }) as HTMLButtonElement
     expect(clear.disabled).toBe(true)
-    await userEvent.type(screen.getByLabelText('Free of symptoms since'), '2026-11-28')
+    await userEvent.type(screen.getByLabelText('Free of symptoms since'), '28/11/2026')
     await userEvent.type(screen.getByLabelText('Note (required)'), 'Two days clear')
     await userEvent.click(clear)
     expect(mocks.api).toHaveBeenCalledWith('/compliance/exclusions/3/return', { body: { symptom_free_since: '2026-11-28', note: 'Two days clear' } })

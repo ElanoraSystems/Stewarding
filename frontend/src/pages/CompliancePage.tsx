@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router-dom'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
 import { Select } from '@/components/ui/select'
@@ -94,8 +95,8 @@ function AddDoc({ onClose, onSaved }: { onClose: () => void; onSaved: () => void
         <Field label="Kind of document"><Select value={form.kind} onChange={set('kind')}><option value="">Choose</option>{kinds.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</Select></Field>
         <Field label="Number or reference (optional)"><Input value={form.reference} maxLength={120} onChange={set('reference')} /></Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Issued (optional)"><Input type="date" value={form.issued_on} onChange={set('issued_on')} /></Field>
-          <Field label="Expires (leave empty if it does not)"><Input type="date" value={form.expires_on} onChange={set('expires_on')} /></Field>
+          <Field label="Issued (optional)"><DateInput value={form.issued_on} onChange={(v) => set('issued_on')({ target: { value: v } })} /></Field>
+          <Field label="Expires (leave empty if it does not)"><DateInput value={form.expires_on} onChange={(v) => set('expires_on')({ target: { value: v } })} /></Field>
         </div>
         <Field label="Notes (optional)"><Input value={form.notes} maxLength={300} onChange={set('notes')} /></Field>
       </div>
@@ -159,7 +160,7 @@ function ReturnToWork({ x, hours, onClose, onSaved }: { x: Exclusion; hours: num
     <Modal open title={`${x.employee}: return to work`} onClose={onClose} footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={!free || note.trim().length < 5} onClick={save}>Clear to return</Button></>}>
       <div className="space-y-4">
         <p className="text-sm text-ink-muted">They can return once they have been free of symptoms for {hours} hours.</p>
-        <Field label="Free of symptoms since"><Input type="date" value={free} onChange={(e) => setFree(e.target.value)} /></Field>
+        <Field label="Free of symptoms since"><DateInput value={free} onChange={(v) => setFree(v)} /></Field>
         <Field label="Note (required)"><textarea className={textarea} rows={2} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
       </div>
     </Modal>

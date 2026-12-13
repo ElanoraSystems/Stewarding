@@ -5,6 +5,7 @@ import { LocationSelect } from '@/components/LocationSelect'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
 import { Select } from '@/components/ui/select'
@@ -168,7 +169,7 @@ function CapaDetail({ capa, onClose, onChanged }: { capa: Capa; onClose: () => v
         {editable && (
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Owner"><Select value={value('owner_id')} onChange={set('owner_id')}><option value="">Not assigned</option>{(people ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></Field>
-            <Field label="Due"><Input type="date" value={value('due_date')} onChange={set('due_date')} /></Field>
+            <Field label="Due"><DateInput value={value('due_date')} onChange={(v) => set('due_date')({ target: { value: v } })} /></Field>
             <Field label="Severity"><Select value={value('severity')} onChange={set('severity')}>{SEVERITIES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</Select></Field>
           </div>
         )}

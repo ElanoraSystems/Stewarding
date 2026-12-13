@@ -4,6 +4,7 @@ import { LocationSelect } from '@/components/LocationSelect'
 import { SectionTabs, type TabGroup } from '@/components/SectionTabs'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/table'
@@ -94,8 +95,8 @@ export function ReportsPage() {
                 ))}
               </div>
               <div className="flex flex-wrap items-end gap-3">
-                <Field label="From"><Input type="date" value={range[0]} max={range[1] || undefined} onChange={(e) => setRange([e.target.value, range[1]])} /></Field>
-                <Field label="To"><Input type="date" value={range[1]} min={range[0]} onChange={(e) => setRange([range[0], e.target.value])} /></Field>
+                <Field label="From"><DateInput value={range[0]} max={range[1] || undefined} onChange={(v) => setRange([v, range[1]])} /></Field>
+                <Field label="To"><DateInput value={range[1]} min={range[0]} onChange={(v) => setRange([range[0], v])} /></Field>
                 <Field label="Location"><LocationSelect allowAll value={locationId} onChange={setLocationId} /></Field>
                 {has('employee') && (
                   <Field label="Employee">

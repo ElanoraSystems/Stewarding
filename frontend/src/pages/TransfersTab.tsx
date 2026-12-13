@@ -5,6 +5,7 @@ import { AssetTagPicker } from '@/components/AssetTagPicker'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { StatusBadge } from '@/components/ui/status-badge'
@@ -154,7 +155,7 @@ export function TransfersTab() {
               <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={catchUp} onChange={(e) => setCatchUp(e.target.checked)} /> The stock was already moved (a catch-up)</label>
               {catchUp && (
                 <div className="space-y-1">
-                  <Field label="Date it was moved"><Input aria-label="Date it was moved" type="date" className="w-auto" max={iso(new Date())} min={iso(new Date(Date.now() - 90 * 86400000))} value={movedOn} onChange={(e) => setMovedOn(e.target.value)} /></Field>
+                  <Field label="Date it was moved"><DateInput aria-label="Date it was moved" className="w-auto" max={iso(new Date())} min={iso(new Date(Date.now() - 90 * 86400000))} value={movedOn} onChange={(v) => setMovedOn(v)} /></Field>
                   <p className="text-xs text-ink-muted">Records the move on that date, up to 90 days back, and updates both locations at once. It cannot be dated before a count already posted at either place.</p>
                 </div>
               )}

@@ -4,7 +4,7 @@ import { AuthImage } from '@/components/AuthImage'
 import { DecisionDialog, type Decision } from '@/components/DecisionDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { DateInput } from '@/components/ui/date-input'
 import { Pagination } from '@/components/ui/pagination'
 import { Select } from '@/components/ui/select'
 import { StatusBadge } from '@/components/ui/status-badge'
@@ -125,8 +125,8 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
           <option value="true">Passed</option>
           <option value="false">Failed</option>
         </Select>
-        <Input aria-label="From date" type="date" className="w-auto" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1) }} />
-        <Input aria-label="To date" type="date" className="w-auto" value={to} onChange={(e) => { setTo(e.target.value); setPage(1) }} />
+        <DateInput aria-label="From date" className="w-auto" value={from} onChange={(v) => { setFrom(v); setPage(1) }} />
+        <DateInput aria-label="To date" className="w-auto" value={to} onChange={(v) => { setTo(v); setPage(1) }} />
         {locationId && <Button size="sm" variant="outline" onClick={() => setShowUnlinked(true)}>Not linked to a batch</Button>}
       </div>
       {canReview && pending.length > 0 && (

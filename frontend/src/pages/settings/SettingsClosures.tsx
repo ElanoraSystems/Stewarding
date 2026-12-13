@@ -4,6 +4,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field } from '@/components/ui/field'
+import { DateInput } from '@/components/ui/date-input'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { EmptyState, Skeleton } from '@/components/ui/table'
@@ -58,8 +59,8 @@ export function SettingsClosures() {
                 {me?.locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
               </Select>
             </Field>
-            <Field label="From"><Input required type="date" value={form.start} onChange={(e) => setForm({ ...form, start: e.target.value, end: form.end < e.target.value ? e.target.value : form.end })} /></Field>
-            <Field label="To"><Input required type="date" min={form.start} value={form.end} onChange={(e) => setForm({ ...form, end: e.target.value })} /></Field>
+            <Field label="From"><DateInput required value={form.start} onChange={(v) => setForm({ ...form, start: v, end: form.end < v ? v : form.end })} /></Field>
+            <Field label="To"><DateInput required min={form.start} value={form.end} onChange={(v) => setForm({ ...form, end: v })} /></Field>
             <Field label="Reason"><Input required minLength={2} maxLength={200} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></Field>
             <div className="sm:col-span-2 lg:col-span-4"><Button type="submit"><Plus className="h-4 w-4" /> Mark as closed</Button></div>
           </form>

@@ -156,8 +156,8 @@ export function AttendancePage() {
         {canView && (
           <div className="filter-bar">
             {byLocation && <LocationSelect allowAll value={locationId} onChange={(id) => { setLocationId(id); setPage(1) }} />}
-            <Input aria-label="From date" type="date" className="w-auto" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1) }} />
-            <Input aria-label="To date" type="date" className="w-auto" value={to} onChange={(e) => { setTo(e.target.value); setPage(1) }} />
+            <DateInput aria-label="From date" className="w-auto" value={from} onChange={(v) => { setFrom(v); setPage(1) }} />
+            <DateInput aria-label="To date" className="w-auto" value={to} onChange={(v) => { setTo(v); setPage(1) }} />
             <div role="group" aria-label="Quick dates" className="flex gap-2">
               {QUICK_DAYS.map(([text, back]) => {
                 const day = dayIso(back)

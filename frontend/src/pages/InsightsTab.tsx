@@ -4,7 +4,7 @@ import { KpiCard } from '@/components/KpiCard'
 import { LocationSelect } from '@/components/LocationSelect'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
+import { DateInput } from '@/components/ui/date-input'
 import { Select } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/table'
 import { PRESETS, type Range } from '@/lib/dates'
@@ -54,8 +54,8 @@ export function InsightsTab() {
         <Button size="sm" variant={preset === 'custom' ? 'default' : 'outline'} onClick={() => setPreset('custom')}>Custom period</Button>
         {preset === 'custom' && (
           <>
-            <Input aria-label="From date" type="date" className="w-auto" value={custom[0]} max={custom[1] || undefined} onChange={(e) => setCustom([e.target.value, custom[1]])} />
-            <Input aria-label="To date" type="date" className="w-auto" value={custom[1]} min={custom[0] || undefined} onChange={(e) => setCustom([custom[0], e.target.value])} />
+            <DateInput aria-label="From date" className="w-auto" value={custom[0]} max={custom[1] || undefined} onChange={(v) => setCustom([v, custom[1]])} />
+            <DateInput aria-label="To date" className="w-auto" value={custom[1]} min={custom[0] || undefined} onChange={(v) => setCustom([custom[0], v])} />
           </>
         )}
         <LocationSelect allowAll value={locationId} onChange={setLocationId} />
