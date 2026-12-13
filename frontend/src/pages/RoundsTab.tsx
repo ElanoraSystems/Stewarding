@@ -10,7 +10,7 @@ import { EmptyState, Skeleton } from '@/components/ui/table'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
-import { fmtDate, fmtDateTime } from '@/lib/format'
+import { fmtDate, fmtDateTime, plural } from '@/lib/format'
 import { iso } from '@/lib/dates'
 import { useRun } from '@/lib/toast'
 import { useApi } from '@/lib/useApi'
@@ -133,7 +133,7 @@ export function RoundsTab() {
                           <span className="font-medium">{l.location}</span>
                           <Badge tone={l.status === 'done' ? 'ok' : 'neutral'}>{l.status === 'done' ? 'Counted' : 'Counting'}</Badge>
                         </div>
-                        <p className="mt-1 text-xs text-ink-muted">{l.counted_items} item(s) entered{l.updated_at ? `, last saved ${fmtDateTime(l.updated_at)}` : ''}</p>
+                        <p className="mt-1 text-xs text-ink-muted">{plural(l.counted_items, 'item')} entered{l.updated_at ? `, last saved ${fmtDateTime(l.updated_at)}` : ''}</p>
                         {current.status === 'counting' && (
                           <Button size="sm" variant={l.status === 'done' ? 'outline' : 'default'} className="mt-2" onClick={() => setCounting({ id: l.location_id, name: l.location })}>
                             {l.status === 'done' ? 'View or reopen' : 'Count here'}

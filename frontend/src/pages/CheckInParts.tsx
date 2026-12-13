@@ -1,4 +1,5 @@
 import { CameraOff, Check, MapPin, UserX, type LucideIcon } from 'lucide-react'
+import { plural } from '@/lib/format'
 import { useEffect, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -81,7 +82,7 @@ export function Summary({ worked, inTime, outTime, openTasks, onDone }: { worked
           <span aria-hidden className="h-0.5 flex-1 rounded bg-gradient-to-r from-hero-a to-[#7fd6c2]" />
           <div className="flex-1"><p className="text-xs font-bold uppercase tracking-wider text-ink-muted">Out</p><p className="mt-1 text-2xl font-bold tabular-nums">{outTime}</p></div>
         </div>
-        {openTasks > 0 && <p className="mt-4 rounded-xl bg-warn-soft px-3 py-2 text-sm font-semibold text-warn">Left with {openTasks} task(s) still open</p>}
+        {openTasks > 0 && <p className="mt-4 rounded-xl bg-warn-soft px-3 py-2 text-sm font-semibold text-warn">Left with {plural(openTasks, 'task')} still open</p>}
       </div>
       <Button onClick={onDone} className="ci-press mt-auto h-14 w-full rounded-2xl bg-white text-base font-bold text-brand-deep hover:bg-white/90">Done</Button>
     </Overlay>

@@ -150,7 +150,7 @@ export function SplitLotForm({ onSaved, initialLot }: { onSaved: () => void; ini
             <Stat label="Waste" value={`${balance.waste} ${balance.unit}`} />
             <Stat label="Left to portion" value={`${balance.left} ${balance.unit}`} tone={balance.left <= 0 ? 'text-danger' : 'text-ok'} />
           </dl>
-          {balance.unmeasured > 0 && <p className="text-xs text-ink-muted">{balance.unmeasured} earlier portion lot(s) have no comparable quantity and are not counted.</p>}
+          {balance.unmeasured > 0 && <p className="text-xs text-ink-muted">{balance.unmeasured === 1 ? '1 earlier portion lot has' : `${balance.unmeasured} earlier portion lots have`} no comparable quantity and {balance.unmeasured === 1 ? 'is' : 'are'} not counted.</p>}
         </div>
       )}
       {parent && !balance && <p className="text-sm text-ink-muted">No quantity was recorded when this lot was received, so no balance is shown.</p>}

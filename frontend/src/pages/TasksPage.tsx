@@ -11,7 +11,7 @@ import { StatusBadge } from '@/components/ui/status-badge'
 import { EmptyState, Skeleton, Table, Td, Th } from '@/components/ui/table'
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
-import { fmtDateTime, label } from '@/lib/format'
+import { fmtDateTime, label, plural } from '@/lib/format'
 import { ApprovalsTab, type Waiting } from '@/pages/ApprovalsTab'
 import { PushToggle } from '@/components/PushToggle'
 import { useRun, useToast } from '@/lib/toast'
@@ -125,7 +125,7 @@ function Notifications() {
       </div>
       {(warnings.length > 0 || decisions.length > 0) && (
         <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-sm">
-          <span>{warnings.length + decisions.length} alert{warnings.length + decisions.length === 1 ? '' : 's'} on this page need you</span>
+          <span>{plural(warnings.length + decisions.length, 'alert')} on this page {warnings.length + decisions.length === 1 ? 'needs' : 'need'} you</span>
           {warnings.length > 0 && <Button size="sm" onClick={() => acknowledge(warnings.map((n) => n.id))}>Acknowledge all ({warnings.length})</Button>}
           {decisions.length > 0 && <>
             <Button size="sm" variant="outline" onClick={() => setSelected(decisions.map((n) => n.id))}>Select requests</Button>

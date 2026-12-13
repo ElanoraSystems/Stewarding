@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from ..text import plural
 from .. import timeutil
 from ..audit import audit
 from ..db import get_db
@@ -560,7 +561,7 @@ def post_round(round_id: int, body: PostIn | None = None, user: User = Depends(_
     rows = review_rows(db, round_)
     open_items = [r["name"] for r in rows if r["unaccounted"] and r["state"] != "approved"]
     if open_items:
-        raise HTTPException(status.HTTP_409_CONFLICT, f"{len(open_items)} item(s) still have unaccounted stock that is not approved: " + ", ".join(open_items[:6]))
+        raise HTTPException(status.HTTP_409_CONFLICT, f"{plural(len(open_items), 'item')} {'has' if len(open_items) == 1 else 'have'} unaccounted stock that is not approved: " + ", ".join(open_items[:6]))
     counted, _ = round_counts(db, round_)
     later = movements_after(db, round_)
     items = {i.id: i for i in db.scalars(select(InventoryItem))}

@@ -11,7 +11,7 @@ import { EmptyState, Skeleton } from '@/components/ui/table'
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { iso } from '@/lib/dates'
-import { fmtDate } from '@/lib/format'
+import { fmtDate, plural } from '@/lib/format'
 import { useRun, useToast } from '@/lib/toast'
 import { useApi } from '@/lib/useApi'
 
@@ -42,7 +42,7 @@ export function SettingsClosures() {
     if (ok) {
       setForm({ ...form, reason: '' })
       reload()
-      if (waived) toast('ok', `${waived} task(s) already on the list for those days were set aside as "closed"`)
+      if (waived) toast('ok', `${plural(waived, 'task')} already on the list for those days ${waived === 1 ? 'was' : 'were'} set aside as "closed"`)
     }
   }
 

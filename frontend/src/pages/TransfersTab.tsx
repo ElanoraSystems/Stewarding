@@ -14,7 +14,7 @@ import { StatusBadge } from '@/components/ui/status-badge'
 import { EmptyState } from '@/components/ui/table'
 import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
-import { fmtDateTime } from '@/lib/format'
+import { fmtDateTime, plural } from '@/lib/format'
 import { useRun } from '@/lib/toast'
 import { qs, useApi } from '@/lib/useApi'
 import { useAllItems } from '@/lib/useItems'
@@ -92,7 +92,7 @@ export function TransfersTab() {
       else found.set(item.id, (found.get(item.id) ?? 0) + qty)
     }
     entry.load([...found].map(([id, qty]) => ({ item: String(id), qty: String(qty), tags: [] as number[] })))
-    setPasteMsg(`${found.size} line(s) added.${unknown.length ? ` Not understood: ${unknown.slice(0, 6).join(', ')}${unknown.length > 6 ? '...' : ''}` : ''}`)
+    setPasteMsg(`${plural(found.size, 'line')} added.${unknown.length ? ` Not understood: ${unknown.slice(0, 6).join(', ')}${unknown.length > 6 ? '...' : ''}` : ''}`)
     if (unknown.length === 0) setPasted(null)
   }
 

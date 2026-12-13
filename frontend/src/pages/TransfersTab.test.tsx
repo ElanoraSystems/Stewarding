@@ -64,7 +64,7 @@ describe('TransfersTab catch-up', () => {
     await user.click(screen.getByRole('button', { name: 'Paste a list' }))
     await user.type(screen.getByLabelText('Pasted list'), 'PL-001 12{enter}pl-001, 3{enter}NOPE 4')
     await user.click(screen.getByRole('button', { name: 'Add these lines' }))
-    expect(screen.getByText(/1 line\(s\) added\. Not understood: NOPE/)).toBeTruthy()      // the same code twice is one line of 15
+    expect(screen.getByText(/1 line added\. Not understood: NOPE/)).toBeTruthy()      // the same code twice is one line of 15
     await user.click(screen.getByLabelText(/already moved/))
     fireEvent.change(screen.getByLabelText('Date it was moved'), { target: { value: '2026-02-20' } })
     await user.click(screen.getByRole('button', { name: 'Record the move' }))
