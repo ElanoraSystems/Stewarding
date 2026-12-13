@@ -1,6 +1,7 @@
 """In-house batches: a dish cooked in the kitchen has no supplier lot, so its name gets the day it was made and a number.
 "Chicken curry" cooled on 10 May 2026 becomes "Chicken curry · 10 May 2026 · #1"; a second one the same day is "#2".
 Reheating and defrosting pick the batch from a list, so the same label (and the history that goes with it) follows the food."""
+import difflib
 import re
 from datetime import datetime, timedelta
 
@@ -111,3 +112,25 @@ def trace(db: Session, equipment: list[Equipment], location_id: int, label: str)
                "defrosted": sum(x["kind"] == "Defrosting" and x["phase"] == "start" for x in steps), "reheated": sum(x["kind"] == "Reheating" and x["phase"] == "start" for x in steps),
                "failed": sum(x["passed"] is False for x in steps), "by_name_only": sum(x["joined_by"] == "name" and x["kind"] != COOKING_KIND for x in steps)}
     return {"label": label, "steps": steps, "summary": summary}
+
+
+def unlinked(db: Session, equipment: list[Equipment], location_id: int, days: int = 30) -> list[dict]:
+    """Reheating and Defrosting time ins naming a dish that is joined to no cooled batch, newest first, each with the closest cooled batch it may have meant."""
+    kinds = {e.id: e for e in equipment if e.location_id == location_id}
+    since = timeutil.utc_now() - timedelta(days=days)
+    rows = db.execute(select(TemperatureReading, EquipmentSchedule).join(EquipmentSchedule, EquipmentSchedule.id == TemperatureReading.schedule_id).where(
+        TemperatureReading.equipment_id.in_(kinds), TemperatureReading.rejected_at.is_(None), TemperatureReading.recorded_at >= since)).all() if kinds else []
+    lots = set(db.scalars(select(ReadingLot.reading_id).where(ReadingLot.reading_id.in_([r.id for r, _ in rows])))) if rows else set()  # a reading with lots is tracked by its lots
+    cooled = {(r.reference or "").lower(): r for r, s in rows if kinds[r.equipment_id].kind == BATCH_KIND and s.phase == "start" and r.reference}
+    names: dict[str, list[str]] = {}  # the dish name without its day and number, so a typo is matched against the name
+    for full in cooled:
+        names.setdefault(full.split(" · ")[0], []).append(full)
+    out = []
+    for r, s in sorted(rows, key=lambda x: (x[0].recorded_at, x[0].id), reverse=True):
+        if kinds[r.equipment_id].kind not in FOLLOW_KINDS or s.phase != "start" or r.cooked_from_id or r.id in lots or not (r.reference or "").strip():
+            continue
+        close = difflib.get_close_matches(r.reference.strip().lower().split(" · ")[0], list(names), n=1, cutoff=0.7)
+        close = [max(names[close[0]], key=lambda f: cooled[f].recorded_at)] if close else []  # the latest batch of that dish
+        out.append({"id": r.id, "kind": kinds[r.equipment_id].kind, "point": kinds[r.equipment_id].name, "reference": r.reference, "at": r.recorded_at.isoformat() + "Z",
+                    "recorded_by": r.recorded_by, "maybe": cooled[close[0]].reference if close else None, "maybe_id": cooled[close[0]].id if close else None})
+    return out

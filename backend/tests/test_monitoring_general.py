@@ -62,7 +62,7 @@ def test_a_check_can_demand_a_batch_reference(client, login, db, clock):
     missing = record(client, m, eq, sched, 80)
     assert missing.status_code == 400 and "reference" in missing.json()["detail"]
     saved = record(client, m, eq, sched, 80, reference="  Chicken batch 12 ").json()
-    assert saved["reference"] == "Chicken batch 12 · 2 Mar 2026 · #1" and  # a Cooking name gets the day and a number saved["passed"] is True
+    assert saved["reference"] == "Chicken batch 12 · 2 Mar 2026 · #1" and saved["passed"] is True  # a Cooking name gets the day and a number
 
 
 def test_weekly_and_monthly_checks_are_due_only_on_their_days(client, login, db, clock):

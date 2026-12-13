@@ -14,6 +14,7 @@ import { useAuth } from '@/lib/auth'
 import { fmtDateTime, fmtLate, label } from '@/lib/format'
 import { useRun } from '@/lib/toast'
 import { qs, useApi } from '@/lib/useApi'
+import { UnlinkedBatchesModal } from '@/pages/UnlinkedBatchesModal'
 import { BatchTraceModal, LABELLED } from '@/pages/BatchTraceModal'
 import type { EquipmentItem } from '@/pages/MonitoringRecordForm'
 
@@ -68,6 +69,7 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
   const [to, setTo] = useState('')
   const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<number[]>([])
+  const [showUnlinked, setShowUnlinked] = useState(false)
   const [tracing, setTracing] = useState<string | null>(null)
   const [deciding, setDeciding] = useState<{ ids: number[]; initial: Decision } | null>(null)
   const timezone = me?.locations.find((l) => l.id === locationId)?.timezone
@@ -125,6 +127,7 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
         </Select>
         <Input aria-label="From date" type="date" className="w-auto" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1) }} />
         <Input aria-label="To date" type="date" className="w-auto" value={to} onChange={(e) => { setTo(e.target.value); setPage(1) }} />
+        {locationId && <Button size="sm" variant="outline" onClick={() => setShowUnlinked(true)}>Not linked to a batch</Button>}
       </div>
       {canReview && pending.length > 0 && (
         <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-sm">
@@ -203,6 +206,7 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
       </Table>
       </div>
       {data?.items.length === 0 && <EmptyState title="No checks recorded for this selection" />}
+      <UnlinkedBatchesModal open={showUnlinked} locationId={locationId} timezone={timezone} onClose={() => setShowUnlinked(false)} onTrace={(l) => { setShowUnlinked(false); setTracing(l) }} />
       <BatchTraceModal label={tracing} locationId={locationId} timezone={timezone} onClose={() => setTracing(null)} />
       <DecisionDialog open={deciding !== null} initial={deciding?.initial} title={`Approve or reject ${deciding?.ids.length ?? 0} reading${deciding?.ids.length === 1 ? '' : 's'}`}
         subject="A rejected reading is recorded again by the person who took it, and the check shows as due until they do." onClose={() => setDeciding(null)} onDecide={decide} />
