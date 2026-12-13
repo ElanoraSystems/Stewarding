@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { LocationSelect } from '@/components/LocationSelect'
+import { DecisionButtons } from '@/components/DecisionButtons'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field } from '@/components/ui/field'
@@ -79,18 +80,12 @@ export function BreakagePage() {
     if (i.reported_by === me?.id) return null
     if (i.status === 'reported' && can('breakage.review')) {
       return (
-        <>
-          <Button size="sm" onClick={() => open('review', i)}>Review</Button>
-          <Button size="sm" variant="outline" onClick={() => open('reject', i)}>Reject</Button>
-        </>
+        <DecisionButtons compact approveLabel="Review" onApprove={() => open('review', i)} onReject={() => open('reject', i)} />
       )
     }
     if (i.status === 'pending_approval' && can('breakage.approve')) {
       return (
-        <>
-          <Button size="sm" onClick={() => open('approve', i)}>Approve</Button>
-          <Button size="sm" variant="outline" onClick={() => open('reject', i)}>Reject</Button>
-        </>
+        <DecisionButtons compact onApprove={() => open('approve', i)} onReject={() => open('reject', i)} />
       )
     }
     return null

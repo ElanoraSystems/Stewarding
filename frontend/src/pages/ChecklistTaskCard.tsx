@@ -1,6 +1,7 @@
 import { CheckCircle2, Clock, UserPlus } from 'lucide-react'
 import { useState } from 'react'
 import { useTick } from '@/lib/useTick'
+import { DecisionButtons } from '@/components/DecisionButtons'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
 import { SignedNumberInput } from '@/components/ui/signed-number-input'
@@ -118,10 +119,7 @@ export function ChecklistTaskCard({ item, timezone, staff, onChanged, selection,
               : <Button size="sm" onClick={() => setDialog('complete')}><CheckCircle2 className="h-4 w-4" /> Complete</Button>
           )}
           {status === 'pending_verification' && can('checklist.verify') && item.completed_by !== me?.id && (
-            <>
-              <Button size="sm" onClick={() => setDecide('approved')}>Approve</Button>
-              <Button size="sm" variant="outline" className="text-danger" onClick={() => setDecide('rejected')}>Reject</Button>
-            </>
+            <DecisionButtons onApprove={() => setDecide('approved')} onReject={() => setDecide('rejected')} />
           )}
           {!FINISHED.includes(status) && can('checklist.verify') && (
             <Button size="sm" variant="ghost" onClick={() => setDialog('waive')}>Waive</Button>

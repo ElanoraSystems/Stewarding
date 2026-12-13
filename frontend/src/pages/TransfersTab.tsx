@@ -2,6 +2,8 @@ import { Check, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { AssetTagPicker } from '@/components/AssetTagPicker'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { DecisionButtons } from '@/components/DecisionButtons'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Field } from '@/components/ui/field'
@@ -93,12 +95,15 @@ export function TransfersTab() {
     if (unknown.length === 0) setPasted(null)
   }
 
+  const [rejecting, setRejecting] = useState<number | null>(null)
   async function decide(id: number, approve: boolean) {
     if (await run(() => api(`/stock/transfers/${id}/decision`, { body: { approve } }), approve ? 'Transfer approved' : 'Transfer rejected')) reload()
   }
 
   return (
     <div className="space-y-4">
+      <ConfirmDialog open={rejecting !== null} title="Reject this transfer?" message={`Transfer #${rejecting ?? ''} will be rejected and the stock stays where it is.`} confirmLabel="Reject transfer"
+        onCancel={() => setRejecting(null)} onConfirm={() => { const id = rejecting; setRejecting(null); if (id !== null) void decide(id, false) }} />
       <Card>
         <CardHeader><CardTitle>New transfer</CardTitle></CardHeader>
         <CardContent className="space-y-3">
@@ -179,9 +184,8 @@ export function TransfersTab() {
             </ul>
             <p className="text-ink-muted">{fmtDateTime(t.requested_at)}{t.total_value > 0 && <span> - total {money(t.total_value)}</span>}</p>
             {t.status === 'requested' && canApprove && t.requested_by !== me?.id && (
-              <div className="mt-2 flex gap-2">
-                <Button size="sm" onClick={() => decide(t.id, true)}>Approve</Button>
-                <Button size="sm" variant="danger" onClick={() => decide(t.id, false)}>Reject</Button>
+              <div className="mt-2">
+                <DecisionButtons onApprove={() => decide(t.id, true)} onReject={() => setRejecting(t.id)} />
               </div>
             )}
           </li>

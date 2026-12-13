@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { TransfersTab } from '@/pages/TransfersTab'
 
-const mocks = vi.hoisted(() => ({ api: vi.fn(async () => ({})) }))
+const mocks = vi.hoisted(() => ({ api: vi.fn(async () => ({})), transfers: [] as unknown[] }))
 vi.mock('@/lib/api', () => ({ api: mocks.api }))
 vi.mock('@/lib/toast', () => ({ useRun: () => async (action: () => Promise<unknown>) => (await action(), true) }))
 vi.mock('@/lib/auth', () => ({ useAuth: () => ({ me: { id: 1, permissions: ['stock.approve'], locations: [{ id: 1, name: 'Main Kitchen' }] } }) }))
@@ -18,7 +18,7 @@ vi.mock('@/lib/useApi', () => ({
   qs: (p: Record<string, unknown>) => `?${Object.entries(p).map(([k, v]) => `${k}=${v}`).join('&')}`,
   useApi: (path: string | null) => ({
     reload: () => undefined,
-    data: !path ? null : path.startsWith('/stock/transfers') ? []
+    data: !path ? null : path.startsWith('/stock/transfers') ? mocks.transfers
       : path.startsWith('/stock/locations') ? [{ id: 1, name: 'Main Kitchen' }, { id: 2, name: 'Banquet Hall' }]
       : path.startsWith('/stock/location-stock') ? [{ item_id: 7, qty: 5, avg_cost: 20 }, { item_id: 8, qty: 50, avg_cost: 2 }]
       : [{ id: 31, asset_tag: 'KN-MK-01', condition: 'good' }, { id: 32, asset_tag: 'KN-MK-02', condition: 'good' }],
@@ -70,5 +70,16 @@ describe('TransfersTab catch-up', () => {
     await user.click(screen.getByRole('button', { name: 'Record the move' }))
     expect(mocks.api).toHaveBeenCalledWith('/stock/transfers', { body: { from_location_id: 1, to_location_id: 2, note: null, moved_on: '2026-02-20',
       lines: [{ item_id: 8, qty: 15, asset_ids: [] }] } })
+  })
+
+  it('asks before rejecting a transfer, and approving needs no extra step', async () => {
+    mocks.transfers = [{ id: 5, status: 'requested', from_location_id: 1, to_location_id: 2, requested_by: 99, requested_at: '2026-03-02T08:00:00Z', total_value: 0, lines: [{ item_id: 8, qty: 3, asset_tags: [], value: null }] }]
+    const user = userEvent.setup()
+    render(<MemoryRouter><TransfersTab /></MemoryRouter>)
+    await user.click(screen.getByRole('button', { name: 'Reject' }))
+    expect(mocks.api).not.toHaveBeenCalledWith('/stock/transfers/5/decision', expect.anything())  // nothing happens on the first tap
+    await user.click(screen.getByRole('button', { name: 'Reject transfer' }))
+    expect(mocks.api).toHaveBeenCalledWith('/stock/transfers/5/decision', { body: { approve: false } })
+    mocks.transfers = []
   })
 })
