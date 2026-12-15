@@ -778,3 +778,49 @@ def test_a_defrost_cannot_be_undone_once_the_lot_was_used(client, login, db, clo
     blocked = client.post(f"{LOTS}/{whole['id']}/undo-defrost", headers=m, json={"reason": "Wrong lot"})
     assert blocked.status_code == 409 and "already portioned or issued" in blocked.json()["detail"]
     assert client.post(f"{LOTS}/{lot['id']}/undo-defrost", headers=m, json={"reason": "Not defrosted"}).status_code == 409
+
+
+def test_a_butcher_or_manager_freezes_a_defrosted_lot_again_and_the_label_says_possibly_refrozen(client, login, db, clock):
+    from sqlalchemy import select
+    from app.models import AuditLog, LotEvent
+    m, sup, cook, lot, child = setup(client, login, db)
+    whole = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="RZ1", temp_c=-19, qty=4, unit="kg", expiry_on="2026-12-30").json()
+    assert client.post(f"{LOTS}/{whole['id']}/refreeze", headers=cook, json={"reason": "Not defrosted yet"}).status_code == 409      # only a defrosted lot
+    thawed = client.post(f"{LOTS}/{whole['id']}/thaw", headers=cook, json={"temp_c": -20}).json()
+    assert client.post(f"{LOTS}/{whole['id']}/refreeze", headers=sup, json={"reason": "Plans changed"}).status_code == 403          # receiving is not enough
+    assert client.post(f"{LOTS}/{whole['id']}/refreeze", headers=cook, json={"reason": "x"}).status_code == 422
+    clock.advance(hours=2)
+    done = client.post(f"{LOTS}/{whole['id']}/refreeze", headers=cook, json={"reason": "Plans changed, not needed today"})   # the butcher
+    assert done.status_code == 200, done.text
+    got = done.json()
+    assert got["condition"] == "frozen" and got["refrozen"] is True and got["code"] == whole["code"]
+    assert got["use_by"] <= thawed["use_by"]                                                     # freezing again adds no life
+    page = client.get(f"{LOTS}/{whole['id']}", headers=m).json()
+    assert any(e["kind"] == "refreeze" and "Plans changed" in e["detail"] for e in page["events"]) and page["refreeze_blocked"] == "Not defrosted"
+    assert db.scalars(select(AuditLog).where(AuditLog.action == "lot.refreeze")).first() is not None
+    label = client.get(f"{LOTS}/labels?ids={whole['id']}&fmt=html", headers=m).text
+    assert "possibly refrozen" in label and "Frozen again" in label                              # the printed label says it
+    plain = client.get(f"{LOTS}/labels?ids={child['id']}&fmt=html", headers=m).text
+    assert "possibly refrozen" not in plain                                                      # an ordinary lot's label is unchanged
+    again = client.post(f"{LOTS}/{whole['id']}/thaw", headers=cook, json={"temp_c": -20})
+    assert again.status_code == 409 and "second time" in again.json()["detail"]                 # a second defrost cannot be recorded
+
+
+def test_a_lot_past_its_use_by_cannot_be_frozen_again(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    whole = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="RZ2", temp_c=-19, qty=4, unit="kg", expiry_on="2026-12-30").json()
+    client.post(f"{LOTS}/{whole['id']}/thaw", headers=cook, json={"temp_c": -20})
+    clock.advance(days=3)                                                                        # past the 24 hour defrosted shelf life
+    blocked = client.post(f"{LOTS}/{whole['id']}/refreeze", headers=m, json={"reason": "Forgot it"})
+    assert blocked.status_code == 409 and "past its use-by" in blocked.json()["detail"]
+
+
+def test_freezing_again_keeps_the_same_quantity_and_packs(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    whole = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="RZ3", temp_c=-19, qty=4, unit="kg", expiry_on="2026-12-30").json()
+    thawed = client.post(f"{LOTS}/{whole['id']}/thaw", headers=cook, json={"temp_c": -20, "qty": 4, "packs": 5}).json()    # defrosted whole and cut into 5 packs
+    assert thawed["pack_count"] == 5 and thawed["qty"] == 4
+    got = client.post(f"{LOTS}/{whole['id']}/refreeze", headers=cook, json={"reason": "Not needed today"}).json()
+    assert (got["id"], got["qty"], got["unit"], got["pack_count"], got["pack_description"]) == (thawed["id"], thawed["qty"], thawed["unit"], thawed["pack_count"], thawed["pack_description"])
+    before = client.get(f"{LOTS}/{whole['id']}", headers=m).json()
+    assert before["forward"] == [] and before["back"] == []                                   # still the one lot: nothing was created or cut

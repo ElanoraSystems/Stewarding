@@ -41,4 +41,13 @@ describe('FamilyTree', () => {
     await userEvent.setup().click(screen.getByText('B1-2'))
     expect(open).toHaveBeenCalledWith(3)
   })
+
+  it('puts each lot\'s history under its own branch', async () => {
+    const { FamilyTree } = await import('@/pages/trace/LotDetail')
+    const l = (id: number, code: string, kind: string) => ({ id, code, kind, status: 'active', condition_label: 'Chilled', pack_description: null, pack_count: null })
+    const ev = (lot_code: string, title: string) => ({ at: '2026-12-12T10:00:00Z', kind: 'x', title, detail: 'd', lot_code, by: null, tone: 'neutral' as const })
+    render(<FamilyTree family={{ root_id: 1, lots: [l(1, 'B1', 'received'), l(2, 'B1-1', 'portion')] as never, links: [[1, 2]] }} currentId={1} onOpen={vi.fn()} events={[ev('B1', 'Received'), ev('B1-1', 'Portioned')]} />)
+    expect(screen.getByText('Portioned').closest('ol')!.textContent).not.toContain('Received')
+    expect(screen.getByText('Received')).toBeTruthy()
+  })
 })

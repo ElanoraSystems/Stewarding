@@ -13,6 +13,7 @@ import { useRun, useToast } from '@/lib/toast'
 import { useApi } from '@/lib/useApi'
 import { DefrostDoneModal, ThawModal } from '@/pages/trace/DefrostModals'
 import { EraseLotModal } from '@/pages/trace/EraseLotModal'
+import { RefreezeModal } from '@/pages/trace/RefreezeModal'
 import { UndoDefrostModal } from '@/pages/trace/UndoDefrostModal'
 import { UsedSomeModal } from '@/pages/trace/UsedSomeModal'
 import { IssueModal } from '@/pages/trace/IssueModal'
@@ -52,7 +53,7 @@ function Family({ title, lots, onOpen }: { title: string; lots: Lot[]; onOpen: (
 }
 
 /** The whole family drawn from the delivery down: every portion and defrosted part, siblings too, with the lot being looked at highlighted. */
-export function FamilyTree({ family, currentId, onOpen }: { family: NonNullable<Trace['family']>; currentId: number; onOpen: (id: number) => void }) {
+export function FamilyTree({ family, currentId, onOpen, events = [] }: { family: NonNullable<Trace['family']>; currentId: number; onOpen: (id: number) => void; events?: TimelineItem[] }) {
   if (family.lots.length < 2) return null
   const byId = new Map(family.lots.map((l) => [l.id, l]))
   const kids = new Map<number, number[]>()
@@ -61,6 +62,7 @@ export function FamilyTree({ family, currentId, onOpen }: { family: NonNullable<
     const l = byId.get(id)
     if (!l || depth > 8) return null
     const here = id === currentId
+    const own = events.filter((e) => e.lot_code === l.code)
     return (
       <li key={id}>
         <button type="button" aria-current={here ? 'true' : undefined} disabled={here} onClick={() => onOpen(id)}
@@ -68,13 +70,24 @@ export function FamilyTree({ family, currentId, onOpen }: { family: NonNullable<
           <span className="min-w-0"><span className="font-semibold">{l.code}</span> <span className="text-ink-muted">{l.kind === 'received' ? 'Delivery' : l.pack_description ? `${l.pack_count ?? ''} x ${l.pack_description}` : 'Portion'}</span>{here && <span className="ml-2 text-xs font-medium text-brand-deep">You are here</span>}</span>
           <span className="flex flex-wrap items-center gap-1.5"><Badge>{l.condition_label}</Badge><Badge tone={STATUS_TONE[l.status]}>{STATUS_LABEL[l.status]}</Badge></span>
         </button>
+        {own.length > 0 && (
+          <ol className="ml-3 mt-1 space-y-1.5 border-l-2 border-border pl-4">
+            {own.map((e, n) => (
+              <li key={n} className="relative text-sm">
+                <span aria-hidden className={cn('absolute -left-[1.4rem] top-1.5 h-2.5 w-2.5 rounded-full ring-4 ring-surface', DOT[e.tone])} />
+                <span className="font-medium">{e.title}</span> <span className="text-ink-muted">{e.detail}</span>
+                <span className="block text-xs text-ink-muted">{fmtDateTime(e.at)}{e.by ? ` - ${e.by}` : ''}</span>
+              </li>
+            ))}
+          </ol>
+        )}
         {(kids.get(id) ?? []).length > 0 && <ul className="ml-4 mt-2 space-y-2 border-l-2 border-border pl-3">{(kids.get(id) ?? []).map((c) => node(c, depth + 1))}</ul>}
       </li>
     )
   }
   return (
     <section className="space-y-2">
-      <h3 className="text-sm font-semibold">Family tree</h3>
+      <h3 className="text-sm font-semibold">Batch tree, from the supplier to the plate</h3>
       <ul>{node(family.root_id, 0)}</ul>
     </section>
   )
@@ -112,6 +125,7 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
   const [usingSome, setUsingSome] = useState(false)
   const [erasing, setErasing] = useState(false)
   const [undoing, setUndoing] = useState(false)
+  const [refreezing, setRefreezing] = useState(false)
   const [thawing, setThawing] = useState<'start' | 'finish' | null>(null)
   const navigate = useNavigate()
   const { data, reload } = useApi<Trace>(`/lots/${id}`)
@@ -188,6 +202,12 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
               {data.undo_defrost_blocked && <span className="text-ink-muted">{data.undo_defrost_blocked}.</span>}
             </div>
           )}
+          {lot.condition === 'thawed' && lot.thawed_at && lot.status === 'active' && (can('lot.manage') || can('lot.split')) && (
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <Button type="button" variant="outline" disabled={!!data.refreeze_blocked} onClick={() => setRefreezing(true)}>Freeze again</Button>
+              {data.refreeze_blocked && <span className="text-ink-muted">{data.refreeze_blocked}.</span>}
+            </div>
+          )}
           {lot.kind === 'received' && (can('lot.receive') || can('lot.manage')) && (
             <div className="flex flex-wrap items-center gap-3 text-sm">
               <Button type="button" variant="outline" disabled={!data.can_edit} onClick={() => setEditing(true)}>Correct this delivery</Button>
@@ -222,16 +242,16 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
             </div>
           )}
 
-          <Timeline items={data.timeline} />
           {data.family && data.family.lots.length > 1
-            ? <FamilyTree family={data.family} currentId={lot.id} onOpen={onOpen} />
-            : <><Family title="Came from (back toward the supplier)" lots={data.back} onOpen={onOpen} /><Family title="Made from this lot" lots={data.forward} onOpen={onOpen} /></>}
+            ? <FamilyTree family={data.family} currentId={lot.id} onOpen={onOpen} events={data.timeline} />
+            : <><Timeline items={data.timeline} /><Family title="Came from (back toward the supplier)" lots={data.back} onOpen={onOpen} /><Family title="Made from this lot" lots={data.forward} onOpen={onOpen} /></>}
         </div>
       )}
       {thawing && lot && data.defrost && (thawing === 'start' ? <ThawModal lot={lot} limits={data.defrost.limits} left={data.balance?.left} unit={data.balance?.unit} onClose={() => setThawing(null)} onDone={() => { reload(); onChanged() }} /> : <DefrostDoneModal lot={lot} limits={data.defrost.limits} onClose={() => setThawing(null)} onDone={() => { reload(); onChanged() }} />)}
       {erasing && lot && <EraseLotModal lot={lot} portions={data?.forward.length ?? 0} checks={new Set((data?.uses_forward ?? []).map((u) => u.reading_id)).size} onClose={() => setErasing(false)} />}
       {usingSome && lot && <UsedSomeModal lot={lot} onClose={() => setUsingSome(false)} onDone={() => { reload(); onChanged() }} />}
       {issuing && lot && <IssueModal lot={lot} left={data?.balance?.left} unit={data?.balance?.unit} onClose={() => setIssuing(false)} onDone={() => { reload(); onChanged() }} />}
+      {refreezing && lot && <RefreezeModal lot={lot} onClose={() => setRefreezing(false)} onDone={() => { reload(); onChanged() }} />}
       {undoing && lot && <UndoDefrostModal lot={lot} part={data?.undo_defrost_part ?? false} onClose={() => setUndoing(false)} onDone={(r) => { if (r.restored === 'quantity') navigate(`/traceability?tab=lots&lot=${encodeURIComponent(r.code)}`); reload(); onChanged() }} />}
       {editingPortion && lot && <EditPortionModal lot={lot} onClose={() => setEditingPortion(false)} onSaved={() => { reload(); onChanged() }} />}
       {editing && lot && <EditLotModal lot={lot} onClose={() => setEditing(false)} onSaved={() => { reload(); onChanged() }} />}
