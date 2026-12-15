@@ -802,8 +802,6 @@ def test_a_butcher_or_manager_freezes_a_defrosted_lot_again_and_the_label_says_p
     assert "possibly refrozen" in label and "Frozen again" in label                              # the printed label says it
     plain = client.get(f"{LOTS}/labels?ids={child['id']}&fmt=html", headers=m).text
     assert "possibly refrozen" not in plain                                                      # an ordinary lot's label is unchanged
-    again = client.post(f"{LOTS}/{whole['id']}/thaw", headers=cook, json={"temp_c": -20})
-    assert again.status_code == 409 and "second time" in again.json()["detail"]                 # a second defrost cannot be recorded
 
 
 def test_a_lot_past_its_use_by_cannot_be_frozen_again(client, login, db, clock):
@@ -824,3 +822,47 @@ def test_freezing_again_keeps_the_same_quantity_and_packs(client, login, db, clo
     assert (got["id"], got["qty"], got["unit"], got["pack_count"], got["pack_description"]) == (thawed["id"], thawed["qty"], thawed["unit"], thawed["pack_count"], thawed["pack_description"])
     before = client.get(f"{LOTS}/{whole['id']}", headers=m).json()
     assert before["forward"] == [] and before["back"] == []                                   # still the one lot: nothing was created or cut
+
+
+def test_a_lot_frozen_again_can_be_defrosted_again_counting_from_the_new_start(client, login, db, clock):
+    from sqlalchemy import select
+    from app.models import LotEvent
+    m, sup, cook, lot, child = setup(client, login, db)
+    whole = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="RZ4", temp_c=-19, qty=4, unit="kg", expiry_on="2026-12-30").json()
+    first = client.post(f"{LOTS}/{whole['id']}/thaw", headers=cook, json={"temp_c": -20}).json()
+    assert client.post(f"{LOTS}/{whole['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3}).status_code == 200
+    clock.advance(hours=2)
+    assert client.post(f"{LOTS}/{whole['id']}/refreeze", headers=cook, json={"reason": "Not needed"}).status_code == 200
+    clock.advance(hours=5)
+    second = client.post(f"{LOTS}/{whole['id']}/thaw", headers=cook, json={"temp_c": -20})
+    assert second.status_code == 200, second.text
+    got = second.json()
+    assert got["condition"] == "thawed" and got["use_by"] > first["use_by"]                       # counted freely from the new start
+    page = client.get(f"{LOTS}/{whole['id']}", headers=m).json()
+    assert page["defrost"]["count"] == 2 and page["lot"]["refrozen"] is True
+    assert page["defrost"]["finished_at"] is not None
+    # the second round is not finished yet, so the earlier time out does not count
+    assert client.post(f"{LOTS}/{whole['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3}).status_code == 200
+    assert client.post(f"{LOTS}/{whole['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3}).status_code == 409
+    label = client.get(f"{LOTS}/labels?ids={whole['id']}&fmt=html", headers=m).text
+    assert "defrosted 2 times" in label and "possibly refrozen" in label
+    assert db.query(LotEvent).filter(LotEvent.lot_id == whole["id"], LotEvent.kind == "thaw").count() == 2
+    assert client.post(f"{LOTS}/{whole['id']}/refreeze", headers=cook, json={"reason": "Again"}).status_code == 200   # and frozen a second time
+
+
+def test_undoing_the_second_defrost_puts_the_first_round_back(client, login, db, clock):
+    from app.models import LotEvent
+    m, sup, cook, lot, child = setup(client, login, db)
+    whole = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="RZ5", temp_c=-19, qty=4, unit="kg", expiry_on="2026-12-30").json()
+    client.post(f"{LOTS}/{whole['id']}/thaw", headers=cook, json={"temp_c": -20})
+    client.post(f"{LOTS}/{whole['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3})
+    clock.advance(hours=2)
+    refrozen = client.post(f"{LOTS}/{whole['id']}/refreeze", headers=cook, json={"reason": "Not needed"}).json()
+    clock.advance(hours=1)
+    client.post(f"{LOTS}/{whole['id']}/thaw", headers=cook, json={"temp_c": -20})
+    undone = client.post(f"{LOTS}/{whole['id']}/undo-defrost", headers=m, json={"reason": "Wrong lot"})
+    assert undone.status_code == 200, undone.text
+    assert undone.json()["condition"] == "frozen" and undone.json()["use_by"] == refrozen["use_by"]
+    kinds = [e.kind for e in db.query(LotEvent).filter(LotEvent.lot_id == whole["id"]).order_by(LotEvent.id)]
+    assert kinds.count("thaw") == 1 and kinds.count("defrosted") == 1 and "refreeze" in kinds   # the first round is still on record
+    assert client.post(f"{LOTS}/{whole['id']}/thaw", headers=cook, json={"temp_c": -20}).status_code == 200            # and it can be defrosted again

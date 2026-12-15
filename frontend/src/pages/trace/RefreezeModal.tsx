@@ -38,7 +38,7 @@ export function RefreezeModal({ lot, onClose, onDone }: { lot: Lot; onClose: () 
       footer={<><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" form="refreeze-form" disabled={reason.trim().length < 3}>Freeze again</Button></>}>
       <form id="refreeze-form" onSubmit={save} className="space-y-3">
         <p className="rounded-lg bg-surface-muted p-3 text-sm">
-          {lot.code} goes back to frozen with the same quantity and packs. It is marked possibly refrozen, its use-by cannot be later than the defrosted use-by, and it cannot be defrosted a second time.
+          {lot.code} goes back to frozen with the same quantity and packs. It is marked possibly refrozen, its use-by cannot be later than the defrosted use-by. If it is defrosted again, the new use-by counts from that defrost and the lot is flagged as defrosted more than once.
         </p>
         <Field label="Why is it frozen again?"><Input autoFocus maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
         <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={vacuum} onChange={(e) => setVacuum(e.target.checked)} /> Vacuum packed</label>

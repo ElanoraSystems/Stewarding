@@ -202,6 +202,9 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
               {data.undo_defrost_blocked && <span className="text-ink-muted">{data.undo_defrost_blocked}.</span>}
             </div>
           )}
+          {(data.defrost?.count ?? 0) > 1 && (
+            <p role="status" className="rounded-lg border border-warn/30 bg-warn/10 p-3 text-sm font-medium text-warn">Defrosted {data.defrost?.count} times and frozen again in between. Each defrost counts its use-by from its own start time.</p>
+          )}
           {lot.condition === 'thawed' && lot.thawed_at && lot.status === 'active' && (can('lot.manage') || can('lot.split')) && (
             <div className="flex flex-wrap items-center gap-3 text-sm">
               <Button type="button" variant="outline" disabled={!!data.refreeze_blocked} onClick={() => setRefreezing(true)}>Freeze again</Button>
