@@ -1487,7 +1487,7 @@ def refreeze_lot(lot_id: int, body: RefreezeIn, user: User = Depends(any_of("lot
     A manager or a butcher may do it; the reason and who did it are kept on the lot and in the audit log."""
     lot = _get(db, user, lot_id)
     now, reason = timeutil.utc_now(), _clean(body.reason)
-    if lot.condition != "thawed" or lot.thawed_at is None:
+    if lot.condition != "thawed":  # a portion cut from a defrosted lot has no defrost of its own on record, and can still go back in the freezer
         raise HTTPException(status.HTTP_409_CONFLICT, "Only a defrosted lot can be frozen again")
     blocked = usable(lot, now)
     if blocked:
@@ -1723,7 +1723,7 @@ def _trace(db: Session, lot: Lot) -> dict:
     family = {"root_id": top.id, "lots": [_lot(x, maps, now) for x in whole],
               "links": [[a, b] for a, b in db.execute(select(LotLink.parent_id, LotLink.child_id).where(LotLink.child_id.in_(ids)))]}
     return {"family": family, "lot": _lot(lot, maps, now), "can_edit": blocked is None, "edit_blocked": blocked, "portion_edit_blocked": portion_edit_block(db, lot) if lot.kind == "portion" else None,
-            "refreeze_blocked": ((usable(lot, timeutil.utc_now()) or None) if lot.condition == "thawed" and lot.thawed_at else "Not defrosted"), "undo_defrost_part": _cut_from(db, lot) is not None, "undo_defrost_blocked": (_defrost_used(db, lot) if lot.condition == "thawed" and lot.thawed_at else "Not defrosted"),
+            "refreeze_blocked": ((usable(lot, timeutil.utc_now()) or None) if lot.condition == "thawed" else "Not defrosted"), "undo_defrost_part": _cut_from(db, lot) is not None, "undo_defrost_blocked": (_defrost_used(db, lot) if lot.condition == "thawed" else "Not defrosted"),
             "defrost": {"limits": defrost_limits(db, lot.location_id), "finished_at": iso(db.scalar(select(LotEvent.at).where(LotEvent.lot_id == lot.id, LotEvent.kind == "defrosted").order_by(LotEvent.at.desc()).limit(1))), "count": _defrost_count(db, lot)}, "balance": balance(db, lot), "back": [_lot(x, maps, now) for x in back], "forward": [_lot(x, maps, now) for x in forward],
             "uses_back": uses_back, "uses_forward": uses_forward, "timeline": _timeline(db, [*back, lot, *forward], [*uses_back, *uses_forward], maps),
             "events": [{"kind": e.kind, "detail": e.detail, "by": maps["user"].get(e.user_id), "at": iso(e.at)}
