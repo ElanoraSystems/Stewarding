@@ -79,7 +79,7 @@ export interface Trace {
   undo_defrost_blocked?: string | null
   undo_defrost_part?: boolean
   refreeze_blocked?: string | null
-  defrost?: { limits: { in_min: number; in_max: number; out_min: number; out_max: number }; finished_at: string | null }
+  defrost?: { limits: { in_min: number; in_max: number; out_min: number; out_max: number }; finished_at: string | null; count?: number }
   balance: Balance | null
   timeline: TimelineItem[]
   back: Lot[]
