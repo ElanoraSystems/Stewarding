@@ -840,10 +840,11 @@ def test_a_lot_frozen_again_can_be_defrosted_again_counting_from_the_new_start(c
     assert got["condition"] == "thawed" and got["use_by"] > first["use_by"]                       # counted freely from the new start
     page = client.get(f"{LOTS}/{whole['id']}", headers=m).json()
     assert page["defrost"]["count"] == 2 and page["lot"]["refrozen"] is True
-    assert page["defrost"]["finished_at"] is not None
+    assert page["defrost"]["finished_at"] is None                                                  # the first round's time out does not finish the second
     # the second round is not finished yet, so the earlier time out does not count
     assert client.post(f"{LOTS}/{whole['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3}).status_code == 200
     assert client.post(f"{LOTS}/{whole['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3}).status_code == 409
+    assert client.get(f"{LOTS}/{whole['id']}", headers=m).json()["defrost"]["finished_at"] is not None
     label = client.get(f"{LOTS}/labels?ids={whole['id']}&fmt=html", headers=m).text
     assert "defrosted 2 times" in label and "possibly refrozen" in label
     card = client.get(f"{LOTS}/card/{whole['code']}", headers=sup).json()                          # the QR card says it too

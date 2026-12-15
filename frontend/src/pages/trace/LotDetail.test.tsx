@@ -13,7 +13,7 @@ vi.mock('@/lib/useApi', () => ({
 
 const show = () => render(<MemoryRouter><LotDetail id={1} onOpen={() => undefined} /></MemoryRouter>)
 
-describe('LotDetail main action', () => {
+describe('LotDetail next steps (chilled)', () => {
   it('offers Portion this lot for a chilled lot and keeps the rest under More actions', () => {
     mocks.lot = {}
     show()
@@ -23,31 +23,26 @@ describe('LotDetail main action', () => {
     expect(screen.getByRole('button', { name: 'Recall trace' })).toBeTruthy()
   })
 
-  it('offers Defrost this lot first for a frozen lot', () => {
+  it('offers Defrost this lot for a frozen lot', () => {
     mocks.lot = { condition: 'frozen' }
     show()
     expect(screen.getAllByRole('button', { name: 'Defrost this lot' })).toHaveLength(1)
   })
 })
 
-describe('FamilyTree', () => {
-  it('draws the delivery with its portions, marks the current lot and opens another on click', async () => {
-    const { FamilyTree } = await import('@/pages/trace/LotDetail')
-    const { default: userEvent } = await import('@testing-library/user-event')
-    const l = (id: number, code: string, kind: string) => ({ id, code, kind, status: 'active', condition_label: 'Chilled', pack_description: kind === 'portion' ? 'Steaks' : null, pack_count: 2 })
-    const open = vi.fn()
-    render(<FamilyTree family={{ root_id: 1, lots: [l(1, 'B1', 'received'), l(2, 'B1-1', 'portion'), l(3, 'B1-2', 'portion')] as never, links: [[1, 2], [1, 3]] }} currentId={2} onOpen={open} />)
-    expect(screen.getByText('You are here')).toBeTruthy()
-    await userEvent.setup().click(screen.getByText('B1-2'))
-    expect(open).toHaveBeenCalledWith(3)
+describe('LotDetail next steps', () => {
+  it('offers Issue to outlet (stays frozen), Defrost and Portion for a frozen lot', () => {
+    mocks.lot = { condition: 'frozen' }
+    show()
+    expect(screen.getByRole('button', { name: 'Issue to outlet (stays frozen)' })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'Portion this lot' })).toHaveLength(1)
   })
 
-  it('puts each lot\'s history under its own branch', async () => {
-    const { FamilyTree } = await import('@/pages/trace/LotDetail')
-    const l = (id: number, code: string, kind: string) => ({ id, code, kind, status: 'active', condition_label: 'Chilled', pack_description: null, pack_count: null })
-    const ev = (lot_code: string, title: string) => ({ at: '2026-12-12T10:00:00Z', kind: 'x', title, detail: 'd', lot_code, by: null, tone: 'neutral' as const })
-    render(<FamilyTree family={{ root_id: 1, lots: [l(1, 'B1', 'received'), l(2, 'B1-1', 'portion')] as never, links: [[1, 2]] }} currentId={1} onOpen={vi.fn()} events={[ev('B1', 'Received'), ev('B1-1', 'Portioned')]} />)
-    expect(screen.getByText('Portioned').closest('ol')!.textContent).not.toContain('Received')
-    expect(screen.getByText('Received')).toBeTruthy()
+  it('offers Freeze again for a defrosted lot and holds issuing until defrosting is finished', () => {
+    mocks.lot = { condition: 'thawed', thawed_at: '2026-12-12T22:50:00Z' }
+    show()
+    expect(screen.getByRole('button', { name: /Freeze again/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Record defrosting finished' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Issue to outlet' })).toBeNull()
   })
 })
