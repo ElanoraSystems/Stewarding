@@ -868,3 +868,18 @@ def test_undoing_the_second_defrost_puts_the_first_round_back(client, login, db,
     kinds = [e.kind for e in db.query(LotEvent).filter(LotEvent.lot_id == whole["id"]).order_by(LotEvent.id)]
     assert kinds.count("thaw") == 1 and kinds.count("defrosted") == 1 and "refreeze" in kinds   # the first round is still on record
     assert client.post(f"{LOTS}/{whole['id']}/thaw", headers=cook, json={"temp_c": -20}).status_code == 200            # and it can be defrosted again
+
+
+def test_a_portion_cut_from_a_defrosted_lot_and_kept_defrosted_can_be_frozen_again(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    whole = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="RZ6", temp_c=-19, qty=4, unit="kg", expiry_on="2026-12-30").json()
+    client.post(f"{LOTS}/{whole['id']}/thaw", headers=cook, json={"temp_c": -20})
+    made = client.post(f"{LOTS}/{whole['id']}/split", headers=cook, json={"parts": [part(condition="thawed", size=200, unit="g", count=2)]}).json()["lots"][0]
+    assert made["condition"] == "thawed" and made["thawed_at"] is None                            # no defrost of its own on record
+    assert client.get(f"{LOTS}/{made['id']}", headers=m).json()["refreeze_blocked"] is None       # so the page offers Freeze again
+    clock.advance(hours=1)
+    done = client.post(f"{LOTS}/{made['id']}/refreeze", headers=cook, json={"reason": "Not needed today"})
+    assert done.status_code == 200, done.text
+    got = done.json()
+    assert got["condition"] == "frozen" and got["refrozen"] is True and (got["qty"], got["pack_count"]) == (made["qty"], made["pack_count"])
+    assert "possibly refrozen" in client.get(f"{LOTS}/labels?ids={made['id']}&fmt=html", headers=m).text
