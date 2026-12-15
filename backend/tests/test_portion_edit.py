@@ -846,6 +846,8 @@ def test_a_lot_frozen_again_can_be_defrosted_again_counting_from_the_new_start(c
     assert client.post(f"{LOTS}/{whole['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3}).status_code == 409
     label = client.get(f"{LOTS}/labels?ids={whole['id']}&fmt=html", headers=m).text
     assert "defrosted 2 times" in label and "possibly refrozen" in label
+    card = client.get(f"{LOTS}/card/{whole['code']}", headers=sup).json()                          # the QR card says it too
+    assert card["defrost_count"] == 2 and card["refrozen"] is True
     assert db.query(LotEvent).filter(LotEvent.lot_id == whole["id"], LotEvent.kind == "thaw").count() == 2
     assert client.post(f"{LOTS}/{whole['id']}/refreeze", headers=cook, json={"reason": "Again"}).status_code == 200   # and frozen a second time
 

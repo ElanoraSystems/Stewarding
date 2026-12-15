@@ -19,7 +19,7 @@ interface Step {
   thawed_at: string | null
   refrozen: boolean
 }
-interface Card extends Step { group_label: string; origin: string | null; status: string; past_use_by: boolean; pack_count: number | null; blocked: string | null; journey: Step[] }
+interface Card extends Step { defrost_count?: number; group_label: string; origin: string | null; status: string; past_use_by: boolean; pack_count: number | null; blocked: string | null; journey: Step[] }
 
 const KINDS: Record<string, string> = { received: 'Received', portion: 'Portioned', defrosted: 'Defrosted', issued: 'Issued' }
 
@@ -51,7 +51,12 @@ export function LabelCard() {
         {data.origin && <div><dt className="text-xs text-ink-muted">Origin</dt><dd>{data.origin}</dd></div>}
         {data.supplier && <div><dt className="text-xs text-ink-muted">Supplier</dt><dd>{data.supplier}</dd></div>}
         {data.expiry_on && <div><dt className="text-xs text-ink-muted">Supplier expiry</dt><dd>{day(data.expiry_on)}</dd></div>}
-        {data.refrozen && <div className="col-span-2"><Badge tone="warn">Possibly refrozen</Badge></div>}
+        {(data.refrozen || (data.defrost_count ?? 0) > 1) && (
+          <div className="col-span-2 flex flex-wrap gap-1.5">
+            {data.refrozen && <Badge tone="warn">Possibly refrozen</Badge>}
+            {(data.defrost_count ?? 0) > 1 && <Badge tone="warn">Defrosted {data.defrost_count} times</Badge>}
+          </div>
+        )}
       </dl>
       <section aria-label="Where it has been">
         <h2 className="mb-2 text-sm font-semibold">Where it has been</h2>
