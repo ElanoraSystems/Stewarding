@@ -219,7 +219,7 @@ def _in_all(qty: Decimal | None, unit: str | None) -> str:
     return f"{_plain(qty)} {unit or ''}".strip()
 
 
-def _label(lot: Lot, maps: dict, style: str = "container") -> dict:
+def _label(lot: Lot, maps: dict, style: str = "container", froze: tuple[datetime, int] | None = None) -> dict:
     tz = maps["tz"][lot.location_id]
     portion = lot.kind == "portion"
     amount = " ".join(part for part in (_plain(lot.qty) if lot.qty is not None else "", lot.unit or "") if part)
@@ -231,10 +231,10 @@ def _label(lot: Lot, maps: dict, style: str = "container") -> dict:
             detail += f", {_in_all(lot.qty, lot.unit)} in all"
     else:
         detail = ", ".join(part for part in (amount, f"tag {lot.tag_number}" if lot.tag_number else "") if part)
-    return {"code": lot.code, "item": maps["item"].get(lot.food_item_id) or "", "detail": detail, "condition": (CONDITIONS[lot.condition] + (", keep chilled" if lot.condition == "thawed" else "")) + (", marinated" if lot.marinated else ""),  # defrosted food is held chilled: the outlet reads it on the label
+    return {"code": lot.code, "item": maps["item"].get(lot.food_item_id) or "", "detail": detail, "condition": (CONDITIONS[lot.condition] + (", keep chilled" if lot.condition == "thawed" else "")) + (", marinated" if lot.marinated else "") + (", possibly refrozen" if lot.refrozen else ""),  # defrosted food is held chilled: the outlet reads it on the label
             "supplier": maps["supplier"].get(lot.supplier_id) or "", "supplier_lot": lot.supplier_lot or "", "produced": _day(lot.produced_on),
-            "expiry": _day(lot.expiry_on), "expiry_limits": _limited_by_supplier(lot, maps), "stamp_label": "Defrosted" if lot.thawed_at else "Portioned" if portion else "Received",
-            "stamped": timeutil.local_text(lot.thawed_at or lot.created_at, tz), "by": _initials(maps["user"].get(lot.thawed_by or lot.created_by)), "use_by": timeutil.local_text(lot.use_by, tz), "location": maps["location"].get(lot.location_id) or "", "origin": lot.origin or ""}
+            "expiry": _day(lot.expiry_on), "expiry_limits": _limited_by_supplier(lot, maps), "stamp_label": "Frozen again" if froze else "Defrosted" if lot.thawed_at else "Portioned" if portion else "Received",
+            "stamped": timeutil.local_text(froze[0] if froze else lot.thawed_at or lot.created_at, tz), "by": _initials(maps["user"].get(froze[1] if froze else lot.thawed_by or lot.created_by)), "use_by": timeutil.local_text(lot.use_by, tz), "location": maps["location"].get(lot.location_id) or "", "origin": lot.origin or ""}
 
 
 @router.get("/rules")
@@ -491,14 +491,15 @@ def label_pages(db: Session, user: User, lot_ids: list[int], copies: int, style:
     for lot_id in lot_ids:
         lot = _get_for_label(db, user, lot_id)
         link = lot_link(base, lot.code)
+        again = db.execute(select(LotEvent.at, LotEvent.user_id).where(LotEvent.lot_id == lot.id, LotEvent.kind == "refreeze").order_by(LotEvent.id.desc()).limit(1)).first() if lot.refrozen and lot.condition == "frozen" else None
         packs = lot.pack_count or 1 if style == "pack" and lot.kind == "portion" else 0
         if len(pages) + max(packs, 1) * copies > MAX_LABELS:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, f"At most {MAX_LABELS} labels at a time")
         if packs:
             # one label per pack, each numbered "Pack 3 of 10"; copies repeat each numbered label
-            pages += [{**_label(lot, maps, style), "pack": f"Pack {n} of {packs}", "link": link} for n in range(1, packs + 1) for _ in range(copies)]
+            pages += [{**_label(lot, maps, style, again and tuple(again)), "pack": f"Pack {n} of {packs}", "link": link} for n in range(1, packs + 1) for _ in range(copies)]
         else:
-            pages += [{**_label(lot, maps, style), "link": link}] * copies
+            pages += [{**_label(lot, maps, style, again and tuple(again)), "link": link}] * copies
     return pages
 
 
@@ -1217,6 +1218,8 @@ def thaw_lot(lot_id: int, body: ThawIn, user: User = Depends(require("lot.split"
         raise HTTPException(status.HTTP_409_CONFLICT, f"{reason}, so it cannot be defrosted")
     if lot.condition != "frozen":
         raise HTTPException(status.HTTP_409_CONFLICT, "Only a frozen lot can be defrosted" if lot.condition != "thawed" else "This lot is already defrosted and cannot be defrosted again")
+    if lot.thawed_at is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This lot was defrosted once and then frozen again, so it cannot be defrosted a second time")
     tz = db.get(Location, lot.location_id).timezone
     method = defrost_method_text(body.method, body.method_other)
     at = _naive_utc(body.started_at) if body.started_at else now
@@ -1444,6 +1447,39 @@ def undo_defrost(lot_id: int, body: UndoDefrostIn, user: User = Depends(require(
     return {**_lot(lot, _maps(db), now), "undone": lot.code, "restored": "frozen"}
 
 
+class RefreezeIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=200)
+    vacuum_packed: bool = False
+
+
+@router.post("/{lot_id}/refreeze")
+def refreeze_lot(lot_id: int, body: RefreezeIn, user: User = Depends(any_of("lot.manage", "lot.split")), db: Session = Depends(get_db)):
+    """A defrosted lot is frozen again: it keeps its code and history, is flagged as possibly refrozen (the label says so) and never gets a later use-by than it had while defrosted.
+    A manager or a butcher may do it; the reason and who did it are kept on the lot and in the audit log."""
+    lot = _get(db, user, lot_id)
+    now, reason = timeutil.utc_now(), _clean(body.reason)
+    if lot.condition != "thawed" or lot.thawed_at is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only a defrosted lot can be frozen again")
+    blocked = usable(lot, now)
+    if blocked:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"{blocked}, so it cannot be frozen again")
+    tz = db.get(Location, lot.location_id).timezone
+    try:
+        use_by = use_by_for(db, lot.food_group, "frozen", now, lot.expiry_on, tz, rule_required=True, vacuum=body.vacuum_packed, marinated=bool(lot.marinated))
+    except LotError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    if lot.use_by and (use_by is None or lot.use_by < use_by):  # freezing again does not add life: never later than it had while defrosted
+        use_by = lot.use_by
+    if use_by is not None and use_by <= now:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The lot would already be past its use-by date")
+    was = lot.use_by
+    lot.condition, lot.refrozen, lot.use_by, lot.vacuum_packed = "frozen", True, use_by, body.vacuum_packed
+    db.add(LotEvent(lot_id=lot.id, kind="refreeze", detail=f"Frozen again after defrosting (possibly refrozen): {reason}. Use by {timeutil.local_text(use_by, tz) if use_by else 'not set'}"[:300], user_id=user.id, at=now))
+    audit(db, user, "lot.refreeze", "lot", lot.id, {"condition": "thawed", "use_by": iso(was)}, {"condition": "frozen", "use_by": iso(use_by), "reason": reason})
+    db.commit()
+    return _lot(lot, _maps(db), now)
+
+
 class BulkStatusIn(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=100)
     status: Literal["used_up", "discarded"]
@@ -1604,7 +1640,7 @@ def _uses(db: Session, lot_ids: list[int], maps: dict, codes: dict[int, str]) ->
              "tz": maps["tz"].get(r.location_id)} for r, eq, lot_id in rows]
 
 
-EVENT_TITLES = {"split": "Split", "thaw": "Defrosting started", "defrosted": "Defrosting finished", "defrost_check": "Defrost checked", "status": "Status changed", "issue": "Issued to outlet", "used": "Packs used", "undo": "Defrost undone"}
+EVENT_TITLES = {"split": "Split", "thaw": "Defrosting started", "defrosted": "Defrosting finished", "defrost_check": "Defrost checked", "status": "Status changed", "issue": "Issued to outlet", "used": "Packs used", "undo": "Defrost undone", "refreeze": "Frozen again"}
 
 
 def _timeline(db: Session, family: list[Lot], uses: list[dict], maps: dict) -> list[dict]:
@@ -1658,7 +1694,7 @@ def _trace(db: Session, lot: Lot) -> dict:
     family = {"root_id": top.id, "lots": [_lot(x, maps, now) for x in whole],
               "links": [[a, b] for a, b in db.execute(select(LotLink.parent_id, LotLink.child_id).where(LotLink.child_id.in_(ids)))]}
     return {"family": family, "lot": _lot(lot, maps, now), "can_edit": blocked is None, "edit_blocked": blocked, "portion_edit_blocked": portion_edit_block(db, lot) if lot.kind == "portion" else None,
-            "undo_defrost_part": _cut_from(db, lot) is not None, "undo_defrost_blocked": (_defrost_used(db, lot) if lot.condition == "thawed" and lot.thawed_at else "Not defrosted"),
+            "refreeze_blocked": ((usable(lot, timeutil.utc_now()) or None) if lot.condition == "thawed" and lot.thawed_at else "Not defrosted"), "undo_defrost_part": _cut_from(db, lot) is not None, "undo_defrost_blocked": (_defrost_used(db, lot) if lot.condition == "thawed" and lot.thawed_at else "Not defrosted"),
             "defrost": {"limits": defrost_limits(db, lot.location_id), "finished_at": iso(db.scalar(select(LotEvent.at).where(LotEvent.lot_id == lot.id, LotEvent.kind == "defrosted")))}, "balance": balance(db, lot), "back": [_lot(x, maps, now) for x in back], "forward": [_lot(x, maps, now) for x in forward],
             "uses_back": uses_back, "uses_forward": uses_forward, "timeline": _timeline(db, [*back, lot, *forward], [*uses_back, *uses_forward], maps),
             "events": [{"kind": e.kind, "detail": e.detail, "by": maps["user"].get(e.user_id), "at": iso(e.at)}
