@@ -453,7 +453,7 @@ def card(code: str, user: User = Depends(current_user), db: Session = Depends(ge
                 "thawed_at": d["thawed_at"], "refrozen": d["refrozen"]}
     here = step(lot)
     return {**here, "group_label": GROUPS[lot.food_group][0], "origin": lot.origin, "status": lot.status, "past_use_by": bool(lot.use_by and lot.use_by < now),
-            "pack_count": lot.pack_count, "blocked": usable(lot, now), "journey": [step(x) for x in path]}
+            "pack_count": lot.pack_count, "blocked": usable(lot, now), "defrost_count": _defrost_count(db, lot), "journey": [step(x) for x in path]}
 
 
 MAX_LABELS = 200
