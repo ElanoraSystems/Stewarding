@@ -1664,7 +1664,7 @@ def _uses(db: Session, lot_ids: list[int], maps: dict, codes: dict[int, str]) ->
     rows = db.execute(select(TemperatureReading, Equipment, ReadingLot.lot_id).join(ReadingLot, ReadingLot.reading_id == TemperatureReading.id)
                       .join(Equipment, Equipment.id == TemperatureReading.equipment_id).where(ReadingLot.lot_id.in_(lot_ids))
                       .order_by(TemperatureReading.recorded_at, TemperatureReading.id)).all()
-    return [{"reading_id": r.id, "lot_id": lot_id, "lot_code": codes[lot_id], "at": iso(r.recorded_at), "equipment": eq.name, "stage": r.stage,
+    return [{"reading_id": r.id, "lot_id": lot_id, "lot_code": codes[lot_id], "at": iso(r.recorded_at), "equipment": eq.name, "equipment_kind": eq.kind, "stage": r.stage,
              "display": describe(r), "passed": r.passed, "by": maps["user"].get(r.recorded_by), "rejected": r.rejected_at is not None,
              "tz": maps["tz"].get(r.location_id)} for r, eq, lot_id in rows]
 
@@ -1692,7 +1692,8 @@ def _timeline(db: Session, family: list[Lot], uses: list[dict], maps: dict) -> l
                       "by": maps["user"].get(e.user_id), "tone": "neutral"})
     for u in uses:
         items.append({"at": u["at"], "kind": "check", "title": u["stage"], "detail": f"{u['equipment']}: {u['display']}" + (" (rejected)" if u["rejected"] else ""),
-                      "lot_code": u["lot_code"], "by": u["by"], "tone": "neutral" if u["rejected"] else "ok" if u["passed"] else "critical"})
+                      "lot_code": u["lot_code"], "by": u["by"], "tone": "neutral" if u["rejected"] else "ok" if u["passed"] else "critical",
+                      "folded": u["equipment_kind"] == "Defrosting"})  # the lot's own defrost entries already say the same, so the page folds these away
     order = {"received": 0, "thaw": 1, "defrost_check": 2, "defrosted": 2, "split": 3, "portion": 4}  # when two things share a moment, they run in the order the food went through them
     return sorted(items, key=lambda i: (_moment(i["at"]), order.get(i["kind"], 5)))
 
@@ -1724,7 +1725,7 @@ def _trace(db: Session, lot: Lot) -> dict:
               "links": [[a, b] for a, b in db.execute(select(LotLink.parent_id, LotLink.child_id).where(LotLink.child_id.in_(ids)))]}
     return {"family": family, "lot": _lot(lot, maps, now), "can_edit": blocked is None, "edit_blocked": blocked, "portion_edit_blocked": portion_edit_block(db, lot) if lot.kind == "portion" else None,
             "refreeze_blocked": ((usable(lot, timeutil.utc_now()) or None) if lot.condition == "thawed" else "Not defrosted"), "undo_defrost_part": _cut_from(db, lot) is not None, "undo_defrost_blocked": (_defrost_used(db, lot) if lot.condition == "thawed" else "Not defrosted"),
-            "defrost": {"limits": defrost_limits(db, lot.location_id), "finished_at": iso(db.scalar(select(LotEvent.at).where(LotEvent.lot_id == lot.id, LotEvent.kind == "defrosted").order_by(LotEvent.at.desc()).limit(1))), "count": _defrost_count(db, lot)}, "balance": balance(db, lot), "back": [_lot(x, maps, now) for x in back], "forward": [_lot(x, maps, now) for x in forward],
+            "defrost": {"limits": defrost_limits(db, lot.location_id), "finished_at": iso(db.scalar(select(LotEvent.at).where(LotEvent.lot_id == lot.id, LotEvent.kind == "defrosted", LotEvent.at >= (lot.thawed_at or datetime.min)).order_by(LotEvent.at.desc()).limit(1))), "count": _defrost_count(db, lot)}, "balance": balance(db, lot), "back": [_lot(x, maps, now) for x in back], "forward": [_lot(x, maps, now) for x in forward],
             "uses_back": uses_back, "uses_forward": uses_forward, "timeline": _timeline(db, [*back, lot, *forward], [*uses_back, *uses_forward], maps),
             "events": [{"kind": e.kind, "detail": e.detail, "by": maps["user"].get(e.user_id), "at": iso(e.at)}
                        for e in db.scalars(select(LotEvent).where(LotEvent.lot_id == lot.id).order_by(LotEvent.id))]}

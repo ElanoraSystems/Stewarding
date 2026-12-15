@@ -68,6 +68,7 @@ export interface TimelineItem {
   lot_code: string
   by: string | null
   tone: 'neutral' | 'ok' | 'critical'
+  folded?: boolean
 }
 
 export interface Trace {
