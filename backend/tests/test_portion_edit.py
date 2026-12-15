@@ -884,3 +884,45 @@ def test_a_portion_cut_from_a_defrosted_lot_and_kept_defrosted_can_be_frozen_aga
     got = done.json()
     assert got["condition"] == "frozen" and got["refrozen"] is True and (got["qty"], got["pack_count"]) == (made["qty"], made["pack_count"])
     assert "possibly refrozen" in client.get(f"{LOTS}/labels?ids={made['id']}&fmt=html", headers=m).text
+
+
+def test_a_manager_undoes_a_cut_and_the_quantity_goes_back_to_the_lot(client, login, db, clock):
+    from app.models import Lot
+    from app.services.traceability import balance
+    m, sup, cook, lot, child = setup(client, login, db)
+    left = balance(db, db.get(Lot, lot["id"]))["left"]
+    assert client.post(f"{LOTS}/{child['id']}/undo-cut", headers=cook, json={"reason": "Wrong lot"}).status_code == 403     # a manager only
+    assert client.post(f"{LOTS}/{child['id']}/undo-cut", headers=m, json={"reason": "x"}).status_code == 422
+    assert client.get(f"{LOTS}/{child['id']}", headers=m).json()["undo_cut_blocked"] is None
+    done = client.post(f"{LOTS}/{child['id']}/undo-cut", headers=m, json={"reason": "Cut from the wrong lot"})
+    assert done.status_code == 200, done.text
+    assert done.json()["code"] == lot["code"] and done.json()["undone"] == child["code"] and done.json()["restored_to"] == lot["code"]
+    db.expire_all()
+    assert db.get(Lot, child["id"]) is None and balance(db, db.get(Lot, lot["id"]))["left"] == left + 0.4   # the two 200 g packs are back
+    assert client.get(f"{LOTS}/{child['id']}", headers=m).status_code == 404
+    page = client.get(f"{LOTS}/{lot['id']}", headers=m).json()
+    assert any(e["kind"] == "undo" and "Cut from the wrong lot" in e["detail"] for e in page["events"])
+
+
+def test_a_cut_cannot_be_undone_once_the_portion_was_used_or_for_a_defrosted_part(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    assert client.post(f"{LOTS}/{child['id']}/use", headers=cook, json={"packs": 1}).status_code == 200
+    blocked = client.post(f"{LOTS}/{child['id']}/undo-cut", headers=m, json={"reason": "Wrong lot"})
+    assert blocked.status_code == 409 and "already used" in blocked.json()["detail"]
+    assert client.post(f"{LOTS}/{lot['id']}/undo-cut", headers=m, json={"reason": "Not a portion"}).status_code == 409   # a delivery has no cut
+    big = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="UC1", temp_c=-19, qty=12, unit="kg", expiry_on="2026-12-10").json()
+    part_ = client.post(f"{LOTS}/{big['id']}/thaw", headers=cook, json={"temp_c": -20, "qty": 5}).json()
+    again = client.post(f"{LOTS}/{part_['id']}/undo-cut", headers=m, json={"reason": "Wrong"})
+    assert again.status_code == 409 and "Undo defrost" in again.json()["detail"]
+
+
+def test_undoing_a_cut_reopens_a_lot_that_the_cut_used_up(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    whole = receive(client, sup, db, lot["food_item_id"], supplier_lot="UC2", qty=4, unit="kg", expiry_on="2026-12-30").json()
+    made = client.post(f"{LOTS}/{whole['id']}/split", headers=cook, json={"parts": [part(condition="chilled_raw", size=2, unit="kg", count=2)], "finish_parent": True})
+    assert made.status_code == 201, made.text
+    assert client.get(f"{LOTS}/{whole['id']}", headers=m).json()["lot"]["status"] == "used_up"
+    cut = made.json()["lots"][0]
+    done = client.post(f"{LOTS}/{cut['id']}/undo-cut", headers=m, json={"reason": "Wrong lot"})
+    assert done.status_code == 200, done.text
+    assert done.json()["status"] == "active"

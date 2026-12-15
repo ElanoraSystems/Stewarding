@@ -45,4 +45,10 @@ describe('LotDetail next steps', () => {
     expect(screen.getByRole('button', { name: 'Record defrosting finished' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Issue to outlet' })).toBeNull()
   })
+
+  it('lets a manager undo the cut of a portion', () => {
+    mocks.lot = { kind: 'portion', condition: 'chilled_raw', pack_count: 2, pack_description: 'Steaks' }
+    show()
+    expect(screen.getByRole('button', { name: 'Undo this cut' })).toBeTruthy()
+  })
 })
