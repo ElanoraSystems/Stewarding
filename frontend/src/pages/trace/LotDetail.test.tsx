@@ -3,12 +3,12 @@ import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import { LotDetail } from '@/pages/trace/LotDetail'
 
-const mocks = vi.hoisted(() => ({ lot: {} as Record<string, unknown> }))
+const mocks = vi.hoisted(() => ({ lot: {} as Record<string, unknown>, data: {} as Record<string, unknown> }))
 vi.mock('@/lib/auth', () => ({ useAuth: () => ({ me: { permissions: ['lot.view', 'lot.split', 'lot.manage'] } }) }))
 vi.mock('@/lib/toast', () => ({ useRun: () => async () => true, useToast: () => () => undefined }))
 vi.mock('@/pages/trace/LabelActions', () => ({ LabelActions: () => null }))
 vi.mock('@/lib/useApi', () => ({
-  useApi: () => ({ reload: () => undefined, loading: false, error: null, data: { lot: { id: 1, code: 'B1', kind: 'received', item: 'Chicken', status: 'active', condition: 'chilled_raw', condition_label: 'Chilled', location: 'Main', created_at: '2026-12-10T08:00:00Z', thawed_at: null, past_use_by: false, ...mocks.lot }, can_edit: true, edit_blocked: null, balance: null, timeline: [], back: [], forward: [], uses_back: [], uses_forward: [], events: [], defrost: { limits: {}, finished_at: null } } }),
+  useApi: () => ({ reload: () => undefined, loading: false, error: null, data: { lot: { id: 1, code: 'B1', kind: 'received', item: 'Chicken', status: 'active', condition: 'chilled_raw', condition_label: 'Chilled', location: 'Main', created_at: '2026-12-10T08:00:00Z', thawed_at: null, past_use_by: false, ...mocks.lot }, can_edit: true, edit_blocked: null, balance: null, timeline: [], back: [], forward: [], uses_back: [], uses_forward: [], events: [], defrost: { limits: {}, finished_at: null }, ...mocks.data } }),
 }))
 
 const show = () => render(<MemoryRouter><LotDetail id={1} onOpen={() => undefined} /></MemoryRouter>)
@@ -50,5 +50,14 @@ describe('LotDetail next steps', () => {
     mocks.lot = { kind: 'portion', condition: 'chilled_raw', pack_count: 2, pack_description: 'Steaks' }
     show()
     expect(screen.getByRole('button', { name: 'Undo this cut' })).toBeTruthy()
+  })
+
+  it('disables Correct this delivery, with the reason, when deliveries are locked for butchers', () => {
+    mocks.lot = {}
+    mocks.data = { delivery_locked: true }
+    show()
+    expect((screen.getByRole('button', { name: 'Correct this delivery' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText(/locked received deliveries for butchers/)).toBeTruthy()
+    mocks.data = {}
   })
 })

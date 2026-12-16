@@ -13,6 +13,7 @@ from .. import timeutil
 from ..audit import audit
 from ..config import settings
 from ..services.deletion import blockers, delete_if_unused
+from ..services.settings import get_setting
 from ..db import Base, get_db
 from ..deps import check_location, current_user, permissions_of, require, scoped_locations
 from ..updates import changes
@@ -741,10 +742,21 @@ def _received_moment(value: datetime | None, now: datetime) -> datetime:
 EDITABLE = ("food_item_id", "condition", "supplier_id", "supplier_lot", "produced_on", "expiry_on", "temp_c", "qty", "unit", "pack_count", "tag_number", "origin", "note")
 
 
+DELIVERY_LOCKED = "A manager has locked received deliveries for butchers, so only a manager can correct this delivery"
+
+
+def _delivery_locked(db: Session, user: User) -> bool:
+    """The setting that locks received deliveries for butchers is on, and this person is one: they portion lots (butcher) but are not a manager."""
+    have = permissions_of(user)
+    return bool(get_setting(db, "lots.lock_delivery_for_butchers")) and "lot.split" in have and "lot.manage" not in have
+
+
 @router.put("/{lot_id}")
 def edit_lot(lot_id: int, body: EditIn, user: User = Depends(any_of("lot.receive", "lot.manage")), db: Session = Depends(get_db)):
     """Corrects a delivery that was entered wrongly, until it is portioned or used in a check. A changed supplier lot number renumbers the lot, so its label is reprinted."""
     lot = _get(db, user, lot_id)
+    if _delivery_locked(db, user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, DELIVERY_LOCKED)
     blocked = edit_block(db, lot)
     if blocked:
         raise HTTPException(status.HTTP_409_CONFLICT, blocked)
@@ -1779,7 +1791,7 @@ def _trace(db: Session, lot: Lot) -> dict:
 @router.get("/{lot_id}")
 def lot_detail(lot_id: int, user: User = Depends(require("lot.view")), db: Session = Depends(get_db)):
     """The lot, where it came from, what was made from it, the checks that used it and its history."""
-    return _trace(db, _get(db, user, lot_id))
+    return {**_trace(db, _get(db, user, lot_id)), "delivery_locked": _delivery_locked(db, user)}
 
 
 def _moment(text: str | None) -> datetime | None:

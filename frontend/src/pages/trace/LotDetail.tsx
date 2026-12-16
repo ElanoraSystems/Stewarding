@@ -132,10 +132,10 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
                   <div className="flex flex-wrap items-center gap-2">
                     {lot.kind === 'portion' && canUndo && <Button type="button" variant="outline" disabled={!!data.portion_edit_blocked} onClick={() => setEditingPortion(true)}>Correct this portion</Button>}
                     {lot.kind === 'portion' && canUndo && !data.undo_defrost_part && <Button type="button" variant="outline" disabled={!!data.undo_cut_blocked} onClick={() => setUndoingCut(true)}>Undo this cut</Button>}
-                    {lot.kind === 'received' && (can('lot.receive') || can('lot.manage')) && <Button type="button" variant="outline" disabled={!data.can_edit} onClick={() => setEditing(true)}>Correct this delivery</Button>}
+                    {lot.kind === 'received' && (can('lot.receive') || can('lot.manage')) && <Button type="button" variant="outline" disabled={!data.can_edit || !!data.delivery_locked} onClick={() => setEditing(true)}>Correct this delivery</Button>}
                     {lot.condition === 'thawed' && lot.thawed_at && canUndo && <Button type="button" variant="outline" disabled={!!data.undo_defrost_blocked} onClick={() => setUndoing(true)}>Undo defrost</Button>}
                   </div>
-                  {[lot.kind === 'portion' && canUndo ? data.portion_edit_blocked : null, lot.kind === 'portion' && canUndo && !data.undo_defrost_part ? data.undo_cut_blocked : null, lot.kind === 'received' && !data.can_edit ? data.edit_blocked : null, lot.condition === 'thawed' && lot.thawed_at && canUndo ? data.undo_defrost_blocked : null].filter(Boolean).map((why) => <p key={why} className="text-sm text-ink-muted">{why}.</p>)}
+                  {[lot.kind === 'portion' && canUndo ? data.portion_edit_blocked : null, lot.kind === 'portion' && canUndo && !data.undo_defrost_part ? data.undo_cut_blocked : null, lot.kind === 'received' && data.delivery_locked ? 'A manager has locked received deliveries for butchers, so only a manager can correct this delivery' : lot.kind === 'received' && !data.can_edit ? data.edit_blocked : null, lot.condition === 'thawed' && lot.thawed_at && canUndo ? data.undo_defrost_blocked : null].filter(Boolean).map((why) => <p key={why} className="text-sm text-ink-muted">{why}.</p>)}
                 </div>
               )}
               <details className="text-sm">

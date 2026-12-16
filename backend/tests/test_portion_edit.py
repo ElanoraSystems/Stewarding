@@ -943,3 +943,27 @@ def test_a_butcher_can_correct_a_portion(client, login, db, clock):
     done = fix(client, cook, child)                                                             # the butcher
     assert done.status_code == 200, done.text
     assert done.json()["condition"] == "vacuum_chilled"
+
+
+def test_a_manager_can_lock_received_deliveries_for_butchers(client, login, db, clock):
+    from .test_traceability import hire, make_role
+    m, sup, cook, lot, child = setup(client, login, db)
+    made = make_role(client, m, label="Butcher and receiver", tier="steward", permissions=["dashboard.view", "lot.view", "lot.receive", "lot.split", "temp.record"])
+    assert made.status_code in (200, 201), made.text
+    both = hire(client, db, m, made.json()["name"], "both@example.com")
+    item = lot["food_item_id"]
+    fix_body = {"food_item_id": item, "condition": "chilled_raw", "supplier_id": lot["supplier_id"], "supplier_lot": lot["supplier_lot"], "produced_on": None, "expiry_on": "2026-12-10",
+                "temp_c": 2.5, "qty": 11, "unit": "kg", "origin": "Brazil", "reason": "Wrong weight"}
+    fresh = receive(client, sup, db, item, supplier_lot="LK1", expiry_on="2026-12-10", qty=10, unit="kg").json()
+    body = {**fix_body, "supplier_lot": "LK1"}
+    assert client.get(f"{LOTS}/{fresh['id']}", headers=both).json()["delivery_locked"] is False
+    assert client.put("/api/settings", json={"values": {"lots.lock_delivery_for_butchers": 1}}, headers=m).status_code == 200
+    page = client.get(f"{LOTS}/{fresh['id']}", headers=both).json()
+    assert page["delivery_locked"] is True
+    locked = client.put(f"{LOTS}/{fresh['id']}", headers=both, json=body)
+    assert locked.status_code == 403 and "locked" in locked.json()["detail"]                         # a person who both receives and portions is locked
+    assert client.get(f"{LOTS}/{fresh['id']}", headers=sup).json()["delivery_locked"] is False       # a receiver who does not portion is not
+    assert client.put(f"{LOTS}/{fresh['id']}", headers=sup, json=body).status_code == 200
+    assert client.put(f"{LOTS}/{fresh['id']}", headers=m, json={**body, "reason": "Manager fix"}).status_code == 200
+    client.put("/api/settings", json={"values": {"lots.lock_delivery_for_butchers": 0}}, headers=m)
+    assert client.put(f"{LOTS}/{fresh['id']}", headers=both, json={**body, "reason": "Unlocked again"}).status_code == 200
