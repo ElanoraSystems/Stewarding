@@ -48,11 +48,11 @@ def balance(db: Session, lot: Lot) -> dict | None:
         return None
     size = UNITS.get(lot.unit.strip().lower(), (None, 1))[1]
     used, lost, unmeasured = Decimal(0), Decimal(0), 0
-    for child in db.scalars(select(Lot).join(LotLink, LotLink.child_id == Lot.id).where(LotLink.parent_id == lot.id)):
-        measured = _measure(child.qty, child.unit)
+    for child, put_in, put_unit in db.execute(select(Lot, LotLink.qty, LotLink.unit).join(LotLink, LotLink.child_id == Lot.id).where(LotLink.parent_id == lot.id)):
+        measured = _measure(put_in, put_unit) if put_in is not None else _measure(child.qty, child.unit)  # a mix took what was put in, not the whole batch's weight
         if measured and measured[0] == whole[0]:
             used += measured[1]
-            wasted = _measure(child.waste_qty, child.unit)
+            wasted = _measure(child.waste_qty, child.unit) if put_in is None else None
             lost += wasted[1] if wasted else 0
         else:
             unmeasured += 1
@@ -165,3 +165,25 @@ def usable(lot: Lot, now: datetime) -> str | None:
     if lot.use_by and lot.use_by < now:
         return f"{lot.code} is past its use-by date"
     return None
+
+
+def family_of(db: Session, lot: Lot) -> list[Lot]:
+    """Every lot connected to this one through cuts and mixes, the deliveries first: a mix joins the families of all its sources."""
+    seen: dict[int, Lot] = {lot.id: lot}
+    queue = deque([lot.id])
+    while queue:
+        current = queue.popleft()
+        for other in [*_walk_one(db, current, True), *_walk_one(db, current, False)]:
+            if other.id not in seen:
+                seen[other.id] = other
+                queue.append(other.id)
+    return sorted(seen.values(), key=lambda x: x.id)
+
+
+def _walk_one(db: Session, lot_id: int, towards_parents: bool) -> list[Lot]:
+    column, other = (LotLink.child_id, LotLink.parent_id) if towards_parents else (LotLink.parent_id, LotLink.child_id)
+    return list(db.scalars(select(Lot).join(LotLink, other == Lot.id).where(column == lot_id)))
+
+
+def parent_count(db: Session, lot_id: int) -> int:
+    return db.scalar(select(func.count()).select_from(LotLink).where(LotLink.child_id == lot_id)) or 0

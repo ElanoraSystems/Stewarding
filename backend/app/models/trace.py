@@ -83,6 +83,8 @@ class LotLink(Base):
     __tablename__ = "lot_link"
     parent_id: Mapped[int] = mapped_column(ForeignKey("lot.id"), primary_key=True)
     child_id: Mapped[int] = mapped_column(ForeignKey("lot.id"), primary_key=True, index=True)
+    qty: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))  # a mix: how much of the parent went in (a cut has none: the portion's own quantity is it)
+    unit: Mapped[str | None] = mapped_column(String(20))
 
 
 class LotEvent(Base):

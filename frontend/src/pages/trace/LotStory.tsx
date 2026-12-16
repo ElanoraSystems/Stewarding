@@ -18,9 +18,13 @@ export function describeUseBy(lot: Lot, now = new Date()): { text: string; tone:
 
 /** One sentence on what has happened to the lot, built from what the page already knows. */
 export function lotSummary(lot: Lot, family: Trace['family'] | undefined, defrostCount: number): string {
-  const parent = family ? family.lots.find((l) => family.links.some(([p, c]) => c === lot.id && p === l.id)) : undefined
+  const parents = family ? family.lots.filter((l) => family.links.some(([p, c]) => c === lot.id && p === l.id)) : []
+  const parent = parents[0]
+  const amount = (id: number) => { const a = family?.amounts?.find((x) => x.parent === id && x.child === lot.id); return a ? ` ${a.qty} ${a.unit ?? ''}`.trimEnd() : '' }
   const parts: string[] = []
-  if (lot.kind === 'portion') parts.push(`${lot.pack_count ? `${lot.pack_count} x ${lot.pack_description ?? 'packs'}` : lot.pack_description ?? 'Portion'} cut on ${fmtDateTime(lot.created_at)}${parent ? ` from ${parent.code}` : ''}`)
+  const pack = lot.pack_count ? `${lot.pack_count} x ${lot.pack_description ?? 'packs'}` : lot.pack_description ?? 'Portion'
+  if (lot.kind === 'portion' && parents.length > 1) parts.push(`${pack} made in a mix on ${fmtDateTime(lot.created_at)} from ${parents.map((l) => `${l.code}${amount(l.id)}`).join(', ')}`)
+  else if (lot.kind === 'portion') parts.push(`${pack} cut on ${fmtDateTime(lot.created_at)}${parent ? ` from ${parent.code}` : ''}`)
   else parts.push(`Delivered ${fmtDateTime(lot.created_at)}`)
   if (lot.thawed_at && lot.condition === 'thawed') parts.push(`defrosted ${fmtDateTime(lot.thawed_at)}`)
   if (lot.refrozen) parts.push(defrostCount > 1 ? `defrosted ${defrostCount} times and frozen again in between` : 'possibly refrozen')

@@ -14,6 +14,7 @@ import { DefrostDoneModal, ThawModal } from '@/pages/trace/DefrostModals'
 import { EraseLotModal } from '@/pages/trace/EraseLotModal'
 import { RefreezeModal } from '@/pages/trace/RefreezeModal'
 import { UndoCutModal } from '@/pages/trace/UndoCutModal'
+import { UndoMixModal } from '@/pages/trace/UndoMixModal'
 import { UndoDefrostModal } from '@/pages/trace/UndoDefrostModal'
 import { UsedSomeModal } from '@/pages/trace/UsedSomeModal'
 import { IssueModal } from '@/pages/trace/IssueModal'
@@ -48,6 +49,7 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
   const [undoing, setUndoing] = useState(false)
   const [refreezing, setRefreezing] = useState(false)
   const [undoingCut, setUndoingCut] = useState(false)
+  const [undoingMix, setUndoingMix] = useState(false)
   const [thawing, setThawing] = useState<'start' | 'finish' | null>(null)
   const navigate = useNavigate()
   const { data, reload } = useApi<Trace>(`/lots/${id}`)
@@ -131,11 +133,12 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Correct or undo</h3>
                   <div className="flex flex-wrap items-center gap-2">
                     {lot.kind === 'portion' && canUndo && <Button type="button" variant="outline" disabled={!!data.portion_edit_blocked} onClick={() => setEditingPortion(true)}>Correct this portion</Button>}
-                    {lot.kind === 'portion' && canUndo && !data.undo_defrost_part && <Button type="button" variant="outline" disabled={!!data.undo_cut_blocked} onClick={() => setUndoingCut(true)}>Undo this cut</Button>}
+                    {lot.kind === 'portion' && canUndo && !data.undo_defrost_part && !data.mix_sources && <Button type="button" variant="outline" disabled={!!data.undo_cut_blocked} onClick={() => setUndoingCut(true)}>Undo this cut</Button>}
+                    {canUndo && data.mix_sources && <Button type="button" variant="outline" disabled={!!data.undo_mix_blocked} onClick={() => setUndoingMix(true)}>Undo this mix</Button>}
                     {lot.kind === 'received' && (can('lot.receive') || can('lot.manage')) && <Button type="button" variant="outline" disabled={!data.can_edit || !!data.delivery_locked} onClick={() => setEditing(true)}>Correct this delivery</Button>}
                     {lot.condition === 'thawed' && lot.thawed_at && canUndo && <Button type="button" variant="outline" disabled={!!data.undo_defrost_blocked} onClick={() => setUndoing(true)}>Undo defrost</Button>}
                   </div>
-                  {[lot.kind === 'portion' && canUndo ? data.portion_edit_blocked : null, lot.kind === 'portion' && canUndo && !data.undo_defrost_part ? data.undo_cut_blocked : null, lot.kind === 'received' && data.delivery_locked ? 'A manager has locked received deliveries for butchers, so only a manager can correct this delivery' : lot.kind === 'received' && !data.can_edit ? data.edit_blocked : null, lot.condition === 'thawed' && lot.thawed_at && canUndo ? data.undo_defrost_blocked : null].filter(Boolean).map((why) => <p key={why} className="text-sm text-ink-muted">{why}.</p>)}
+                  {[lot.kind === 'portion' && canUndo ? data.portion_edit_blocked : null, lot.kind === 'portion' && canUndo && !data.undo_defrost_part && !data.mix_sources ? data.undo_cut_blocked : null, canUndo && data.mix_sources ? data.undo_mix_blocked : null, lot.kind === 'received' && data.delivery_locked ? 'A manager has locked received deliveries for butchers, so only a manager can correct this delivery' : lot.kind === 'received' && !data.can_edit ? data.edit_blocked : null, lot.condition === 'thawed' && lot.thawed_at && canUndo ? data.undo_defrost_blocked : null].filter(Boolean).map((why) => <p key={why} className="text-sm text-ink-muted">{why}.</p>)}
                 </div>
               )}
               <details className="text-sm">
@@ -168,6 +171,7 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
       {issuing && lot && <IssueModal lot={lot} left={data?.balance?.left} unit={data?.balance?.unit} onClose={() => setIssuing(false)} onDone={() => { reload(); onChanged() }} />}
       {refreezing && lot && <RefreezeModal lot={lot} onClose={() => setRefreezing(false)} onDone={() => { reload(); onChanged() }} />}
       {undoingCut && lot && <UndoCutModal lot={lot} onClose={() => setUndoingCut(false)} onDone={(r) => { navigate(`/traceability?tab=lots&lot=${encodeURIComponent(r.restored_to)}`); reload(); onChanged() }} />}
+      {undoingMix && lot && <UndoMixModal lot={lot} onClose={() => setUndoingMix(false)} onDone={(r) => { navigate(`/traceability?tab=lots&lot=${encodeURIComponent(r.restored[0]?.lot ?? '')}`); reload(); onChanged() }} />}
       {undoing && lot && <UndoDefrostModal lot={lot} part={data?.undo_defrost_part ?? false} onClose={() => setUndoing(false)} onDone={(r) => { if (r.restored === 'quantity') navigate(`/traceability?tab=lots&lot=${encodeURIComponent(r.code)}`); reload(); onChanged() }} />}
       {editingPortion && lot && <EditPortionModal lot={lot} onClose={() => setEditingPortion(false)} onSaved={() => { reload(); onChanged() }} />}
       {editing && lot && <EditLotModal lot={lot} onClose={() => setEditing(false)} onSaved={() => { reload(); onChanged() }} />}
