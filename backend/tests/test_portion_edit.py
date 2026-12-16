@@ -740,7 +740,7 @@ def test_a_manager_undoes_a_whole_defrost_while_the_lot_is_unused(client, login,
     assert thawed["condition"] == "thawed" and thawed["use_by"] != frozen["use_by"]
     clock.advance(hours=1)
     assert client.post(f"{LOTS}/{frozen['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3}).json()["monitoring"]["recorded"] is True
-    assert client.post(f"{LOTS}/{frozen['id']}/undo-defrost", headers=cook, json={"reason": "Wrong lot"}).status_code == 403   # a manager only
+    assert client.post(f"{LOTS}/{frozen['id']}/undo-defrost", headers=sup, json={"reason": "Wrong lot"}).status_code == 403    # receiving is not enough
     assert client.post(f"{LOTS}/{frozen['id']}/undo-defrost", headers=m, json={"reason": "x"}).status_code == 422
     back = client.post(f"{LOTS}/{frozen['id']}/undo-defrost", headers=m, json={"reason": "Wrong lot"})
     assert back.status_code == 200, back.text
@@ -891,7 +891,7 @@ def test_a_manager_undoes_a_cut_and_the_quantity_goes_back_to_the_lot(client, lo
     from app.services.traceability import balance
     m, sup, cook, lot, child = setup(client, login, db)
     left = balance(db, db.get(Lot, lot["id"]))["left"]
-    assert client.post(f"{LOTS}/{child['id']}/undo-cut", headers=cook, json={"reason": "Wrong lot"}).status_code == 403     # a manager only
+    assert client.post(f"{LOTS}/{child['id']}/undo-cut", headers=sup, json={"reason": "Wrong lot"}).status_code == 403      # receiving is not enough
     assert client.post(f"{LOTS}/{child['id']}/undo-cut", headers=m, json={"reason": "x"}).status_code == 422
     assert client.get(f"{LOTS}/{child['id']}", headers=m).json()["undo_cut_blocked"] is None
     done = client.post(f"{LOTS}/{child['id']}/undo-cut", headers=m, json={"reason": "Cut from the wrong lot"})
@@ -926,3 +926,13 @@ def test_undoing_a_cut_reopens_a_lot_that_the_cut_used_up(client, login, db, clo
     done = client.post(f"{LOTS}/{cut['id']}/undo-cut", headers=m, json={"reason": "Wrong lot"})
     assert done.status_code == 200, done.text
     assert done.json()["status"] == "active"
+
+
+def test_a_butcher_can_undo_a_defrost_and_a_cut(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    whole = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="BU1", temp_c=-19, qty=4, unit="kg", expiry_on="2026-12-30").json()
+    client.post(f"{LOTS}/{whole['id']}/thaw", headers=cook, json={"temp_c": -20})
+    back = client.post(f"{LOTS}/{whole['id']}/undo-defrost", headers=cook, json={"reason": "Wrong lot, butcher"})        # the butcher
+    assert back.status_code == 200 and back.json()["condition"] == "frozen"
+    cut = client.post(f"{LOTS}/{child['id']}/undo-cut", headers=cook, json={"reason": "Wrong lot, butcher"})
+    assert cut.status_code == 200 and cut.json()["undone"] == child["code"]
