@@ -44,18 +44,39 @@ export type State = 'frozen' | 'thawed' | 'refrozen' | 'chilled'
 
 export const stateOf = (lot: Lot): State => (lot.condition === 'frozen' ? (lot.refrozen ? 'refrozen' : 'frozen') : lot.condition === 'thawed' ? 'thawed' : 'chilled')
 
-export interface TreeNode { key: string; lotId: number; x: number; y: number; item: TimelineItem; folded: boolean }
-export interface TreeSegment { lotId: number; x1: number; x2: number; y: number; state: State }
-export interface TreeFork { fromY: number; toY: number; x: number; lotId: number }
-export interface TreeLane { lot: Lot; y: number; startX: number }
-export interface Tree { lanes: TreeLane[]; nodes: TreeNode[]; segments: TreeSegment[]; forks: TreeFork[]; width: number; height: number; endX: number }
+/** One dot on the tree. A defrost start and its finish are drawn as one dot; `items` lists every event behind it. */
+export interface TreeNode { key: string; lotId: number; x: number; y: number; item: TimelineItem; items: TimelineItem[]; folded: boolean }
+export interface TreeSegment { lotId: number; x: number; y1: number; y2: number; state: State }
+export interface TreeFork { fromX: number; toX: number; y: number; lotId: number }
+export interface TreeLane { lot: Lot; x: number; startY: number }
+export interface Tree { lanes: TreeLane[]; nodes: TreeNode[]; segments: TreeSegment[]; forks: TreeFork[]; width: number; height: number; endY: number }
 
-export const STEP = 104
-export const LANE = 96
-const LEFT = 70
-const TOP = 70
+export const ROW = 62
+export const COLUMN = 176
+const LEFT = 26
+const TOP = 56
 
-/** Lays the whole family out as a tree: one lane per lot, the delivery on top, every cut a fork at the moment it was made. Positions follow the order of events. */
+/** A defrost start and the finish that follows it become one step: "Defrosted, in -19 C, out core 3 C". */
+function merged(events: TimelineItem[]): { item: TimelineItem; items: TimelineItem[] }[] {
+  const out: { item: TimelineItem; items: TimelineItem[] }[] = []
+  const used = new Set<TimelineItem>()
+  for (const e of events) {
+    if (used.has(e)) continue
+    if (e.kind === 'thaw') {
+      const done = events.find((d) => d.kind === 'defrosted' && !used.has(d) && new Date(d.at).getTime() >= new Date(e.at).getTime())
+      const next = events.find((x) => x !== e && x.kind === 'thaw' && new Date(x.at).getTime() > new Date(e.at).getTime())
+      if (done && (!next || new Date(done.at).getTime() < new Date(next.at).getTime())) {
+        used.add(done)
+        out.push({ item: { ...e, title: 'Defrosted', detail: `${e.detail}. ${done.detail}` }, items: [e, done] })
+        continue
+      }
+    }
+    out.push({ item: e, items: [e] })
+  }
+  return out
+}
+
+/** Lays the whole family out as a tree that runs down the page: one column per lot, the delivery first, every cut a fork to the side at the moment it was made. Rows follow the order of events. */
 export function buildTree(lot: Lot, family: Trace['family'] | undefined, items: TimelineItem[], showLog: boolean): Tree {
   const lots = family?.lots ?? [lot]
   const links = family?.links ?? []
@@ -65,45 +86,46 @@ export function buildTree(lot: Lot, family: Trace['family'] | undefined, items: 
   const order: Lot[] = []
   const parent = new Map<number, number>()
   const visit = (l: Lot, depth: number) => { if (depth > 8 || order.includes(l)) return; order.push(l); for (const k of kids(l.id)) { parent.set(k.id, l.id); visit(k, depth + 1) } }
-  const root = byId.get(rootId) ?? lot
-  visit(root, 0)
-  // events that become nodes: everything except cuts, which are forks, and log lines unless asked for
-  const shown = items.filter((i) => i.kind !== 'split' && (showLog || !i.folded) && order.some((l) => l.code === i.lot_code))
-  const slots: { t: number; kind: 0 | 1; lotId?: number; item?: TimelineItem; seq: number }[] = []
-  order.forEach((l) => slots.push({ t: new Date(l.created_at).getTime(), kind: 0, lotId: l.id, seq: -1 }))
-  shown.forEach((i, n) => slots.push({ t: new Date(i.at).getTime(), kind: 1, item: i, seq: n }))
-  slots.sort((a, b) => a.t - b.t || a.kind - b.kind || a.seq - b.seq)
-  const xs = new Map<string, number>()
-  slots.forEach((s, n) => xs.set(s.kind === 0 ? `lot-${s.lotId}` : `ev-${s.seq}`, LEFT + n * STEP))
-  const endX = LEFT + Math.max(slots.length, 1) * STEP
-  const laneY = new Map(order.map((l, n) => [l.id, TOP + n * LANE]))
-  const lanes: TreeLane[] = order.map((l) => ({ lot: l, y: laneY.get(l.id)!, startX: xs.get(`lot-${l.id}`)! }))
-  const nodes: TreeNode[] = []
+  visit(byId.get(rootId) ?? lot, 0)
+  const columns = Math.max(order.length, 1)
+  const gap = columns > 4 ? 150 : COLUMN
+  const colX = new Map(order.map((l, n) => [l.id, LEFT + n * gap]))
+  // the events that become dots: everything except cuts (those are forks) and log lines unless asked for; a defrost start and finish are one dot
+  const perLot = new Map<number, { item: TimelineItem; items: TimelineItem[] }[]>()
+  for (const l of order) perLot.set(l.id, merged(items.filter((i) => i.lot_code === l.code && i.kind !== 'split' && (showLog || !i.folded))))
+  const dots: { lotId: number; item: TimelineItem; items: TimelineItem[] }[] = []
+  for (const l of order) for (const d of perLot.get(l.id)!) dots.push({ lotId: l.id, ...d })
+  const slots: { t: number; kind: 0 | 1; lotId: number; n: number }[] = []
+  order.forEach((l) => slots.push({ t: new Date(l.created_at).getTime(), kind: 0, lotId: l.id, n: -1 }))
+  dots.forEach((d, n) => slots.push({ t: new Date(d.item.at).getTime(), kind: 1, lotId: d.lotId, n }))
+  slots.sort((a, b) => a.t - b.t || a.kind - b.kind || a.n - b.n)
+  const ys = new Map<string, number>()
+  slots.forEach((s, n) => ys.set(s.kind === 0 ? `lot-${s.lotId}` : `dot-${s.n}`, TOP + n * ROW))
+  const endY = TOP + Math.max(slots.length, 1) * ROW
+  const lanes: TreeLane[] = order.map((l) => ({ lot: l, x: colX.get(l.id)!, startY: ys.get(`lot-${l.id}`)! }))
+  const nodes: TreeNode[] = dots.map((d, n) => ({ key: `dot-${n}`, lotId: d.lotId, x: colX.get(d.lotId)!, y: ys.get(`dot-${n}`)!, item: d.item, items: d.items, folded: !!d.item.folded }))
   const segments: TreeSegment[] = []
   const forks: TreeFork[] = []
   for (const l of order) {
-    const y = laneY.get(l.id)!
-    const x0 = xs.get(`lot-${l.id}`)!
-    const mine = shown.map((item, n) => ({ item, n })).filter(({ item }) => item.lot_code === l.code)
-    mine.forEach(({ item, n }) => nodes.push({ key: `ev-${n}`, lotId: l.id, x: xs.get(`ev-${n}`)!, y, item, folded: !!item.folded }))
-    // state along the lane
-    const own = items.filter((i) => i.lot_code === l.code)
-    const flips = own.filter((i) => i.kind === 'thaw' || i.kind === 'refreeze')
+    const x = colX.get(l.id)!
+    const y0 = ys.get(`lot-${l.id}`)!
+    // state along the lane, from the lot's own events; the last stretch is always the lot's real state now
+    const flips = items.filter((i) => i.lot_code === l.code && (i.kind === 'thaw' || i.kind === 'refreeze'))
     const hasThaw = flips.some((i) => i.kind === 'thaw')
     const hasRefreeze = flips.some((i) => i.kind === 'refreeze')
     let state: State = hasThaw ? 'frozen' : hasRefreeze ? 'thawed' : stateOf(l)
-    const cuts: { x: number; state: State }[] = []
-    flips.forEach((i) => {
-      const n = shown.indexOf(i)
-      const x = n >= 0 ? xs.get(`ev-${n}`)! : x0
-      cuts.push({ x, state: i.kind === 'thaw' ? 'thawed' : 'refrozen' })
-    })
-    let at = x0
-    for (const c of cuts) { if (c.x > at) segments.push({ lotId: l.id, x1: at, x2: c.x, y, state }); at = Math.max(at, c.x); state = c.state }
+    let at = y0
+    for (const f of flips) {
+      const dot = nodes.findIndex((n) => n.lotId === l.id && n.items.includes(f))
+      const y = dot >= 0 ? nodes[dot].y : y0
+      if (y > at) segments.push({ lotId: l.id, x, y1: at, y2: y, state })
+      at = Math.max(at, y)
+      state = f.kind === 'thaw' ? 'thawed' : 'refrozen'
+    }
     const final = stateOf(l)
-    segments.push({ lotId: l.id, x1: at, x2: endX, y, state: cuts.length === 0 || state !== final ? final : state })
+    segments.push({ lotId: l.id, x, y1: at, y2: endY, state: flips.length === 0 || state !== final ? final : state })
     const p = parent.get(l.id)
-    if (p !== undefined) forks.push({ fromY: laneY.get(p)!, toY: y, x: x0, lotId: l.id })
+    if (p !== undefined) forks.push({ fromX: colX.get(p)!, toX: x, y: y0, lotId: l.id })
   }
-  return { lanes, nodes, segments, forks, width: endX + 150, height: TOP + order.length * LANE + 30, endX }
+  return { lanes, nodes, segments, forks, width: LEFT + (columns - 1) * gap + gap, height: endY + 56, endY }
 }

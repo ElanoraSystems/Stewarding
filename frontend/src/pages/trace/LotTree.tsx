@@ -7,13 +7,14 @@ import type { Lot, TimelineItem, Trace } from '@/pages/trace/types'
 const STROKE: Record<State, string> = { frozen: 'stroke-frozen', thawed: 'stroke-warn', refrozen: 'stroke-frozen', chilled: 'stroke-ok' }
 const STATE_LABEL: Record<State, string> = { frozen: 'Frozen', thawed: 'Defrosted', refrozen: 'Frozen again (possibly refrozen)', chilled: 'Chilled' }
 
-/** The whole family as a branching timeline: the delivery on top, every cut a fork, the line's colour the food's state. Built from the same lots and events as the stage list. */
+/** The whole family as a tree that runs down the page: one column per lot, every cut a fork to the side, the line's colour the food's state. Built from the same lots and events as the stage list. */
 export function LotTree({ lot, family, items, onOpen, showLog }: { lot: Lot; family?: Trace['family']; items: TimelineItem[]; onOpen: (id: number) => void; showLog: boolean }) {
   const tree = buildTree(lot, family, items, showLog)
   const [picked, setPicked] = useState<string | null>(null)
   const node = tree.nodes.find((n) => n.key === picked)
   const used = new Set<State>(tree.segments.map((s) => s.state))
   const here = tree.lanes.find((l) => l.lot.id === lot.id)
+  const root = family ? family.lots.find((l) => l.id === family.root_id)?.code ?? lot.code : lot.code
   return (
     <section className="space-y-3" aria-label="Journey tree">
       <h3 className="text-sm font-semibold">Journey tree, from the supplier to the plate</h3>
@@ -23,32 +24,34 @@ export function LotTree({ lot, family, items, onOpen, showLog }: { lot: Lot; fam
         ))}
       </ul>
       <div className="overflow-x-auto rounded-lg border border-border bg-surface p-2">
-        <svg role="img" aria-label={`Tree for ${family ? family.lots.find((l) => l.id === family.root_id)?.code ?? lot.code : lot.code}`} width={tree.width} height={tree.height} className="block max-w-none">
-          {tree.forks.map((f) => (
-            <path key={f.lotId} d={`M${f.x} ${f.fromY} C${f.x} ${f.fromY + (f.toY - f.fromY) * 0.7} ${f.x + 14} ${f.toY} ${f.x + 60} ${f.toY}`} fill="none" strokeWidth="2.5" className="stroke-border-strong" />
-          ))}
+        <svg role="img" aria-label={`Tree for ${root}`} width={tree.width} height={tree.height} className="block max-w-none">
+          {tree.forks.map((f) => <line key={f.lotId} x1={f.fromX} y1={f.y} x2={f.toX} y2={f.y} strokeWidth="2.5" className="stroke-border-strong" />)}
           {tree.segments.map((s, n) => (
-            <line key={n} x1={s.x1} y1={s.y} x2={s.x2} y2={s.y} strokeWidth="7" strokeLinecap="round" strokeDasharray={s.state === 'refrozen' ? '1 11' : undefined} className={STROKE[s.state]} />
+            <line key={n} x1={s.x} y1={s.y1} x2={s.x} y2={s.y2} strokeWidth="7" strokeLinecap="round" strokeDasharray={s.state === 'refrozen' ? '1 11' : undefined} className={STROKE[s.state]} />
           ))}
           {tree.lanes.map((l) => (
             <g key={l.lot.id}>
-              <circle cx={l.startX} cy={l.y} r="6" className="fill-surface stroke-border-strong" strokeWidth="3" />
-              <text x={l.startX + 10} y={l.y - 14} className={cn('fill-ink text-[12px] font-semibold', l.lot.id !== lot.id && 'cursor-pointer underline')} onClick={() => l.lot.id !== lot.id && onOpen(l.lot.id)}>
-                {l.lot.code}{l.lot.kind === 'portion' && l.lot.pack_description ? ` · ${l.lot.pack_count ?? ''} x ${l.lot.pack_description}` : ''}
-              </text>
+              <circle cx={l.x} cy={l.startY} r="6" className="fill-surface stroke-border-strong" strokeWidth="3" />
+              <text x={l.x - 6} y={l.startY - 14} className={cn('fill-ink text-[12px] font-semibold', l.lot.id !== lot.id && 'cursor-pointer underline')} onClick={() => l.lot.id !== lot.id && onOpen(l.lot.id)}>{l.lot.code}</text>
+              {l.lot.kind === 'portion' && l.lot.pack_description && <text x={l.x + 14} y={l.startY + 4} className="fill-ink-muted text-[10.5px]">{`${l.lot.pack_count ?? ''} x ${l.lot.pack_description}`.slice(0, 26)}</text>}
             </g>
           ))}
-          {tree.nodes.map((n, i) => (
+          {tree.nodes.map((n) => (
             <g key={n.key} role="button" tabIndex={0} aria-label={`${n.item.title}, ${n.item.lot_code}, ${fmtDateTime(n.item.at)}`} className="cursor-pointer outline-none" onClick={() => setPicked(n.key)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setPicked(n.key) }}>
               <title>{`${n.item.title}: ${n.item.detail}`}</title>
               <circle cx={n.x} cy={n.y} r={n.folded ? 4 : 7} className={cn('stroke-surface', picked === n.key ? 'fill-brand' : n.item.tone === 'critical' ? 'fill-danger' : n.item.tone === 'ok' ? 'fill-ok' : 'fill-ink-muted')} strokeWidth="2" />
-              {!n.folded && <text x={n.x} y={n.y + (i % 2 ? 36 : 22)} textAnchor="middle" className="fill-ink text-[11px]">{n.item.title}</text>}
+              {!n.folded && (
+                <>
+                  <text x={n.x + 14} y={n.y - 1} className="fill-ink text-[11.5px] font-medium">{n.item.title}</text>
+                  <text x={n.x + 14} y={n.y + 12} className="fill-ink-muted text-[10px]">{fmtDateTime(n.item.at)}</text>
+                </>
+              )}
             </g>
           ))}
           {here && (
             <g>
-              <circle cx={tree.endX - 20} cy={here.y} r="11" className="fill-surface stroke-brand" strokeWidth="4" />
-              <text x={tree.endX - 2} y={here.y + 4} className="fill-brand-deep text-[12px] font-semibold">You are here</text>
+              <circle cx={here.x} cy={tree.endY} r="11" className="fill-surface stroke-brand" strokeWidth="4" />
+              <text x={here.x + 18} y={tree.endY + 4} className="fill-brand-deep text-[12px] font-semibold">You are here</text>
             </g>
           )}
         </svg>
