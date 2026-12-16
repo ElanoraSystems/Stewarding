@@ -19,7 +19,8 @@ import { IssueModal } from '@/pages/trace/IssueModal'
 import { EditLotModal } from '@/pages/trace/EditLotModal'
 import { EditPortionModal } from '@/pages/trace/EditPortionModal'
 import { LabelActions } from '@/pages/trace/LabelActions'
-import { LotStory, StatusBox } from '@/pages/trace/LotStory'
+import { LotHistory } from '@/pages/trace/LotHistory'
+import { StatusBox } from '@/pages/trace/LotStory'
 import type { Status, Trace } from '@/pages/trace/types'
 
 interface Props {
@@ -154,7 +155,7 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
           </div>
 
 
-          <LotStory lot={lot} family={data.family} items={data.timeline} onOpen={onOpen} />
+          <LotHistory lot={lot} family={data.family} items={data.timeline} onOpen={onOpen} />
         </div>
       )}
       {thawing && lot && data.defrost && (thawing === 'start' ? <ThawModal lot={lot} limits={data.defrost.limits} left={data.balance?.left} unit={data.balance?.unit} onClose={() => setThawing(null)} onDone={() => { reload(); onChanged() }} /> : <DefrostDoneModal lot={lot} limits={data.defrost.limits} onClose={() => setThawing(null)} onDone={() => { reload(); onChanged() }} />)}

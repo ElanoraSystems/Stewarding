@@ -23,6 +23,7 @@
   --color-hero-a: #0f6b5c;
   --color-hero-b: #0a4d42;
   --color-hero-alert: #b42318;
+  --color-frozen: #2c6fb3;
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
@@ -64,6 +65,7 @@
   --color-ok-soft: #123222;
   --color-hero-a: #17695a;
   --color-hero-b: #0b3f35;
+  --color-frozen: #6fb0ee;
 }
 
 body {
