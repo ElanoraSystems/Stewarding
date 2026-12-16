@@ -1,13 +1,13 @@
-import { useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { fmtDateTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { storySets } from '@/pages/trace/journey'
 import { STATUS_LABEL, STATUS_TONE, type Lot, type TimelineItem, type Trace } from '@/pages/trace/types'
 
 const DOT = { neutral: 'bg-ink-muted', ok: 'bg-ok', critical: 'bg-danger' }
 
 /** The use-by as a short phrase: today, past, or the date. */
-export function useByText(lot: Lot, now = new Date()): { text: string; tone: 'critical' | 'warn' | 'neutral' } | null {
+export function describeUseBy(lot: Lot, now = new Date()): { text: string; tone: 'critical' | 'warn' | 'neutral' } | null {
   if (!lot.use_by) return null
   const at = new Date(lot.use_by)
   if (lot.status === 'active' && (lot.past_use_by || at.getTime() < now.getTime())) return { text: `Past use-by (${fmtDateTime(lot.use_by)})`, tone: 'critical' }
@@ -29,7 +29,7 @@ export function lotSummary(lot: Lot, family: Trace['family'] | undefined, defros
 }
 
 export function StatusBox({ lot, family, defrostCount }: { lot: Lot; family?: Trace['family']; defrostCount: number }) {
-  const useBy = lot.status === 'active' ? useByText(lot) : null
+  const useBy = lot.status === 'active' ? describeUseBy(lot) : null
   return (
     <section aria-label="Where this lot stands" className="space-y-2 rounded-lg border border-border bg-surface-muted p-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -68,29 +68,8 @@ function LotRow({ lot, onOpen, note }: { lot: Lot; onOpen: (id: number) => void;
 }
 
 /** What happened to this one lot, by stage: before it was cut, its own steps, what was made from it, and the other lots of the same delivery. */
-export function LotStory({ lot, family, items, onOpen }: { lot: Lot; family?: Trace['family']; items: TimelineItem[]; onOpen: (id: number) => void }) {
-  const [showLog, setShowLog] = useState(false)
-  const lots = family?.lots ?? [lot]
-  const links = family?.links ?? []
-  const byId = new Map(lots.map((l) => [l.id, l]))
-  const parentOf = new Map(links.map(([p, c]) => [c, p]))
-  const kidsOf = (id: number) => links.filter(([p]) => p === id).map(([, c]) => c)
-  const ancestors: Lot[] = []
-  for (let id = parentOf.get(lot.id), guard = 0; id !== undefined && guard < 10; id = parentOf.get(id), guard++) {
-    const a = byId.get(id)
-    if (a) ancestors.unshift(a)
-  }
-  const ancestorCodes = new Set(ancestors.map((a) => a.code))
-  const descendants = new Set<number>()
-  const walk = (id: number) => kidsOf(id).forEach((c) => { if (!descendants.has(c)) { descendants.add(c); walk(c) } })
-  walk(lot.id)
-  const cutAt = new Date(lot.created_at).getTime()
-  const mentionsThis = (i: TimelineItem) => i.kind !== 'split' || i.detail.includes(lot.code)
-  const before = items.filter((i) => ancestorCodes.has(i.lot_code) && new Date(i.at).getTime() <= cutAt && mentionsThis(i))
-  const later = items.filter((i) => ancestorCodes.has(i.lot_code) && new Date(i.at).getTime() > cutAt && i.kind !== 'split')
-  const own = items.filter((i) => i.lot_code === lot.code)
-  const made = [...descendants].map((id) => byId.get(id)).filter((l): l is Lot => !!l)
-  const others = lots.filter((l) => l.id !== lot.id && !ancestorCodes.has(l.code) && !descendants.has(l.id))
+export function LotStory({ lot, family, items, onOpen, showLog, onToggleLog }: { lot: Lot; family?: Trace['family']; items: TimelineItem[]; onOpen: (id: number) => void; showLog: boolean; onToggleLog: () => void }) {
+  const { ancestors, before, own, later, made, others } = storySets(lot, family, items)
   const logCount = [...before, ...own, ...later].filter((i) => i.folded).length
   return (
     <section className="space-y-4" aria-label="What happened to this lot">
@@ -106,11 +85,7 @@ export function LotStory({ lot, family, items, onOpen }: { lot: Lot; family?: Tr
         <Steps items={own} showLog={showLog} />
         <p className="text-sm font-medium">Now: {lot.condition_label.toLowerCase()}{lot.use_by && lot.status === 'active' ? `, use by ${fmtDateTime(lot.use_by)}` : ''}</p>
       </div>
-      {logCount > 0 && (
-        <button type="button" aria-pressed={showLog} onClick={() => setShowLog((s) => !s)} className="text-sm font-medium text-brand-deep underline-offset-2 hover:underline">
-          {showLog ? 'Hide the Defrosting log entries' : `Show the Defrosting log entries (${logCount})`}
-        </button>
-      )}
+      {logCount > 0 && <LogToggle count={logCount} showLog={showLog} onToggle={onToggleLog} />}
       {made.length > 0 && (
         <div className="space-y-1.5">
           <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Made from this lot</p>
@@ -130,5 +105,13 @@ export function LotStory({ lot, family, items, onOpen }: { lot: Lot; family?: Tr
         </div>
       )}
     </section>
+  )
+}
+
+export function LogToggle({ count, showLog, onToggle }: { count: number; showLog: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" aria-pressed={showLog} onClick={onToggle} className="text-sm font-medium text-brand-deep underline-offset-2 hover:underline">
+      {showLog ? 'Hide the Defrosting log entries' : `Show the Defrosting log entries (${count})`}
+    </button>
   )
 }

@@ -1,7 +1,8 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { LotStory, StatusBox, lotSummary, useByText } from '@/pages/trace/LotStory'
+import { LotHistory } from '@/pages/trace/LotHistory'
+import { StatusBox, lotSummary, describeUseBy } from '@/pages/trace/LotStory'
 import type { Lot, TimelineItem } from '@/pages/trace/types'
 
 const l = (id: number, code: string, kind: string, extra: Record<string, unknown> = {}) => ({ id, code, kind, status: 'active', condition: 'frozen', condition_label: 'Frozen', pack_description: kind === 'portion' ? 'Ribeye' : null, pack_count: kind === 'portion' ? 20 : null, created_at: '2026-12-15T10:58:00Z', use_by: null, past_use_by: false, thawed_at: null, refrozen: false, ...extra }) as unknown as Lot
@@ -20,7 +21,7 @@ const items = [
 describe('LotStory', () => {
   it('shows this lot apart from what came before, its siblings and the delivery\'s later events', async () => {
     const open = vi.fn()
-    render(<LotStory lot={family.lots[2]} family={family} items={items} onOpen={open} />)
+    render(<LotHistory lot={family.lots[2]} family={family} items={items} onOpen={open} />)
     expect(screen.getByText('Before it was cut, from B1')).toBeTruthy()
     expect(screen.getByText('Received')).toBeTruthy()
     expect(screen.getAllByText('Split')).toHaveLength(1)                       // only the cut of this lot, not its sibling's
@@ -38,9 +39,24 @@ describe('StatusBox', () => {
   it('says what happened and flags a use-by that is today', () => {
     const now = new Date('2026-12-15T09:00:00Z')
     const lot = l(3, 'B1-2', 'portion', { condition: 'thawed', condition_label: 'Defrosted', thawed_at: '2026-12-12T22:50:00Z', use_by: '2026-12-15T12:50:00Z' })
-    expect(useByText(lot, now)?.text).toMatch(/^Use by today/)
+    expect(describeUseBy(lot, now)?.text).toMatch(/^Use by today/)
     expect(lotSummary(lot, family, 1)).toMatch(/^20 x Ribeye cut on 15 Dec 2026.* from B1, defrosted 12 Dec 2026.*\.$/)
     render(<StatusBox lot={lot} family={family} defrostCount={1} />)
     expect(screen.getByText('Defrosted')).toBeTruthy()
+  })
+})
+
+describe('LotHistory views', () => {
+  it('switches to the journey tree and back, showing the same events', async () => {
+    const user = userEvent.setup()
+    render(<LotHistory lot={family.lots[2]} family={family} items={items} onOpen={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: 'Show the journey tree' }))
+    expect(screen.getByRole('region', { name: 'Journey tree' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Received, B1/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Frozen again, B1/ })).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: /^Portioned, B1-2/ }))
+    expect(screen.getByRole('status').textContent).toContain('Portioned')
+    await user.click(screen.getByRole('button', { name: 'Show the stages' }))
+    expect(screen.getByLabelText('What happened to this lot')).toBeTruthy()
   })
 })
