@@ -24,10 +24,15 @@ describe('the journey tree and the stage list', () => {
     const sets = storySets(b, family, items)
     const inList = [...sets.before, ...sets.own, ...sets.later].filter((i) => !i.folded && i.kind !== 'split')
     const tree = buildTree(b, family, items, false)
-    const inTree = tree.nodes.map((n) => n.item)
+    const inTree = tree.nodes.flatMap((n) => n.items)
     for (const i of inList) expect(inTree).toContain(i)                          // nothing the list shows is missing from the tree
     for (const i of inTree) expect(items).toContain(i)                           // and the tree shows nothing the data does not have
     expect(inTree.every((i) => !i.folded) && inTree.every((i) => i.kind !== 'split')).toBe(true)
+  })
+
+  it('draws a defrost start and its finish as one step', () => {
+    const tree = buildTree(b, family, items, false)
+    expect(tree.nodes.filter((n) => n.item.title === 'Defrosted' && n.items.length === 2)).toHaveLength(1)
   })
 
   it('shows the log lines in both when asked', () => {
