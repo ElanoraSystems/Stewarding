@@ -52,6 +52,7 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
   const navigate = useNavigate()
   const { data, reload } = useApi<Trace>(`/lots/${id}`)
   const can = (permission: string) => me?.permissions.includes(permission) ?? false
+  const canUndo = can('lot.manage') || can('lot.split')  // a butcher may take back a defrost or a cut
   const lot = data?.lot
   const frozen = lot?.condition === 'frozen'
   const defrosting = !!lot && lot.condition === 'thawed' && !!lot.thawed_at && !data?.defrost?.finished_at  // defrosting is under way until its time out is recorded
@@ -125,16 +126,16 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
                   {defrosting && <p className="text-sm text-ink-muted">Issuing, using and portioning wait until defrosting is recorded as finished.</p>}
                 </div>
               )}
-              {((lot.kind === 'portion' && can('lot.manage')) || (lot.kind === 'received' && (can('lot.receive') || can('lot.manage'))) || (lot.condition === 'thawed' && lot.thawed_at && can('lot.manage'))) && (
+              {((lot.kind === 'portion' && can('lot.manage')) || (lot.kind === 'received' && (can('lot.receive') || can('lot.manage'))) || (lot.condition === 'thawed' && lot.thawed_at && canUndo)) && (
                 <div className="space-y-1.5">
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">Correct or undo</h3>
                   <div className="flex flex-wrap items-center gap-2">
                     {lot.kind === 'portion' && can('lot.manage') && <Button type="button" variant="outline" disabled={!!data.portion_edit_blocked} onClick={() => setEditingPortion(true)}>Correct this portion</Button>}
-                    {lot.kind === 'portion' && can('lot.manage') && !data.undo_defrost_part && <Button type="button" variant="outline" disabled={!!data.undo_cut_blocked} onClick={() => setUndoingCut(true)}>Undo this cut</Button>}
+                    {lot.kind === 'portion' && canUndo && !data.undo_defrost_part && <Button type="button" variant="outline" disabled={!!data.undo_cut_blocked} onClick={() => setUndoingCut(true)}>Undo this cut</Button>}
                     {lot.kind === 'received' && (can('lot.receive') || can('lot.manage')) && <Button type="button" variant="outline" disabled={!data.can_edit} onClick={() => setEditing(true)}>Correct this delivery</Button>}
-                    {lot.condition === 'thawed' && lot.thawed_at && can('lot.manage') && <Button type="button" variant="outline" disabled={!!data.undo_defrost_blocked} onClick={() => setUndoing(true)}>Undo defrost</Button>}
+                    {lot.condition === 'thawed' && lot.thawed_at && canUndo && <Button type="button" variant="outline" disabled={!!data.undo_defrost_blocked} onClick={() => setUndoing(true)}>Undo defrost</Button>}
                   </div>
-                  {[lot.kind === 'portion' && can('lot.manage') ? data.portion_edit_blocked : null, lot.kind === 'portion' && can('lot.manage') && !data.undo_defrost_part ? data.undo_cut_blocked : null, lot.kind === 'received' && !data.can_edit ? data.edit_blocked : null, lot.condition === 'thawed' && lot.thawed_at && can('lot.manage') ? data.undo_defrost_blocked : null].filter(Boolean).map((why) => <p key={why} className="text-sm text-ink-muted">{why}.</p>)}
+                  {[lot.kind === 'portion' && can('lot.manage') ? data.portion_edit_blocked : null, lot.kind === 'portion' && canUndo && !data.undo_defrost_part ? data.undo_cut_blocked : null, lot.kind === 'received' && !data.can_edit ? data.edit_blocked : null, lot.condition === 'thawed' && lot.thawed_at && canUndo ? data.undo_defrost_blocked : null].filter(Boolean).map((why) => <p key={why} className="text-sm text-ink-muted">{why}.</p>)}
                 </div>
               )}
               <details className="text-sm">

@@ -1425,8 +1425,8 @@ def _defrost_used(db: Session, lot: Lot, what: str = "defrost") -> str | None:
 
 
 @router.post("/{lot_id}/undo-defrost")
-def undo_defrost(lot_id: int, body: UndoDefrostIn, user: User = Depends(require("lot.manage")), db: Session = Depends(get_db)):
-    """A manager takes back a defrost entered by mistake, while the lot has not been used. A whole lot goes back to frozen with its old use-by; a part that was defrosted off a frozen lot is cancelled
+def undo_defrost(lot_id: int, body: UndoDefrostIn, user: User = Depends(any_of("lot.manage", "lot.split")), db: Session = Depends(get_db)):
+    """A manager or a butcher takes back a defrost entered by mistake, while the lot has not been used. A whole lot goes back to frozen with its old use-by; a part that was defrosted off a frozen lot is cancelled
     and its quantity goes back to that lot. The lot's defrost history is removed from its timeline, the Defrosting log entries are rejected with the reason, and the undo is kept in the audit log."""
     from .monitoring import void_reading
     lot = _get(db, user, lot_id)
@@ -1492,8 +1492,8 @@ def _undo_cut_blocked(db: Session, lot: Lot) -> str | None:
 
 
 @router.post("/{lot_id}/undo-cut")
-def undo_cut(lot_id: int, body: UndoCutIn, user: User = Depends(require("lot.manage")), db: Session = Depends(get_db)):
-    """A manager takes back a portion cut by mistake, while nothing has been done with it: the portion is cancelled and its quantity (waste included) is back with the lot it was cut from.
+def undo_cut(lot_id: int, body: UndoCutIn, user: User = Depends(any_of("lot.manage", "lot.split")), db: Session = Depends(get_db)):
+    """A manager or a butcher takes back a portion cut by mistake, while nothing has been done with it: the portion is cancelled and its quantity (waste included) is back with the lot it was cut from.
     If that lot was marked used up by the same cut, it is active again. The undo (who, when and why) is kept in the lot's history and the audit log."""
     from .monitoring import void_reading
     lot = _get(db, user, lot_id)
