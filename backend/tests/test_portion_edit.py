@@ -34,7 +34,6 @@ def test_a_manager_corrects_a_portions_storage_and_its_use_by_follows_the_shelf_
 
 def test_only_a_manager_can_correct_a_portion_and_a_reason_is_needed(client, login, db, clock):
     m, sup, cook, lot, child = setup(client, login, db)
-    assert fix(client, cook, child).status_code == 403
     assert fix(client, sup, child).status_code == 403
     assert fix(client, m, child, reason="x").status_code == 422
 
@@ -936,3 +935,11 @@ def test_a_butcher_can_undo_a_defrost_and_a_cut(client, login, db, clock):
     assert back.status_code == 200 and back.json()["condition"] == "frozen"
     cut = client.post(f"{LOTS}/{child['id']}/undo-cut", headers=cook, json={"reason": "Wrong lot, butcher"})
     assert cut.status_code == 200 and cut.json()["undone"] == child["code"]
+
+
+def test_a_butcher_can_correct_a_portion(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    assert fix(client, sup, child).status_code == 403                                           # receiving is not enough
+    done = fix(client, cook, child)                                                             # the butcher
+    assert done.status_code == 200, done.text
+    assert done.json()["condition"] == "vacuum_chilled"

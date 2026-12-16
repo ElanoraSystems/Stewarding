@@ -835,8 +835,8 @@ def portion_edit_block(db: Session, lot: Lot) -> str | None:
 
 
 @router.put("/{lot_id}/portion")
-def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require("lot.manage")), db: Session = Depends(get_db)):
-    """Corrects a portion lot (for example a storage condition chosen by mistake): the use-by is worked out again from the shelf-life rule and never goes past its parent's."""
+def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(any_of("lot.manage", "lot.split")), db: Session = Depends(get_db)):
+    """A manager or a butcher corrects a portion lot (for example a storage condition chosen by mistake): the use-by is worked out again from the shelf-life rule and never goes past its parent's."""
     lot = _get(db, user, lot_id)
     blocked = portion_edit_block(db, lot)
     if blocked:
@@ -877,7 +877,7 @@ def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require(
     if parent and parent.use_by and (use_by is None or parent.use_by < use_by) and not freezing:
         use_by = parent.use_by
     by_hand = body.use_by is not None
-    if by_hand:  # a manager sets the date: it may shorten it, never reach past the supplier's date or the parent's use-by
+    if by_hand:  # the date is set by hand: it may shorten it, never reach past the supplier's date or the parent's use-by
         use_by_hand = _naive_utc(body.use_by)
         candidates = [use_by] if freezing else [x for x in (parent.use_by if parent else None, expiry_end(expiry, tz) if expiry else None) if x]  # frozen from chilled: the frozen shelf life is the ceiling
         ceiling = min(candidates) if candidates else None
@@ -901,8 +901,8 @@ def edit_portion(lot_id: int, body: PortionEditIn, user: User = Depends(require(
         lot.thawed_at, lot.thawed_by = late, user.id
         lot.defrost_method = defrost_method_text(body.defrost_method, body.defrost_method_other)
         db.flush()
-        db.add(LotEvent(lot_id=lot.id, kind="thaw", detail=f"Late entry: defrosted at {timeutil.local_text(late, tz)} before it was portioned, recorded by a manager; use by {timeutil.local_text(use_by, tz)}"[:300], user_id=user.id, at=late))
-        notes.append(_log_defrost(db, user, lot, "start", body.thaw_temp_c, "Late entry by a manager: defrosting missed when the lot was cut", at=late)["note"])
+        db.add(LotEvent(lot_id=lot.id, kind="thaw", detail=f"Late entry: defrosted at {timeutil.local_text(late, tz)} before it was portioned, entered later; use by {timeutil.local_text(use_by, tz)}"[:300], user_id=user.id, at=late))
+        notes.append(_log_defrost(db, user, lot, "start", body.thaw_temp_c, "Late entry: defrosting missed when the lot was cut", at=late)["note"])
         if body.defrost_finished_at is not None:
             done = _finish(db, user, lot, True, body.defrost_core_temp_c, _naive_utc(body.defrost_finished_at), now)
             notes += [*done["warnings"], *([done["monitoring"]["note"]] if done["monitoring"] else [])]
