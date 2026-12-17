@@ -25,7 +25,12 @@ export function LotTree({ lot, family, items, onOpen, showLog }: { lot: Lot; fam
       </ul>
       <div className="overflow-x-auto rounded-lg border border-border bg-surface p-2">
         <svg role="img" aria-label={`Tree for ${root}`} width={tree.width} height={tree.height} className="block max-w-none">
-          {tree.forks.map((f) => <line key={f.lotId} x1={f.fromX} y1={f.y} x2={f.toX} y2={f.y} strokeWidth="2.5" className="stroke-border-strong" />)}
+          {tree.forks.map((f) => (
+            <g key={`${f.fromX}-${f.lotId}`}>
+              <line x1={f.fromX} y1={f.y} x2={f.toX} y2={f.y} strokeWidth="2.5" className="stroke-border-strong" />
+              {f.label && <text x={(f.fromX + f.toX) / 2} y={f.y - 6} textAnchor="middle" className="fill-ink-muted text-[10.5px]">{f.label}</text>}
+            </g>
+          ))}
           {tree.segments.map((s, n) => (
             <line key={n} x1={s.x} y1={s.y1} x2={s.x} y2={s.y2} strokeWidth="7" strokeLinecap="round" strokeDasharray={s.state === 'refrozen' ? '1 11' : undefined} className={STROKE[s.state]} />
           ))}
@@ -33,7 +38,7 @@ export function LotTree({ lot, family, items, onOpen, showLog }: { lot: Lot; fam
             <g key={l.lot.id}>
               <circle cx={l.x} cy={l.startY} r="6" className="fill-surface stroke-border-strong" strokeWidth="3" />
               <text x={l.x - 6} y={l.startY - 14} className={cn('fill-ink text-[12px] font-semibold', l.lot.id !== lot.id && 'cursor-pointer underline')} onClick={() => l.lot.id !== lot.id && onOpen(l.lot.id)}>{l.lot.code}</text>
-              {l.lot.kind === 'portion' && l.lot.pack_description && <text x={l.x + 14} y={l.startY + 4} className="fill-ink-muted text-[10.5px]">{`${l.lot.pack_count ?? ''} x ${l.lot.pack_description}`.slice(0, 26)}</text>}
+              {l.lot.kind === 'portion' && l.lot.pack_description && <text x={l.x + 14} y={l.startY + 20} className="fill-ink-muted text-[10.5px]">{`${l.lot.pack_count ?? ''} x ${l.lot.pack_description}`.slice(0, 26)}</text>}
             </g>
           ))}
           {tree.nodes.map((n) => (

@@ -25,7 +25,7 @@ from ..services.monitoring import describe
 from ..services.organization import report_identity, stamp
 from ..services.recall import lot_groups
 from ..services.traceability import (COLD_CHAIN_KEY, CONDITIONS, RULE_CONDITIONS, GROUPS, STATUSES, LotError, ancestors, balance, child_code, cold_chain_limits,
-                                     descendants, expiry_end, lot_code, received_code, received_use_by, shelf_hours, usable, use_by_for)
+                                     descendants, expiry_end, family_of, lot_code, parent_count, received_code, received_use_by, shelf_hours, usable, use_by_for)
 
 router = APIRouter(prefix="/api/lots", tags=["food traceability"])
 
@@ -117,6 +117,18 @@ class SplitIn(BaseModel):
     finish_parent: bool = False
     temp_c: Decimal | None = Field(default=None, ge=-60, le=80)  # core temperature while portioning
     minutes_out: int | None = Field(default=None, ge=0, le=1440)  # time out of refrigeration while portioning
+
+
+class MixSourceIn(BaseModel):
+    lot_id: int
+    qty: Decimal = Field(gt=0, le=1000000)  # how much of this lot goes in, in the lot's own unit
+    finish: bool = False  # that was all that was left of it
+
+
+class MixIn(PartIn):
+    """A new lot made from several lots (a burger patty from different beef): what went in from each, and the product that comes out."""
+    food_item_id: int
+    sources: list[MixSourceIn] = Field(min_length=2, max_length=12)
 
 
 class StatusIn(BaseModel):
@@ -717,20 +729,27 @@ def list_lots(q: str | None = None, lot_status: str | None = Query(None, alias="
 
 def _families(db: Session, user: User, matching, page: int, size: int, now: datetime) -> dict:
     """The delivery each matching lot came from, newest first, with every lot made from it nested beneath and what is left to portion."""
-    parent_of: dict[int, int] = {}
+    parents_of: dict[int, list[int]] = {}
     made_from: dict[int, list[int]] = {}
     for parent_id, child_id in db.execute(select(LotLink.parent_id, LotLink.child_id)):
-        parent_of[child_id] = parent_id
+        parents_of.setdefault(child_id, []).append(parent_id)
         made_from.setdefault(parent_id, []).append(child_id)
 
-    def top(lot_id: int) -> int:
-        seen = {lot_id}
-        while lot_id in parent_of and parent_of[lot_id] not in seen:
-            lot_id = parent_of[lot_id]
-            seen.add(lot_id)
-        return lot_id
+    def tops(lot_id: int) -> set[int]:
+        """The deliveries a lot came from: more than one for a mix, which is then listed under each of them."""
+        found, seen, stack = set(), {lot_id}, [lot_id]
+        while stack:
+            current = stack.pop()
+            above = [p for p in parents_of.get(current, []) if p not in seen]
+            if not parents_of.get(current):
+                found.add(current)
+            seen.update(above)
+            stack += above
+        return found
 
-    roots = {top(lot_id) for lot_id in db.scalars(matching.with_only_columns(Lot.id))}
+    roots: set[int] = set()
+    for lot_id in db.scalars(matching.with_only_columns(Lot.id)):
+        roots |= tops(lot_id)
     visible = set(db.scalars(_scoped(select(Lot.id).where(Lot.id.in_(roots)), user, db))) if roots else set()
     ordered = sorted(visible, reverse=True)
     page_roots = ordered[(page - 1) * size: page * size]
@@ -742,10 +761,13 @@ def _families(db: Session, user: User, matching, page: int, size: int, now: date
             stack += made_from.get(lot_id, [])
     lots = {lot.id: lot for lot in db.scalars(select(Lot).where(Lot.id.in_(wanted)))} if wanted else {}
     maps = _maps(db)
+    mix_ids = {p for lot_id in wanted for p in parents_of.get(lot_id, []) if len(parents_of[lot_id]) > 1}
+    mix_codes = dict(db.execute(select(Lot.id, Lot.code).where(Lot.id.in_(mix_ids))).all()) if mix_ids else {}
 
     def node(lot_id: int) -> dict:
         kids = sorted(c for c in made_from.get(lot_id, []) if c in lots)
-        return {**_lot(lots[lot_id], maps, now), "children": [node(c) for c in kids], "balance": balance(db, lots[lot_id]) if kids else None}
+        mixed = [mix_codes[p] for p in sorted(parents_of[lot_id])] if lot_id in parents_of and len(parents_of[lot_id]) > 1 else None
+        return {**_lot(lots[lot_id], maps, now), "children": [node(c) for c in kids], "balance": balance(db, lots[lot_id]) if kids else None, "mixed_from": mixed}
 
     return {"total": len(ordered), "items": [node(i) for i in page_roots if i in lots]}
 
@@ -900,6 +922,8 @@ def portion_edit_block(db: Session, lot: Lot) -> str | None:
     """Why a portion lot can no longer be corrected, or None while it still may: it stops once it is used up, discarded or cut into further portions."""
     if lot.kind != "portion":
         return "Only a portion lot can be corrected here"
+    if parent_count(db, lot.id) > 1:
+        return "This lot is a mix of several lots. To change it, undo the mix and make it again"
     if lot.status not in ("active", "on_hold"):
         return f"This lot is {lot.status.replace('_', ' ')}, so it can no longer be corrected"
     if db.scalar(select(func.count()).select_from(LotLink).where(LotLink.parent_id == lot.id)):
@@ -1126,6 +1150,101 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
     if parent.condition == "thawed" and parent.thawed_at and not _finished(db, parent):
         warnings.append(f"Defrosting of {parent.code} is not finished yet. Record the time out in the Defrosting log or on the lot")
     return {"parent": _lot(parent, maps, now), "lots": [_lot(c, maps, now) for c in made], "warnings": warnings}
+
+
+def _mix_code(db: Session, tz: str, now: datetime) -> str:
+    prefix = f"MX-{timeutil.to_local(now, tz).strftime('%y%m%d')}"
+    number = (db.scalar(select(func.count()).select_from(Lot).where(Lot.code.like(f"{prefix}-%"))) or 0) + 1
+    while db.scalar(select(Lot.id).where(Lot.code == f"{prefix}-{number}")):
+        number += 1
+    return f"{prefix}-{number}"
+
+
+def _amount(qty: Decimal | None, unit: str | None) -> str:
+    return " ".join(x for x in (_plain(qty) if qty is not None else "", unit or "") if x)
+
+
+@router.post("/mix", status_code=201)
+def make_mix(body: MixIn, user: User = Depends(require("lot.split")), db: Session = Depends(get_db)):
+    """A butcher makes one new lot from several (burger patties from different beef): each source gives an amount, the new lot has its own code and label, and its use-by can never be
+    later than the earliest of the lots that went in. The lot page and the recall follow every source."""
+    item = db.get(FoodItem, body.food_item_id)
+    if not item or not item.active:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Pick the food item this makes")
+    now = timeutil.utc_now()
+    ids = [x.lot_id for x in body.sources]
+    if len(set(ids)) != len(ids):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Each lot can only go in once; put the total amount from it in one line")
+    sources = []
+    for entry in body.sources:
+        lot = _get(db, user, entry.lot_id)
+        reason = usable(lot, now)
+        if reason:
+            raise HTTPException(status.HTTP_409_CONFLICT, f"{reason}, so it cannot go into a mix")
+        if lot.condition == "frozen":
+            raise HTTPException(status.HTTP_409_CONFLICT, f"{lot.code} is frozen. Defrost it first (open the lot and press Defrost this lot), then use it in the mix")
+        left = balance(db, lot)
+        if left is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, f"{lot.code} has no quantity recorded, so the amount going into the mix cannot be checked. A manager can correct the quantity on the delivery")
+        if entry.qty > Decimal(str(left["left"])):
+            raise HTTPException(status.HTTP_409_CONFLICT, f"Only {left['left']:g} {lot.unit} of {lot.code} is left, not {_plain(entry.qty)}")
+        sources.append((lot, entry))
+    first = sources[0][0]
+    if any(x.location_id != first.location_id for x, _ in sources):
+        raise HTTPException(status.HTTP_409_CONFLICT, "These lots are at different places. A mix is made from lots in one kitchen")
+    thawed = any(x.condition == "thawed" for x, _ in sources)
+    if thawed and body.condition not in ("thawed", "frozen"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Defrosted food cannot be kept chilled again; make the mix as defrosted, or freeze it (it is then flagged as possibly refrozen)")
+    if body.condition == "thawed" and not thawed:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only a mix that has defrosted lots in it can be defrosted. Defrost those lots first")
+    tz = db.get(Location, first.location_id).timezone
+    manager = "lot.manage" in permissions_of(user)
+    freezing = body.condition == "frozen" and not thawed  # chilled food frozen in-house starts on the in-house frozen shelf life
+    expiry = min((x.expiry_on for x, _ in sources if x.expiry_on), default=None)
+    try:
+        use_by = use_by_for(db, item.food_group, body.condition, now, None if freezing else expiry, tz, rule_required=True, vacuum=body.vacuum_packed, marinated=body.marinated)
+    except LotError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    earliest = min((x.use_by for x, _ in sources if x.use_by), default=None)
+    if earliest and (use_by is None or earliest < use_by) and not freezing:
+        use_by = earliest  # the shortest-lived lot that went in decides
+    if body.use_by:
+        chosen = _naive_utc(body.use_by)
+        if chosen < now:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "The use-by date is already past")
+        if use_by is not None and chosen > use_by and not manager:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a manager can set a use-by later than the shelf-life rule allows")
+        caps = [use_by] if freezing else [x for x in (earliest, expiry_end(expiry, tz) if expiry else None) if x]
+        if caps and chosen > min(caps):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"The use-by cannot be later than {timeutil.local_text(min(caps), tz)}, the earliest of the lots that went in")
+        use_by = chosen
+    unit = _clean(body.unit)
+    qty = body.size * body.count if body.size is not None else body.qty
+    pack = f"{body.size:g} {unit} {body.description}"[:120] if body.size is not None else body.description
+    suppliers = {x.supplier_id for x, _ in sources}
+    origins = list(dict.fromkeys(x.origin for x, _ in sources if x.origin))
+    mix = Lot(code=_mix_code(db, tz, now), kind="portion", food_item_id=item.id, food_group=item.food_group, condition=body.condition,
+              supplier_id=suppliers.pop() if len(suppliers) == 1 else None, supplier_lot=None, produced_on=None, expiry_on=expiry, use_by=use_by,
+              qty=qty, unit=unit, waste_qty=body.waste, pack_count=body.count, pack_description=pack, origin=", ".join(origins)[:60] or None,
+              location_id=first.location_id, created_by=user.id, created_at=now, refrozen=thawed and body.condition == "frozen",
+              vacuum_packed=body.condition == "frozen" and body.vacuum_packed, marinated=body.marinated)
+    db.add(mix)
+    db.flush()
+    made = ", ".join(f"{x.code} {_amount(e.qty, x.unit)}" for x, e in sources)
+    for lot, entry in sources:
+        db.add(LotLink(parent_id=lot.id, child_id=mix.id, qty=entry.qty, unit=lot.unit))
+        db.add(LotEvent(lot_id=lot.id, kind="mix", detail=f"{_amount(entry.qty, lot.unit)} used in the mix {mix.code}"[:300], user_id=user.id, at=now))
+        if entry.finish:
+            lot.status = "used_up"
+            db.add(LotEvent(lot_id=lot.id, kind="status", detail=f"Used up in the mix {mix.code}", user_id=user.id, at=now))
+    if mix.refrozen:
+        db.add(LotEvent(lot_id=mix.id, kind="status", detail="Flag: possible refreezing. It was made from defrosted food and is frozen again"[:300], user_id=user.id, at=now))
+    if not _portion_taken(db, body.description):
+        db.add(PortionName(name=body.description, food_item_id=item.id))
+    audit(db, user, "lot.mix", "lot", mix.id, None, {"code": mix.code, "item": item.name, "sources": [{"lot": x.code, "qty": float(e.qty), "unit": x.unit, "finished": e.finish} for x, e in sources]})
+    db.commit()
+    maps = _maps(db)
+    return {"lot": _lot(mix, maps, now), "sources": [_lot(x, maps, now) for x, _ in sources], "made_from": made}
 
 
 DEFROST_DEFAULTS = {"in_min": -40.0, "in_max": -18.0, "out_min": 0.0, "out_max": 5.0}  # the Defrosting log template's own limits
@@ -1557,6 +1676,8 @@ def _undo_cut_blocked(db: Session, lot: Lot) -> str | None:
     """Why the cut that made this portion cannot be undone, or None while nothing has been done with it."""
     if lot.kind != "portion":
         return "Only a portion has a cut to undo"
+    if parent_count(db, lot.id) > 1:
+        return f"{lot.code} is a mix of several lots, so use Undo this mix"
     if not db.scalar(select(func.count()).select_from(LotLink).where(LotLink.child_id == lot.id)):
         return "This portion has no lot it was cut from"
     if _cut_from(db, lot) is not None:
@@ -1592,6 +1713,43 @@ def undo_cut(lot_id: int, body: UndoCutIn, user: User = Depends(any_of("lot.mana
     audit(db, user, "lot.undo_cut", "lot", parent.id, {"cancelled": code, "qty": float(qty) if qty is not None else None, "unit": unit}, {"reason": reason, "reopened": reopened})
     db.commit()
     return {**_lot(parent, _maps(db), now), "undone": code, "restored_to": parent.code}
+
+
+def _undo_mix_blocked(db: Session, lot: Lot) -> str | None:
+    """Why a mix cannot be taken back, or None while nothing has been done with it."""
+    if lot.kind != "portion" or parent_count(db, lot.id) < 2:
+        return "This lot is not a mix"
+    return _defrost_used(db, lot, "mix")
+
+
+@router.post("/{lot_id}/undo-mix")
+def undo_mix(lot_id: int, body: UndoCutIn, user: User = Depends(any_of("lot.manage", "lot.split")), db: Session = Depends(get_db)):
+    """A manager or a butcher takes back a mix made by mistake, while nothing has been done with it: the mix is cancelled and each lot gets back what went in.
+    A lot used up by this mix is active again. Who, when and why is kept in each lot's history and the audit log."""
+    lot = _get(db, user, lot_id)
+    now, reason = timeutil.utc_now(), _clean(body.reason)
+    blocked = _undo_mix_blocked(db, lot)
+    if blocked:
+        raise HTTPException(status.HTTP_409_CONFLICT, blocked)
+    used = blockers(db, lot, frozenset({"lot_event", "lot_link", "reading_lot"}))
+    if used:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"{lot.code} is used by {', '.join(used)}, so the mix cannot be undone")
+    parents = list(db.execute(select(Lot, LotLink.qty, LotLink.unit).join(LotLink, LotLink.parent_id == Lot.id).where(LotLink.child_id == lot.id).order_by(Lot.id)))
+    code = lot.code
+    db.execute(delete(ReadingLot).where(ReadingLot.lot_id == lot.id))
+    db.execute(delete(LotEvent).where(LotEvent.lot_id == lot.id))
+    db.execute(delete(LotLink).where(LotLink.child_id == lot.id))
+    db.delete(lot)
+    back = []
+    for parent, put_in, unit in parents:
+        reopened = parent.status == "used_up" and bool(db.scalar(select(LotEvent.id).where(LotEvent.lot_id == parent.id, LotEvent.kind == "status", LotEvent.detail == f"Used up in the mix {code}")))
+        if reopened:
+            parent.status = "active"
+        db.add(LotEvent(lot_id=parent.id, kind="undo", detail=f"Mix {code} undone: {reason}. {_amount(put_in, unit)} is back with {parent.code}" + (" and the lot is active again" if reopened else ""), user_id=user.id, at=now))
+        back.append({"lot": parent.code, "qty": float(put_in) if put_in is not None else None, "unit": unit, "reopened": reopened})
+    audit(db, user, "lot.undo_mix", "lot", parents[0][0].id, {"cancelled": code, "sources": back}, {"reason": reason})
+    db.commit()
+    return {"undone": code, "restored": back}
 
 
 class RefreezeIn(BaseModel):
@@ -1699,6 +1857,10 @@ def erase_lot(lot_id: int, body: EraseIn, user: User = Depends(require("lot.mana
     for member in family:
         check_location(user, db, member.location_id)  # a portion issued to an outlet outside the user's locations is not theirs to delete
     ids = {x.id for x in family}
+    for member in family:
+        outside = db.scalar(select(Lot.code).join(LotLink, LotLink.parent_id == Lot.id).where(LotLink.child_id == member.id, LotLink.parent_id.not_in(ids)).limit(1))
+        if outside:
+            raise HTTPException(status.HTTP_409_CONFLICT, f"{member.code} is a mix that also has {outside} in it, so this lot cannot be deleted. Undo the mix first")
     readings = set(db.scalars(select(ReadingLot.reading_id).where(ReadingLot.lot_id.in_(ids))))
     if readings:
         shared = db.scalar(select(func.count()).select_from(ReadingLot).where(ReadingLot.reading_id.in_(readings), ReadingLot.lot_id.not_in(ids)))
@@ -1787,13 +1949,20 @@ def _uses(db: Session, lot_ids: list[int], maps: dict, codes: dict[int, str]) ->
              "tz": maps["tz"].get(r.location_id)} for r, eq, lot_id in rows]
 
 
-EVENT_TITLES = {"split": "Split", "thaw": "Defrosting started", "defrosted": "Defrosting finished", "defrost_check": "Defrost checked", "status": "Status changed", "issue": "Issued to outlet", "used": "Packs used", "undo": "Defrost undone", "refreeze": "Frozen again"}
+EVENT_TITLES = {"split": "Split", "thaw": "Defrosting started", "defrosted": "Defrosting finished", "defrost_check": "Defrost checked", "status": "Status changed", "issue": "Issued to outlet", "used": "Packs used", "undo": "Defrost undone", "refreeze": "Frozen again", "mix": "Used in a mix"}
 
 
 def _timeline(db: Session, family: list[Lot], uses: list[dict], maps: dict) -> list[dict]:
     """Everything that happened to a lot and the lots around it, oldest first."""
     items = []
+    mixes: dict[int, list[str]] = {}
+    for child_id, code, put_in, unit in db.execute(select(LotLink.child_id, Lot.code, LotLink.qty, LotLink.unit).join(Lot, Lot.id == LotLink.parent_id).where(LotLink.child_id.in_([x.id for x in family])).order_by(Lot.id)):
+        mixes.setdefault(child_id, []).append(f"{code} {_amount(put_in, unit)}".strip())
     for x in family:
+        if len(mixes.get(x.id, [])) > 1:
+            detail = f"{x.pack_count} x {x.pack_description}" + (f", total {_amount(x.qty, x.unit)}" if x.qty is not None and x.unit else "") + f". Made from {', '.join(mixes[x.id])}"
+            items.append({"at": iso(x.created_at), "kind": x.kind, "title": "Made in a mix", "detail": detail, "lot_code": x.code, "by": maps["user"].get(x.created_by), "tone": "neutral"})
+            continue
         if x.kind == "received":
             title = "Received"
             detail = f"{maps['item'].get(x.food_item_id)} from {maps['supplier'].get(x.supplier_id) or 'unknown supplier'}, supplier lot {x.supplier_lot or '-'}"
@@ -1836,13 +2005,16 @@ def _trace(db: Session, lot: Lot) -> dict:
     codes = {x.id: x.code for x in [lot, *back, *forward]}
     uses_back, uses_forward = _uses(db, [x.id for x in back], maps, codes), _uses(db, [lot.id, *[x.id for x in forward]], maps, codes)
     blocked = edit_block(db, lot)
-    top = back[0] if back else lot
-    whole = [top, *descendants(db, top.id)]  # the whole family from the delivery down, siblings included, for the tree on the lot page
+    whole = family_of(db, lot)  # every lot joined to this one by cuts and mixes, siblings and the other sources of a mix included, for the tree on the lot page
     ids = [x.id for x in whole]
-    family = {"root_id": top.id, "lots": [_lot(x, maps, now) for x in whole],
-              "links": [[a, b] for a, b in db.execute(select(LotLink.parent_id, LotLink.child_id).where(LotLink.child_id.in_(ids)))]}
+    has_parent = set(db.scalars(select(LotLink.child_id).where(LotLink.child_id.in_(ids))))
+    roots = [x.id for x in whole if x.id not in has_parent]
+    family = {"root_id": roots[0] if roots else lot.id, "roots": roots, "lots": [_lot(x, maps, now) for x in whole],
+              "links": [[a, b] for a, b in db.execute(select(LotLink.parent_id, LotLink.child_id).where(LotLink.child_id.in_(ids)))],
+              "amounts": [{"parent": a, "child": b, "qty": float(q), "unit": u} for a, b, q, u in db.execute(select(LotLink.parent_id, LotLink.child_id, LotLink.qty, LotLink.unit).where(LotLink.child_id.in_(ids), LotLink.qty.is_not(None)))]}
+    mixed = [{"lot_id": x.id, "code": x.code, "qty": float(q), "unit": u} for x, q, u in db.execute(select(Lot, LotLink.qty, LotLink.unit).join(LotLink, LotLink.parent_id == Lot.id).where(LotLink.child_id == lot.id, LotLink.qty.is_not(None)).order_by(Lot.id))] if parent_count(db, lot.id) > 1 else None
     return {"family": family, "lot": _lot(lot, maps, now), "can_edit": blocked is None, "edit_blocked": blocked, "portion_edit_blocked": portion_edit_block(db, lot) if lot.kind == "portion" else None,
-            "refreeze_blocked": ((usable(lot, timeutil.utc_now()) or None) if lot.condition == "thawed" else "Not defrosted"), "undo_defrost_part": _cut_from(db, lot) is not None, "undo_cut_blocked": _undo_cut_blocked(db, lot), "undo_defrost_blocked": (_defrost_used(db, lot) if lot.condition == "thawed" else "Not defrosted"),
+            "refreeze_blocked": ((usable(lot, timeutil.utc_now()) or None) if lot.condition == "thawed" else "Not defrosted"), "undo_defrost_part": _cut_from(db, lot) is not None, "undo_cut_blocked": _undo_cut_blocked(db, lot), "mix_sources": mixed, "undo_mix_blocked": _undo_mix_blocked(db, lot) if mixed else "This lot is not a mix", "undo_defrost_blocked": (_defrost_used(db, lot) if lot.condition == "thawed" else "Not defrosted"),
             "defrost": {"limits": defrost_limits(db, lot.location_id), "finished_at": iso(db.scalar(select(LotEvent.at).where(LotEvent.lot_id == lot.id, LotEvent.kind == "defrosted", LotEvent.at >= (lot.thawed_at or datetime.min)).order_by(LotEvent.at.desc()).limit(1))), "count": _defrost_count(db, lot)}, "balance": balance(db, lot), "back": [_lot(x, maps, now) for x in back], "forward": [_lot(x, maps, now) for x in forward],
             "uses_back": uses_back, "uses_forward": uses_forward, "timeline": _timeline(db, [*back, lot, *forward], [*uses_back, *uses_forward], maps),
             "events": [{"kind": e.kind, "detail": e.detail, "by": maps["user"].get(e.user_id), "at": iso(e.at)}
