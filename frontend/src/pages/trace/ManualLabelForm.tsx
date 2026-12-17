@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { DateInput } from '@/components/ui/date-input'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { LabelActions, type CustomLabel } from '@/pages/trace/LabelActions'
@@ -28,8 +29,8 @@ export function ManualLabelForm() {
         <Field label="Food name"><Input maxLength={120} placeholder="e.g. Staff meal, chicken and rice" value={item} onChange={(e) => setItem(e.target.value)} /></Field>
         <Field label="Description (optional)"><Input maxLength={120} value={detail} onChange={(e) => setDetail(e.target.value)} /></Field>
         <Field label="Storage note (optional)"><Input maxLength={60} placeholder="e.g. Keep chilled" value={storage} onChange={(e) => setStorage(e.target.value)} /></Field>
-        <Field label="Made on"><Input type="datetime-local" value={made} onChange={(e) => setMade(e.target.value)} /></Field>
-        <Field label="Use by (optional)"><Input type="datetime-local" value={useBy} onChange={(e) => setUseBy(e.target.value)} /></Field>
+        <Field label="Made on"><DateInput withTime value={made} onChange={setMade} /></Field>
+        <Field label="Use by (optional)"><DateInput withTime value={useBy} onChange={setUseBy} /></Field>
         <div className="flex flex-wrap items-end gap-2" role="group" aria-label="Use-by shortcuts">
           {[1, 2, 3].map((n) => <Button key={n} type="button" variant="outline" onClick={() => days(n)}>{n} day{n === 1 ? '' : 's'} after made</Button>)}
         </div>
