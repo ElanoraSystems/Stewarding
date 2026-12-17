@@ -57,3 +57,23 @@ describe('the journey tree and the stage list', () => {
     expect(tree.nodes).toHaveLength(1)
   })
 })
+
+describe('a mix made from two deliveries', () => {
+  const d1 = l(1, 'AU-1', 'received', { created_at: '2026-12-07T08:00:00Z', condition: 'chilled_raw' })
+  const d2 = l(2, 'BR-2', 'received', { created_at: '2026-12-08T08:00:00Z', condition: 'chilled_raw' })
+  const mix = l(3, 'MX-1', 'portion', { created_at: '2026-12-10T08:00:00Z', condition: 'chilled_raw' })
+  const fam = { root_id: 1, roots: [1, 2], lots: [d1, d2, mix], links: [[1, 3], [2, 3]] as [number, number][], amounts: [{ parent: 1, child: 3, qty: 6, unit: 'kg' }, { parent: 2, child: 3, qty: 4, unit: 'kg' }] }
+  const evs = [ev('AU-1', 'Received', '2026-12-07T08:00:00Z', 'received'), ev('BR-2', 'Received', '2026-12-08T08:00:00Z', 'received'), ev('MX-1', 'Made in a mix', '2026-12-10T08:00:00Z', 'portion')]
+
+  it('lists every source as where it came from', () => {
+    expect(storySets(mix, fam, evs).ancestors.map((x) => x.code)).toEqual(['AU-1', 'BR-2'])
+    expect(storySets(d2, fam, evs).descendants.map((x) => x.code)).toEqual(['MX-1'])
+  })
+
+  it('draws both deliveries as columns that join the mix, with the amount each put in', () => {
+    const tree = buildTree(mix, fam, evs, false)
+    expect(tree.lanes.map((x) => x.lot.code).sort()).toEqual(['AU-1', 'BR-2', 'MX-1'])
+    expect(tree.forks.filter((f) => f.lotId === 3).map((f) => f.label).sort()).toEqual(['4 kg', '6 kg'])
+    expect(tree.nodes.flatMap((n) => n.items)).toEqual(expect.arrayContaining(evs))
+  })
+})

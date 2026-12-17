@@ -42,6 +42,7 @@ export interface Lot {
   created_at: string
   thawed_at: string | null
   children?: Lot[]
+  mixed_from?: string[] | null
   balance?: Balance | null
 }
 
@@ -72,7 +73,7 @@ export interface TimelineItem {
 }
 
 export interface Trace {
-  family?: { root_id: number; lots: Lot[]; links: [number, number][] }
+  family?: { root_id: number; roots?: number[]; lots: Lot[]; links: [number, number][]; amounts?: { parent: number; child: number; qty: number; unit: string | null }[] }
   lot: Lot
   can_edit: boolean
   edit_blocked: string | null
@@ -80,6 +81,8 @@ export interface Trace {
   undo_defrost_blocked?: string | null
   undo_defrost_part?: boolean
   undo_cut_blocked?: string | null
+  mix_sources?: { lot_id: number; code: string; qty: number; unit: string | null }[] | null
+  undo_mix_blocked?: string | null
   delivery_locked?: boolean
   refreeze_blocked?: string | null
   defrost?: { limits: { in_min: number; in_max: number; out_min: number; out_max: number }; finished_at: string | null; count?: number }

@@ -15,13 +15,11 @@ export function storySets(lot: Lot, family: Trace['family'] | undefined, items: 
   const lots = family?.lots ?? [lot]
   const links = family?.links ?? []
   const byId = new Map(lots.map((l) => [l.id, l]))
-  const parentOf = new Map(links.map(([p, c]) => [c, p]))
   const kidsOf = (id: number) => links.filter(([p]) => p === id).map(([, c]) => c)
-  const ancestors: Lot[] = []
-  for (let id = parentOf.get(lot.id), guard = 0; id !== undefined && guard < 10; id = parentOf.get(id), guard++) {
-    const a = byId.get(id)
-    if (a) ancestors.unshift(a)
-  }
+  const up = new Set<number>()  // every lot this one came from, all the sources of a mix included
+  const climb = (id: number) => links.forEach(([p, c]) => { if (c === id && !up.has(p)) { up.add(p); climb(p) } })
+  climb(lot.id)
+  const ancestors = [...up].map((id) => byId.get(id)).filter((l): l is Lot => !!l).sort((a, b) => a.id - b.id)
   const ancestorCodes = new Set(ancestors.map((a) => a.code))
   const down = new Set<number>()
   const walk = (id: number) => kidsOf(id).forEach((c) => { if (!down.has(c)) { down.add(c); walk(c) } })
@@ -47,7 +45,7 @@ export const stateOf = (lot: Lot): State => (lot.condition === 'frozen' ? (lot.r
 /** One dot on the tree. A defrost start and its finish are drawn as one dot; `items` lists every event behind it. */
 export interface TreeNode { key: string; lotId: number; x: number; y: number; item: TimelineItem; items: TimelineItem[]; folded: boolean }
 export interface TreeSegment { lotId: number; x: number; y1: number; y2: number; state: State }
-export interface TreeFork { fromX: number; toX: number; y: number; lotId: number }
+export interface TreeFork { fromX: number; toX: number; y: number; lotId: number; label?: string }
 export interface TreeLane { lot: Lot; x: number; startY: number }
 export interface Tree { lanes: TreeLane[]; nodes: TreeNode[]; segments: TreeSegment[]; forks: TreeFork[]; width: number; height: number; endY: number }
 
@@ -81,12 +79,12 @@ export function buildTree(lot: Lot, family: Trace['family'] | undefined, items: 
   const lots = family?.lots ?? [lot]
   const links = family?.links ?? []
   const byId = new Map(lots.map((l) => [l.id, l]))
-  const rootId = family?.root_id ?? lot.id
+  const rootIds = family?.roots?.length ? family.roots : [family?.root_id ?? lot.id]
   const kids = (id: number) => links.filter(([p]) => p === id).map(([, c]) => byId.get(c)).filter((l): l is Lot => !!l).sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
   const order: Lot[] = []
-  const parent = new Map<number, number>()
-  const visit = (l: Lot, depth: number) => { if (depth > 8 || order.includes(l)) return; order.push(l); for (const k of kids(l.id)) { parent.set(k.id, l.id); visit(k, depth + 1) } }
-  visit(byId.get(rootId) ?? lot, 0)
+  const visit = (l: Lot, depth: number) => { if (depth > 8 || order.includes(l)) return; order.push(l); for (const k of kids(l.id)) visit(k, depth + 1) }
+  for (const id of rootIds) { const r = byId.get(id); if (r) visit(r, 0) }
+  if (order.length === 0) visit(lot, 0)
   const columns = Math.max(order.length, 1)
   const gap = columns > 4 ? 150 : COLUMN
   const colX = new Map(order.map((l, n) => [l.id, LEFT + n * gap]))
@@ -124,8 +122,11 @@ export function buildTree(lot: Lot, family: Trace['family'] | undefined, items: 
     }
     const final = stateOf(l)
     segments.push({ lotId: l.id, x, y1: at, y2: endY, state: flips.length === 0 || state !== final ? final : state })
-    const p = parent.get(l.id)
-    if (p !== undefined) forks.push({ fromX: colX.get(p)!, toX: x, y: y0, lotId: l.id })
+    for (const [p, c] of links) {
+      if (c !== l.id || !colX.has(p)) continue
+      const put = family?.amounts?.find((a) => a.parent === p && a.child === c)
+      forks.push({ fromX: colX.get(p)!, toX: x, y: y0, lotId: l.id, label: put ? `${put.qty} ${put.unit ?? ''}`.trim() : undefined })  // every source of a mix joins here, with what it put in
+    }
   }
   return { lanes, nodes, segments, forks, width: LEFT + (columns - 1) * gap + gap, height: endY + 56, endY }
 }

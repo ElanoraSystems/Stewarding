@@ -35,6 +35,7 @@ function SubLot({ lot, onOpen }: { lot: Lot; onOpen: (id: number) => void }) {
             {lot.pack_count ? <>{lot.pack_count} x {lot.pack_description}</> : lot.pack_description}
             {quantity(lot) && <span className="text-ink-muted"> = {quantity(lot)} in all</span>}
           </span>
+          {lot.mixed_from && <span className="block text-xs font-medium text-brand-deep">A mix of {lot.mixed_from.join(', ')}</span>}
           <Facts lot={lot} />
         </span>
         <span className="flex flex-wrap items-center gap-1.5">
