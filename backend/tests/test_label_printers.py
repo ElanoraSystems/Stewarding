@@ -200,3 +200,15 @@ def test_a_manual_label_has_no_lot_and_no_qr_and_prints_at_the_same_size(client,
     sent = client.post(f"{PRINTERS}/print", headers=sup, json={"printer_id": zebra["id"], "custom": {"item": "Staff meal chicken", "copies": 3}})
     assert sent.status_code == 200 and sent.json()["printed"] == 3 and printer.text.count("^XA") == 3
     assert client.post(f"{PRINTERS}/print", headers=sup, json={"printer_id": zebra["id"]}).status_code == 400
+
+
+def test_the_manual_label_gets_its_use_by_from_the_shelf_life_rule(client, login, db, clock):
+    m, sup = login(MGR), login(SUP)
+    q = "food_group=mince&condition=frozen&made_at=2030-01-01T10:00:00Z"
+    none = client.get(f"/api/lots/shelf-life-preview?{q}", headers=sup).json()
+    assert none["use_by"] is None and "No shelf-life rule" in none["problem"]
+    assert client.put("/api/lots/rules", headers=m, json={"food_group": "mince", "condition": "frozen", "hours": 720}).status_code == 200
+    assert client.put("/api/lots/rules", headers=m, json={"food_group": "mince", "condition": "chilled_raw", "hours": 24}).status_code == 200
+    assert client.get(f"/api/lots/shelf-life-preview?{q}", headers=sup).json() == {"use_by": "2030-01-31T10:00:00Z", "problem": None}
+    assert client.get("/api/lots/shelf-life-preview?food_group=mince&condition=chilled_raw&made_at=2030-01-01T10:00:00Z", headers=sup).json()["use_by"] == "2030-01-02T10:00:00Z"
+    assert client.get("/api/lots/shelf-life-preview?food_group=nonsense&condition=frozen", headers=sup).status_code == 422

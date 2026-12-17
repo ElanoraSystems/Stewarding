@@ -539,12 +539,28 @@ class CustomLabelIn(BaseModel):
         return " ".join(value.split()) if value else None
 
 
-def custom_pages(db: Session, user: User, body: CustomLabelIn) -> list[dict]:
+def _default_tz(db: Session, user: User) -> str:
     allowed = scoped_locations(user, db)
     stmt = select(Location.timezone).order_by(Location.id).limit(1)
     if allowed is not None:
         stmt = select(Location.timezone).where(Location.id.in_(allowed)).order_by(Location.id).limit(1)
-    tz = db.scalar(stmt) or "UTC"
+    return db.scalar(stmt) or "UTC"
+
+
+@router.get("/shelf-life-preview")
+def shelf_life_preview(food_group: Group, condition: Literal["chilled_raw", "vacuum_chilled", "frozen"], vacuum_packed: bool = False, made_at: datetime | None = None,
+                       user: User = Depends(any_of("lot.view", "lot.receive", "lot.split")), db: Session = Depends(get_db)):
+    """The use-by our shelf-life rule gives food of this group, kept this way, made at this time: what the manual label fills in by itself."""
+    start = _naive_utc(made_at) if made_at else timeutil.utc_now()
+    try:
+        use_by = use_by_for(db, food_group, condition, start, None, _default_tz(db, user), rule_required=True, vacuum=vacuum_packed)
+    except LotError as exc:
+        return {"use_by": None, "problem": str(exc)}
+    return {"use_by": iso(use_by), "problem": None}
+
+
+def custom_pages(db: Session, user: User, body: CustomLabelIn) -> list[dict]:
+    tz = _default_tz(db, user)
     made = _naive_utc(body.made_at) if body.made_at else timeutil.utc_now()
     use_by = _naive_utc(body.use_by) if body.use_by else None
     if use_by is not None and use_by <= made:
