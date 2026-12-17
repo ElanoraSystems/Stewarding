@@ -12,7 +12,7 @@ from ..deps import check_location, permissions_of, require
 from ..models import LabelPrinter, User
 from ..services import labels
 from ..services.printers import PrinterError, private_addresses, send_zpl
-from .lots import any_of, label_pages, link_base, lot_link
+from .lots import CustomLabelIn, any_of, custom_pages, label_pages, link_base, lot_link
 
 router = APIRouter(prefix="/api/label-printers", tags=["label printers"])
 
@@ -44,7 +44,8 @@ class PrinterIn(BaseModel):
 
 class PrintIn(BaseModel):
     printer_id: int
-    lot_ids: list[int] = Field(min_length=1, max_length=100)
+    lot_ids: list[int] = Field(default_factory=list, max_length=100)
+    custom: CustomLabelIn | None = None  # a hand-typed label with no lot, instead of lots
     copies: int = Field(default=1, ge=1, le=50)
     style: Literal["container", "pack"] = "container"
     flip: bool = False
@@ -163,8 +164,10 @@ def print_labels(body: PrintIn, request: Request, user: User = Depends(any_of(*U
     printer = db.get(LabelPrinter, body.printer_id)
     if not printer or not printer.active:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Printer not found")
-    pages = label_pages(db, user, body.lot_ids, body.copies, body.style, link_base(request))
+    if body.custom is None and not body.lot_ids:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose at least one lot or type a label")
+    pages = custom_pages(db, user, body.custom) if body.custom else label_pages(db, user, body.lot_ids, body.copies, body.style, link_base(request))
     _send(printer, pages, body.flip)
-    audit(db, user, "label.print", "label_printer", printer.id, None, {"lots": body.lot_ids, "copies": body.copies, "style": body.style})
+    audit(db, user, "label.print", "label_printer", printer.id, None, {"custom": body.custom.item, "copies": body.custom.copies} if body.custom else {"lots": body.lot_ids, "copies": body.copies, "style": body.style})
     db.commit()
     return {"printed": len(pages), "printer": printer.name}

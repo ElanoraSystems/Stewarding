@@ -10,6 +10,7 @@ import { PortionNamesTab } from '@/pages/trace/PortionNamesTab'
 import { RecallTab } from '@/pages/trace/RecallTab'
 import { PrintersTab } from '@/pages/trace/PrintersTab'
 import { ReceiveLotForm } from '@/pages/trace/ReceiveLotForm'
+import { ManualLabelForm } from '@/pages/trace/ManualLabelForm'
 import { RulesTab } from '@/pages/trace/RulesTab'
 import { SplitLotForm } from '@/pages/trace/SplitLotForm'
 
@@ -20,6 +21,7 @@ const TABS = [
   ['recall', 'Recall trace', 'lot.view'],
   ['receive', 'Receive food', 'lot.receive'],
   ['split', 'Split a lot', 'lot.split'],
+  ['manual', 'Manual label', 'lot.view'],
   ['rules', 'Shelf life', 'lot.view'],
   ['items', 'Food items', 'lot.manage'],
   ['portions', 'Portion names', 'lot.manage'],
@@ -29,7 +31,7 @@ const TABS = [
 type Tab = (typeof TABS)[number][0]
 
 const GROUPS: { title: string; keys: Tab[] }[] = [
-  { title: 'Lots', keys: ['today', 'lots', 'defrosted', 'recall', 'receive', 'split'] },
+  { title: 'Lots', keys: ['today', 'lots', 'defrosted', 'recall', 'receive', 'split', 'manual'] },
   { title: 'Setup', keys: ['rules', 'items', 'portions', 'printers'] },
 ]
 
@@ -55,6 +57,7 @@ export function TraceabilityPage() {
       {tab === 'recall' && <RecallTab initialCode={params.get('lot') ?? ''} />}
       {tab === 'receive' && <ReceiveLotForm onSaved={refresh} />}
       {tab === 'split' && <SplitLotForm key={params.get('lot_id') ?? 'none'} onSaved={refresh} initialLot={Number(params.get('lot_id')) ? { id: Number(params.get('lot_id')), code: params.get('lot') ?? '' } : undefined} />}
+      {tab === 'manual' && <ManualLabelForm />}
       {tab === 'rules' && <RulesTab />}
       {tab === 'items' && <FoodItemsTab />}
       {tab === 'portions' && <PortionNamesTab />}

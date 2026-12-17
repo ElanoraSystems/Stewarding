@@ -46,17 +46,19 @@ def labels_pdf(labels: list[dict], flip: bool = False) -> bytes:
     for info in labels:
         page.setPageRotation(180 if flip else 0)
         side, size = 3 * mm, 21 * mm
-        widget = qr.QrCodeWidget(info.get("link") or info["code"], barLevel="M")
-        x0, y0, x1, y1 = widget.getBounds()
-        drawing = Drawing(size, size, transform=[size / (x1 - x0), 0, 0, size / (y1 - y0), 0, 0])
-        drawing.add(widget)
-        renderPDF.draw(drawing, page, side, LABEL[1] - side - size)
+        custom = bool(info.get("custom"))  # a manual label has no lot, so no QR code: its text uses the whole width
+        if not custom:
+            widget = qr.QrCodeWidget(info.get("link") or info["code"], barLevel="M")
+            x0, y0, x1, y1 = widget.getBounds()
+            drawing = Drawing(size, size, transform=[size / (x1 - x0), 0, 0, size / (y1 - y0), 0, 0])
+            drawing.add(widget)
+            renderPDF.draw(drawing, page, side, LABEL[1] - side - size)
         page.setFillColor(colors.black)
         page.setFont("Helvetica", 6.5)
-        for n, line in enumerate(_fit(info.get("condition") or "", "Helvetica", 6.5, size + 2 * mm, 2)):
+        for n, line in enumerate(_fit(info.get("condition") or "", "Helvetica", 6.5, size + 2 * mm, 2) if not custom else []):
             page.drawString(side, LABEL[1] - side - size - 7 - n * 6.8, line)
 
-        left = 29 * mm
+        left = side if custom else 29 * mm
         width = LABEL[0] - left - side
         y = LABEL[1] - 6 * mm
         page.setFont("Helvetica-Bold", 10)
@@ -83,9 +85,10 @@ def labels_pdf(labels: list[dict], flip: bool = False) -> bytes:
 
         band_y, band_h = 6.6 * mm, 5.6 * mm
         page.setLineWidth(0.35 * mm)
-        page.rect(side, band_y, LABEL[0] - 2 * side, band_h, stroke=1, fill=0)  # an outline, not a solid block: kinder to a thermal print head
-        page.setFont("Helvetica-Bold", 12)
-        page.drawCentredString(LABEL[0] / 2, band_y + 1.6 * mm, f"USE BY {info['use_by']}" if info.get("use_by") else "NO USE-BY SET")
+        if not custom or info.get("use_by"):
+            page.rect(side, band_y, LABEL[0] - 2 * side, band_h, stroke=1, fill=0)  # an outline, not a solid block: kinder to a thermal print head
+            page.setFont("Helvetica-Bold", 12)
+            page.drawCentredString(LABEL[0] / 2, band_y + 1.6 * mm, f"USE BY {info['use_by']}" if info.get("use_by") else "NO USE-BY SET")
         page.setFillColor(colors.black)
         page.setFont("Helvetica-Bold", 12.5)
         page.drawCentredString(LABEL[0] / 2, 2.2 * mm, info["code"])
@@ -119,6 +122,8 @@ html, body { margin: 0; padding: 0; background: #fff; font-family: Helvetica, Ar
 .fact { left: 3mm; width: 69mm; font-size: 7pt; line-height: 1; white-space: nowrap; overflow: hidden }
 .band { left: 3mm; top: 37.8mm; width: 69mm; height: 5.6mm; border: 0.35mm solid #000; color: #000; font-size: 12pt; font-weight: bold; text-align: center; line-height: 4.9mm }
 .code { left: 3mm; top: 43.6mm; width: 69mm; font-size: 12.5pt; font-weight: bold; text-align: center }
+.custom .item, .custom .detail, .custom .side { left: 3mm; width: 69mm }
+.custom .item { max-height: 8.3mm }
 @media screen { body { background: #e5e7eb; padding: 12px } .label { margin: 0 0 12px; box-shadow: 0 1px 4px rgba(0,0,0,.3) } }
 '''
 
@@ -134,9 +139,10 @@ def labels_html(labels: list[dict], flip: bool = False, layout: str = "landscape
         side = "".join(f'<div class="side{" b" if bold else ""}" style="top:{18.6 + n * 3.2:.1f}mm">{e(line)}</div>' for n, (line, bold) in enumerate(_side(info)))
         use_by = f"USE BY {info['use_by']}" if info.get("use_by") else "NO USE-BY SET"
         pages.append(
-            f'<div class="label{" flip" if flip else ""}"><div class="qr">{_qr_svg(info.get("link") or info["code"])}</div><div class="cond">{e(info.get("condition") or "")}</div>'
+            f'<div class="label{" flip" if flip else ""}{" custom" if info.get("custom") else ""}">'
+            + ("" if info.get("custom") else f'<div class="qr">{_qr_svg(info.get("link") or info["code"])}</div><div class="cond">{e(info.get("condition") or "")}</div>') +
             f'<div class="item">{e(info["item"])}</div><div class="detail">{e(info.get("detail") or "")}</div>{side}{facts}'
-            f'<div class="band">{e(use_by)}</div><div class="code">{e(info["code"])}</div></div>')
+            + ("" if info.get("custom") and not info.get("use_by") else f'<div class="band">{e(use_by)}</div>') + f'<div class="code">{e(info["code"])}</div></div>')
     return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Labels</title>'
             f'<style>{_HTML_CSS}</style></head><body>{"".join(pages)}<script>window.addEventListener("load", function () {{ setTimeout(function () {{ window.print() }}, 300) }})</script></body></html>')
 
@@ -162,6 +168,7 @@ html, body { margin: 0; padding: 0; background: #fff; font-family: Helvetica, Ar
 .band small { display: block; font-size: 6.5pt; letter-spacing: .08em }
 .band b { display: block; font-size: 10.5pt }
 .code { top: 67.6mm; font-size: 10.5pt; font-weight: bold; text-align: center; line-height: 1 }
+.custom .facts { top: 28mm; font-size: 7.5pt; max-height: 28mm }
 @media screen { body { background: #e5e7eb; padding: 12px } .label { margin: 0 0 12px; box-shadow: 0 1px 4px rgba(0,0,0,.3) } }
 '''
 
@@ -176,9 +183,9 @@ def _portrait_html(labels: list[dict], flip: bool) -> str:
         facts = "".join(f"<div>{e(line)}</div>" for line in _facts(info))
         use_by = e(info["use_by"]) if info.get("use_by") else "NOT SET"
         pages.append(
-            f'<div class="label{" flip" if flip else ""}"><div class="item">{e(info["item"])}</div><div class="detail">{e(info.get("detail") or "")}</div><div class="meta">{meta}</div>'
-            f'<div class="qr">{_qr_svg(info.get("link") or info["code"])}</div><div class="cond">{e(info.get("condition") or "")}</div><div class="facts">{facts}</div>'
-            f'<div class="band"><small>USE BY</small><b>{use_by}</b></div><div class="code">{e(info["code"])}</div></div>')
+            f'<div class="label{" flip" if flip else ""}{" custom" if info.get("custom") else ""}"><div class="item">{e(info["item"])}</div><div class="detail">{e(info.get("detail") or "")}</div><div class="meta">{meta}</div>'
+            + ("" if info.get("custom") else f'<div class="qr">{_qr_svg(info.get("link") or info["code"])}</div><div class="cond">{e(info.get("condition") or "")}</div>') + f'<div class="facts">{facts}</div>'
+            + ("" if info.get("custom") and not info.get("use_by") else f'<div class="band"><small>USE BY</small><b>{use_by}</b></div>') + f'<div class="code">{e(info["code"])}</div></div>')
     return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Labels</title>'
             f'<style>{_PORTRAIT_CSS}</style></head><body>{"".join(pages)}<script>window.addEventListener("load", function () {{ setTimeout(function () {{ window.print() }}, 300) }})</script></body></html>')
 
@@ -196,13 +203,14 @@ def labels_zpl(labels: list[dict], dpi: int = 203, flip: bool = False) -> str:
     full = width - 2 * side
     out = []
     for info in labels:
-        left = round(29 * dot)
+        custom = bool(info.get("custom"))
+        left = side if custom else round(29 * dot)
         block = width - left - side
         small, big = round(2.6 * dot), round(3.6 * dot)
         facts = _facts(info)
         out += ["^XA", "^POI" if flip else "^PON", f"^PW{width}", f"^LL{height}", "^LH0,0", "^CI28",
-                f"^FO{side},{side}^BQN,2,{magnification}^FDMA,{_zpl_text(info.get('link') or info['code'])}^FS",
-                f"^FO{side},{round(25 * dot)}^A0N,{round(2.3 * dot)},{round(2.3 * dot)}^FB{round(23 * dot)},2,0,L^FD{_zpl_text(info.get('condition') or '')}^FS",
+                *([] if custom else [f"^FO{side},{side}^BQN,2,{magnification}^FDMA,{_zpl_text(info.get('link') or info['code'])}^FS",
+                                     f"^FO{side},{round(25 * dot)}^A0N,{round(2.3 * dot)},{round(2.3 * dot)}^FB{round(23 * dot)},2,0,L^FD{_zpl_text(info.get('condition') or '')}^FS"]),
                 f"^FO{left},{side}^A0N,{big},{big}^FB{block},2,0,L^FD{_zpl_text(info['item'])}^FS",
                 f"^FO{left},{side + 2 * big + round(1.2 * dot)}^A0N,{small},{small}^FB{block},2,0,L^FD{_zpl_text(info.get('detail') or '')}^FS"]
         for n, (line, bold) in enumerate(_side(info)):
@@ -210,9 +218,10 @@ def labels_zpl(labels: list[dict], dpi: int = 203, flip: bool = False) -> str:
             out.append(f"^FO{left},{round((18.6 + n * 3.2) * dot)}^A0N,{size},{size}^FB{block},1,0,L^FD{_zpl_text(line)}^FS")
         for n, line in enumerate(facts):
             out.append(f"^FO{side},{round((29.8 + n * 2.9) * dot)}^A0N,{small},{small}^FB{full},1,0,L^FD{_zpl_text(line)}^FS")
-        out += [f"^FO{side},{round(37.8 * dot)}^GB{full},{round(5.6 * dot)},{max(1, round(0.35 * dot))}^FS",
-                f"^FO{side},{round(38.9 * dot)}^A0N,{round(3.6 * dot)},{round(3.6 * dot)}^FB{full},1,0,C^FD"
-                f"{_zpl_text('USE BY ' + info['use_by'] if info.get('use_by') else 'NO USE-BY SET')}^FS",
-                f"^FO{side},{round(43.6 * dot)}^A0N,{round(4.2 * dot)},{round(4.2 * dot)}^FB{full},1,0,C^FD{_zpl_text(info['code'])}^FS",
+        if not custom or info.get("use_by"):
+            out += [f"^FO{side},{round(37.8 * dot)}^GB{full},{round(5.6 * dot)},{max(1, round(0.35 * dot))}^FS",
+                    f"^FO{side},{round(38.9 * dot)}^A0N,{round(3.6 * dot)},{round(3.6 * dot)}^FB{full},1,0,C^FD"
+                    f"{_zpl_text('USE BY ' + info['use_by'] if info.get('use_by') else 'NO USE-BY SET')}^FS"]
+        out += [f"^FO{side},{round(43.6 * dot)}^A0N,{round(4.2 * dot)},{round(4.2 * dot)}^FB{full},1,0,C^FD{_zpl_text(info['code'])}^FS",
                 "^XZ"]
     return "\n".join(out) + "\n"
