@@ -85,3 +85,15 @@ def test_a_mix_with_defrosted_beef_cannot_be_kept_chilled_and_a_used_mix_cannot_
     blocked = client.post(f"{LOTS}/{made['id']}/undo-mix", headers=m, json={"reason": "Too late"})
     assert blocked.status_code == 409 and "mix" in blocked.json()["detail"]
     assert client.post(f"{LOTS}/{a['id']}/undo-mix", headers=m, json={"reason": "not a mix"}).status_code == 409
+
+
+def test_the_grouped_list_shows_a_mix_under_every_delivery_it_was_made_from(client, login, db, clock):
+    m, sup, item, patty = setup(client, login, db)
+    a, b = beef(client, sup, db, item, "AU-1", 20), beef(client, sup, db, item, "BR-2", 10)
+    mix = client.post(f"{LOTS}/mix", headers=m, json=mix_body(patty, [{"lot_id": a["id"], "qty": 6}, {"lot_id": b["id"], "qty": 4}])).json()["lot"]
+    top = client.get(LOTS, headers=m, params={"grouped": "true"}).json()["items"]
+    assert sorted(x["code"] for x in top) == ["AU-1", "BR-2"]
+    for x in top:
+        assert [c["code"] for c in x["children"]] == [mix["code"]] and x["children"][0]["mixed_from"] == ["AU-1", "BR-2"]
+    found = client.get(LOTS, headers=m, params={"grouped": "true", "q": "MX-"}).json()["items"]
+    assert sorted(x["code"] for x in found) == ["AU-1", "BR-2"]       # finding the mix brings up both deliveries

@@ -668,20 +668,27 @@ def list_lots(q: str | None = None, lot_status: str | None = Query(None, alias="
 
 def _families(db: Session, user: User, matching, page: int, size: int, now: datetime) -> dict:
     """The delivery each matching lot came from, newest first, with every lot made from it nested beneath and what is left to portion."""
-    parent_of: dict[int, int] = {}
+    parents_of: dict[int, list[int]] = {}
     made_from: dict[int, list[int]] = {}
     for parent_id, child_id in db.execute(select(LotLink.parent_id, LotLink.child_id)):
-        parent_of[child_id] = parent_id
+        parents_of.setdefault(child_id, []).append(parent_id)
         made_from.setdefault(parent_id, []).append(child_id)
 
-    def top(lot_id: int) -> int:
-        seen = {lot_id}
-        while lot_id in parent_of and parent_of[lot_id] not in seen:
-            lot_id = parent_of[lot_id]
-            seen.add(lot_id)
-        return lot_id
+    def tops(lot_id: int) -> set[int]:
+        """The deliveries a lot came from: more than one for a mix, which is then listed under each of them."""
+        found, seen, stack = set(), {lot_id}, [lot_id]
+        while stack:
+            current = stack.pop()
+            above = [p for p in parents_of.get(current, []) if p not in seen]
+            if not parents_of.get(current):
+                found.add(current)
+            seen.update(above)
+            stack += above
+        return found
 
-    roots = {top(lot_id) for lot_id in db.scalars(matching.with_only_columns(Lot.id))}
+    roots: set[int] = set()
+    for lot_id in db.scalars(matching.with_only_columns(Lot.id)):
+        roots |= tops(lot_id)
     visible = set(db.scalars(_scoped(select(Lot.id).where(Lot.id.in_(roots)), user, db))) if roots else set()
     ordered = sorted(visible, reverse=True)
     page_roots = ordered[(page - 1) * size: page * size]
@@ -693,10 +700,13 @@ def _families(db: Session, user: User, matching, page: int, size: int, now: date
             stack += made_from.get(lot_id, [])
     lots = {lot.id: lot for lot in db.scalars(select(Lot).where(Lot.id.in_(wanted)))} if wanted else {}
     maps = _maps(db)
+    mix_ids = {p for lot_id in wanted for p in parents_of.get(lot_id, []) if len(parents_of[lot_id]) > 1}
+    mix_codes = dict(db.execute(select(Lot.id, Lot.code).where(Lot.id.in_(mix_ids))).all()) if mix_ids else {}
 
     def node(lot_id: int) -> dict:
         kids = sorted(c for c in made_from.get(lot_id, []) if c in lots)
-        return {**_lot(lots[lot_id], maps, now), "children": [node(c) for c in kids], "balance": balance(db, lots[lot_id]) if kids else None}
+        mixed = [mix_codes[p] for p in sorted(parents_of[lot_id])] if lot_id in parents_of and len(parents_of[lot_id]) > 1 else None
+        return {**_lot(lots[lot_id], maps, now), "children": [node(c) for c in kids], "balance": balance(db, lots[lot_id]) if kids else None, "mixed_from": mixed}
 
     return {"total": len(ordered), "items": [node(i) for i in page_roots if i in lots]}
 

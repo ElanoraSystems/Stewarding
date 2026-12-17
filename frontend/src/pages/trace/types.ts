@@ -42,6 +42,7 @@ export interface Lot {
   created_at: string
   thawed_at: string | null
   children?: Lot[]
+  mixed_from?: string[] | null
   balance?: Balance | null
 }
 
