@@ -180,3 +180,35 @@ def test_the_qr_opens_the_lot_in_the_app_through_the_site_address(client, login,
     assert client.get(f"{PRINTERS}/test-zpl", headers=m).text.count("https://labels.example.org/l/TEST-0001") == 1
     monkeypatch.setattr(settings, "public_url", "")
     assert "javascript" not in client.get(f"/api/lots/labels?ids={lot['id']}&fmt=zpl", headers={**m, "Referer": "javascript:alert(1)"}).text
+
+
+def test_a_manual_label_has_no_lot_and_no_qr_and_prints_at_the_same_size(client, login, db, clock, printer):
+    m, sup = login(MGR), login(SUP)
+    q = "item=Staff%20meal%20chicken&detail=Rice%20and%20chicken&storage=Keep%20chilled&use_by=2030-01-02T10:00:00Z&made_at=2030-01-01T10:00:00Z&copies=2"
+    zpl = client.get(f"/api/lots/custom-labels?{q}&fmt=zpl", headers=sup)
+    assert zpl.status_code == 200
+    assert zpl.text.count("^XA") == 2 and "^BQN" not in zpl.text and "Staff meal chicken" in zpl.text and "USE BY 02 Jan 2030" in zpl.text and "MANUAL LABEL" in zpl.text and "KEEP CHILLED" in zpl.text and "^PW599" in zpl.text
+    assert client.get(f"/api/lots/custom-labels?{q}", headers=sup).content.startswith(b"%PDF")
+    for layout in ("landscape", "portrait"):
+        page = client.get(f"/api/lots/custom-labels?{q}&fmt=html&layout={layout}", headers=sup).text
+        assert "<svg" not in page and "Staff meal chicken" in page and "USE BY" in page
+    none = client.get("/api/lots/custom-labels?item=Sauce%20pot&fmt=html", headers=sup).text
+    assert 'class="band"' not in none                                          # no use-by typed: no band is printed
+    assert client.get("/api/lots/custom-labels?item=Sauce&made_at=2030-01-02T10:00:00Z&use_by=2030-01-01T10:00:00Z", headers=sup).status_code == 400
+    zebra = add(client, m, host="192.168.1.50", name="Pass Zebra").json()
+    client.put(f"{PRINTERS}/{zebra['id']}", headers=m, json={"name": "Pass Zebra", "host": "192.168.1.50", "port": printer.port, "dpi": 203})
+    sent = client.post(f"{PRINTERS}/print", headers=sup, json={"printer_id": zebra["id"], "custom": {"item": "Staff meal chicken", "copies": 3}})
+    assert sent.status_code == 200 and sent.json()["printed"] == 3 and printer.text.count("^XA") == 3
+    assert client.post(f"{PRINTERS}/print", headers=sup, json={"printer_id": zebra["id"]}).status_code == 400
+
+
+def test_the_manual_label_gets_its_use_by_from_the_shelf_life_rule(client, login, db, clock):
+    m, sup = login(MGR), login(SUP)
+    q = "food_group=mince&condition=frozen&made_at=2030-01-01T10:00:00Z"
+    none = client.get(f"/api/lots/shelf-life-preview?{q}", headers=sup).json()
+    assert none["use_by"] is None and "No shelf-life rule" in none["problem"]
+    assert client.put("/api/lots/rules", headers=m, json={"food_group": "mince", "condition": "frozen", "hours": 720}).status_code == 200
+    assert client.put("/api/lots/rules", headers=m, json={"food_group": "mince", "condition": "chilled_raw", "hours": 24}).status_code == 200
+    assert client.get(f"/api/lots/shelf-life-preview?{q}", headers=sup).json() == {"use_by": "2030-01-31T10:00:00Z", "problem": None}
+    assert client.get("/api/lots/shelf-life-preview?food_group=mince&condition=chilled_raw&made_at=2030-01-01T10:00:00Z", headers=sup).json()["use_by"] == "2030-01-02T10:00:00Z"
+    assert client.get("/api/lots/shelf-life-preview?food_group=nonsense&condition=frozen", headers=sup).status_code == 422

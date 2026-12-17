@@ -22,7 +22,10 @@ const CHOICE = 'lot_label_printer'
 let helperSearch: Promise<LocalHelper | null> | undefined
 
 /** Prints the 75 x 50 mm labels for some lots: straight to a network Zebra, to a Zebra on this computer, or as a PDF. */
-export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: number[]; copies?: number; packs?: number }) {
+export interface CustomLabel { item: string; detail?: string; storage?: string; made_at?: string; use_by?: string }
+
+/** `custom` prints a hand-typed label that belongs to no lot instead of the labels of `ids`. */
+export function LabelActions({ ids, copies: start = 1, packs = 0, custom }: { ids: number[]; copies?: number; packs?: number; custom?: CustomLabel }) {
   const toast = useToast()
   const run = useRun()
   const printers = useApi<NetworkPrinter[]>('/label-printers').data ?? []
@@ -40,7 +43,9 @@ export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: numbe
     }
   })
   const count = Math.min(50, Math.max(1, Number(copies) || 1))
-  const query = `ids=${ids.join(',')}&copies=${count}&style=${style}${flip ? '&flip=true' : ''}`
+  const typed = custom ? new URLSearchParams(Object.entries(custom).filter(([, v]) => v) as [string, string][]).toString() : ''
+  const path = custom ? '/api/lots/custom-labels' : '/api/lots/labels'
+  const query = custom ? `${typed}&copies=${count}${flip ? '&flip=true' : ''}` : `ids=${ids.join(',')}&copies=${count}&style=${style}${flip ? '&flip=true' : ''}`
   const printer = printers.find((p) => String(p.id) === chosen) ?? printers[0]
 
   useEffect(() => {
@@ -64,12 +69,12 @@ export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: numbe
     }
   }
 
-  const toNetwork = () => run(() => api('/label-printers/print', { body: { printer_id: printer.id, lot_ids: ids, copies: count, style, flip } }), `Sent to ${printer?.name}`)
+  const toNetwork = () => run(() => api('/label-printers/print', { body: custom ? { printer_id: printer.id, custom: { ...custom, copies: count }, flip } : { printer_id: printer.id, lot_ids: ids, copies: count, style, flip } }), `Sent to ${printer?.name}`)
 
   async function onThisComputer() {
     if (!local) return
     try {
-      await printOnLocalZebra(local, await fetchText(`/api/lots/labels?${query}&fmt=zpl&dpi=${dpi}`))
+      await printOnLocalZebra(local, await fetchText(`${path}?${query}&fmt=zpl&dpi=${dpi}`))
       toast('ok', `Sent to ${local.printer.name}`)
     } catch (err) {
       toast('error', err instanceof Error ? err.message : 'Could not print')
@@ -78,11 +83,11 @@ export function LabelActions({ ids, copies: start = 1, packs = 0 }: { ids: numbe
 
   // a page that asks the browser for 75 x 50 mm paper with no margins, then opens the print dialog: works with any printer installed on this computer
   async function browserPrint() {
-    if (!(await openPdf(`/api/lots/labels?${query}&fmt=html&layout=${shape}`))) toast('error', 'Could not make the labels')
+    if (!(await openPdf(`${path}?${query}&fmt=html&layout=${shape}`))) toast('error', 'Could not make the labels')
   }
 
   async function pdf() {
-    if (!(await openPdf(`/api/lots/labels?${query}`))) toast('error', 'Could not make the labels')
+    if (!(await openPdf(`${path}?${query}`))) toast('error', 'Could not make the labels')
   }
 
   const first = printer ? 'network' : local ? 'local' : 'pdf'

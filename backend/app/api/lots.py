@@ -536,6 +536,67 @@ def print_labels(ids: str = Query(max_length=600), copies: int = Query(1, ge=1, 
     return Response(labels.labels_pdf(pages, flip), media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="lot-labels.pdf"'})
 
 
+class CustomLabelIn(BaseModel):
+    """A label typed by hand, for food that was not received as a lot: it prints at the same size, with no QR code and nothing recorded against a lot."""
+    item: str = Field(min_length=2, max_length=120)
+    detail: str | None = Field(default=None, max_length=120)
+    storage: str | None = Field(default=None, max_length=60)  # for example "Keep chilled 0-5 C"
+    made_at: datetime | None = None  # when it was made; none means now
+    use_by: datetime | None = None
+    copies: int = Field(default=1, ge=1, le=50)
+
+    @field_validator("item", "detail", "storage")
+    @classmethod
+    def _tidy(cls, value: str | None) -> str | None:
+        return " ".join(value.split()) if value else None
+
+
+def _default_tz(db: Session, user: User) -> str:
+    allowed = scoped_locations(user, db)
+    stmt = select(Location.timezone).order_by(Location.id).limit(1)
+    if allowed is not None:
+        stmt = select(Location.timezone).where(Location.id.in_(allowed)).order_by(Location.id).limit(1)
+    return db.scalar(stmt) or "UTC"
+
+
+@router.get("/shelf-life-preview")
+def shelf_life_preview(food_group: Group, condition: Literal["chilled_raw", "vacuum_chilled", "frozen"], vacuum_packed: bool = False, made_at: datetime | None = None,
+                       user: User = Depends(any_of("lot.view", "lot.receive", "lot.split")), db: Session = Depends(get_db)):
+    """The use-by our shelf-life rule gives food of this group, kept this way, made at this time: what the manual label fills in by itself."""
+    start = _naive_utc(made_at) if made_at else timeutil.utc_now()
+    try:
+        use_by = use_by_for(db, food_group, condition, start, None, _default_tz(db, user), rule_required=True, vacuum=vacuum_packed)
+    except LotError as exc:
+        return {"use_by": None, "problem": str(exc)}
+    return {"use_by": iso(use_by), "problem": None}
+
+
+def custom_pages(db: Session, user: User, body: CustomLabelIn) -> list[dict]:
+    tz = _default_tz(db, user)
+    made = _naive_utc(body.made_at) if body.made_at else timeutil.utc_now()
+    use_by = _naive_utc(body.use_by) if body.use_by else None
+    if use_by is not None and use_by <= made:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The use-by must be after the time it was made")
+    name = _maps(db)["user"].get(user.id)
+    info = {"custom": True, "code": "MANUAL LABEL", "item": body.item, "detail": body.detail or "", "condition": "", "pack": body.storage or "", "stamp_label": "Made",
+            "stamped": timeutil.local_text(made, tz), "by": _initials(name), "use_by": timeutil.local_text(use_by, tz) if use_by else ""}
+    return [info] * body.copies
+
+
+@router.get("/custom-labels")
+def custom_labels(item: str = Query(min_length=2, max_length=120), detail: str | None = Query(None, max_length=120), storage: str | None = Query(None, max_length=60),
+                  made_at: datetime | None = None, use_by: datetime | None = None, copies: int = Query(1, ge=1, le=50), fmt: Literal["pdf", "zpl", "html"] = "pdf",
+                  dpi: int = Query(203, ge=150, le=600), flip: bool = False, layout: Literal["landscape", "portrait"] = "landscape",
+                  user: User = Depends(any_of("lot.view", "lot.receive", "lot.split")), db: Session = Depends(get_db)):
+    """The same 75 x 50 mm label, typed by hand: for food that has no lot, so it links to nothing."""
+    pages = custom_pages(db, user, CustomLabelIn(item=item, detail=detail, storage=storage, made_at=made_at, use_by=use_by, copies=copies))
+    if fmt == "zpl":
+        return Response(labels.labels_zpl(pages, dpi, flip), media_type="text/plain", headers={"Content-Disposition": 'attachment; filename="manual-labels.zpl"'})
+    if fmt == "html":
+        return Response(labels.labels_html(pages, flip, layout), media_type="text/html", headers={"Content-Disposition": 'inline; filename="manual-labels.html"'})
+    return Response(labels.labels_pdf(pages, flip), media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="manual-labels.pdf"'})
+
+
 @router.get("/today")
 def today_summary(location_id: int | None = None, user: User = Depends(require("lot.view")), db: Session = Depends(get_db)):
     """Four counts for the Food Traceability start screen: what needs attention now. Counts only, nothing is changed."""
