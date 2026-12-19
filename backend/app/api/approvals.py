@@ -10,7 +10,7 @@ from ..deps import current_user, permissions_of, require, scoped_locations
 from ..models import ChecklistInstance, ChecklistTask, ChecklistTemplate, Equipment, TemperatureReading, User
 from .. import timeutil
 from ..services import approvers, rush
-from ..services.monitoring import describe
+from ..services.monitoring import describe, ready_for_approval
 from ..services.reference import user_names
 from ..services.visibility import hidden_points, hidden_templates
 
@@ -53,7 +53,7 @@ def waiting_for_approval(tasks_limit: int = Query(LIMIT, ge=1, le=5000), reading
                           "comment": inst.comment, "has_photo": bool(inst.evidence_path), "late_minutes": inst.late_minutes, "late_reason": inst.late_reason, "burst": burst.get(inst.id)})
     if "temp.review" in perms:
         stmt = (select(TemperatureReading, Equipment).join(Equipment, Equipment.id == TemperatureReading.equipment_id)
-                .where(TemperatureReading.reviewed_at.is_(None), TemperatureReading.rejected_at.is_(None), TemperatureReading.recorded_by != user.id))
+                .where(TemperatureReading.reviewed_at.is_(None), TemperatureReading.rejected_at.is_(None), TemperatureReading.recorded_by != user.id, ready_for_approval()))
         if allowed is not None:
             stmt = stmt.where(TemperatureReading.location_id.in_(allowed))
         if hidden := hidden_points(db, user):

@@ -3,8 +3,8 @@ from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
-from sqlalchemy import func, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import exists, func, or_, select, update
+from sqlalchemy.orm import Session, aliased
 
 from .. import timeutil
 from ..models import (CorrectiveAction, Equipment, EquipmentSchedule, Location, Notification, Shift,
@@ -309,3 +309,20 @@ def failure_count(db: Session, equipment_id: int, now: datetime) -> int:
     return db.scalar(select(func.count()).select_from(TemperatureReading).where(
         TemperatureReading.equipment_id == equipment_id, TemperatureReading.passed.is_(False), TemperatureReading.rejected_at.is_(None),
         TemperatureReading.recorded_at >= since))
+
+
+def ready_for_approval():
+    """SQL for readings that may go for approval. A time in of a two-step log (defrosting, cooling, reheating) waits until its time out is recorded: both times are approved together, never one alone."""
+    finish = aliased(TemperatureReading)
+    is_time_in = TemperatureReading.schedule_id.in_(select(EquipmentSchedule.id).where(EquipmentSchedule.phase == "start"))
+    closed = exists().where(finish.start_reading_id == TemperatureReading.id, finish.rejected_at.is_(None))
+    return or_(~is_time_in, closed)
+
+
+def waiting_for_time_out(db: Session, reading: TemperatureReading) -> bool:
+    """True for a time in whose time out has not been recorded yet: it is not yet up for approval."""
+    if reading.rejected_at or not reading.schedule_id:
+        return False
+    if db.scalar(select(EquipmentSchedule.phase).where(EquipmentSchedule.id == reading.schedule_id)) != "start":
+        return False
+    return not db.scalar(select(TemperatureReading.id).where(TemperatureReading.start_reading_id == reading.id, TemperatureReading.rejected_at.is_(None)))

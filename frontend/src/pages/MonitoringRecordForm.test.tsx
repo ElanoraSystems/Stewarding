@@ -105,6 +105,30 @@ describe('MonitoringRecordForm check choice', () => {
     expect(sent[1][1].body.readings[0].recorded_at).toContain('2026-03-02')
   })
 
+  it('defrosting has one time out with its core temperature and whether it is fully defrosted, sent as one entry', async () => {
+    const user = userEvent.setup()
+    mocks.geofence = false
+    mocks.api.mockClear()
+    mocks.api.mockImplementation(async (path: string) => (path.startsWith('/monitoring/readings/batch') ? [{ id: 90 }] : path.startsWith('/monitoring/batches') || path.startsWith('/lots/search') ? [] : {}))
+    const timeIn = { ...check(1, 'time_in', null, 'manual'), stage: 'Time in', phase: 'start', trace_lots: true, min_value: -40, max_value: -18 }
+    const full = { ...check(2, 'time_out', null, 'manual'), stage: 'Time out', parameter: 'Fully defrosted', value_type: 'yes_no', phase: 'finish', min_value: null, max_value: null }
+    const core = { ...check(3, 'time_out', null, 'manual'), stage: 'Time out', phase: 'finish', min_value: 0, max_value: 5 }
+    render(<MonitoringRecordForm equipment={[{ ...chiller([timeIn, full, core] as unknown as ReturnType<typeof check>[]), kind: 'Defrosting' }]} prefill={null} onSaved={() => {}} onClearRetest={() => {}} />)
+    await user.selectOptions(screen.getByLabelText('Monitoring point'), '1')
+    await user.type(screen.getByLabelText('Temperature'), '-20')
+    await user.type(screen.getByLabelText('Lot code or food name'), 'Chicken')
+    expect(screen.getAllByLabelText(/Time out \(date and time\)/)).toHaveLength(1)                 // one date and time, not one for each check
+    fireEvent.change(screen.getByLabelText('Time out (date and time)'), { target: { value: '2026-03-02T09:00' } })
+    await user.type(screen.getByLabelText('Core temperature at the time out (C)'), '3')
+    await user.selectOptions(screen.getByLabelText('Fully defrosted'), '1')
+    await user.click(screen.getByRole('button', { name: 'Record check' }))
+    const sent = mocks.api.mock.calls.filter((c) => String(c[0]).includes('/readings/batch')) as unknown as [string, { body: { start_reading_id?: number; readings: { schedule_id: number; value?: number; recorded_at?: string }[] } }][]
+    expect(sent).toHaveLength(2)
+    expect(sent[1][1].body.start_reading_id).toBe(90)
+    expect(sent[1][1].body.readings.map((r) => [r.schedule_id, r.value])).toEqual([[2, 1], [3, 3]])
+    expect(sent[1][1].body.readings.every((r) => r.recorded_at?.includes('2026-03-02'))).toBe(true)
+  })
+
   it('reheating has the temperature after reheating on the same page and no ready-after choice', async () => {
     const user = userEvent.setup()
     mocks.geofence = false
