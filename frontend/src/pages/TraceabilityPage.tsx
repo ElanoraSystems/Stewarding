@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { SectionTabs } from '@/components/SectionTabs'
 import { useAuth } from '@/lib/auth'
+import { useApi } from '@/lib/useApi'
 import { FoodItemsTab } from '@/pages/trace/FoodItemsTab'
 import { DefrostedTab } from '@/pages/trace/DefrostedTab'
 import { TodayTab } from '@/pages/trace/TodayTab'
@@ -41,7 +42,8 @@ export function TraceabilityPage() {
   const { me } = useAuth()
   const [params, setParams] = useSearchParams()
   const [version, setVersion] = useState(0)
-  const allowed = TABS.filter(([, , permission]) => me?.permissions.includes(permission))
+  const manual = useApi<{ locked: boolean }>('/lots/manual-label-access').data
+  const allowed = TABS.filter(([key, , permission]) => me?.permissions.includes(permission) && !(key === 'manual' && manual?.locked))  // a manager can lock the Manual label for butchers in Settings
   const requested = params.get('tab') === 'portioned' ? 'lots' : params.get('tab')  // old links to the Portioned tab open the combined list
   const tab: Tab = (allowed.find(([key]) => key === requested) ?? allowed[0])?.[0] ?? 'today'
   const refresh = () => setVersion((v) => v + 1)

@@ -70,4 +70,5 @@ export const SETTINGS: SettingDef[] = [
   { key: 'geofence.checklists', section: 'location', kind: 'toggle', label: 'Checklist tasks only inside the work area' },
   { key: 'receiving.allow_old_invoices', section: 'receiving', kind: 'toggle', label: 'Allow receiving against invoices older than two years' },
   { key: 'lots.lock_delivery_for_butchers', section: 'receiving', kind: 'toggle', label: 'Lock received deliveries for butchers: only a manager can correct a delivery (butchers can still defrost, portion, freeze again and undo)' },
+  { key: 'lots.lock_manual_label_for_butchers', section: 'receiving', kind: 'toggle', label: 'Lock the Manual label for butchers: only people who are not butchers can print a hand-typed label' },
 ]
