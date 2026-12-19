@@ -551,6 +551,25 @@ class CustomLabelIn(BaseModel):
         return " ".join(value.split()) if value else None
 
 
+MANUAL_LABEL_LOCKED = "A manager has locked the Manual label for butchers"
+
+
+def _manual_label_locked(db: Session, user: User) -> bool:
+    """The setting that locks the Manual label for butchers is on, and this person is one: they portion lots (butcher) but are not a manager."""
+    have = permissions_of(user)
+    return bool(get_setting(db, "lots.lock_manual_label_for_butchers")) and "lot.split" in have and "lot.manage" not in have
+
+
+def check_manual_label(db: Session, user: User) -> None:
+    if _manual_label_locked(db, user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, MANUAL_LABEL_LOCKED)
+
+
+@router.get("/manual-label-access")
+def manual_label_access(user: User = Depends(any_of("lot.view", "lot.receive", "lot.split")), db: Session = Depends(get_db)):
+    return {"locked": _manual_label_locked(db, user)}
+
+
 def _default_tz(db: Session, user: User) -> str:
     allowed = scoped_locations(user, db)
     stmt = select(Location.timezone).order_by(Location.id).limit(1)
@@ -563,6 +582,7 @@ def _default_tz(db: Session, user: User) -> str:
 def shelf_life_preview(food_group: Group, condition: Literal["chilled_raw", "vacuum_chilled", "frozen"], vacuum_packed: bool = False, made_at: datetime | None = None,
                        user: User = Depends(any_of("lot.view", "lot.receive", "lot.split")), db: Session = Depends(get_db)):
     """The use-by our shelf-life rule gives food of this group, kept this way, made at this time: what the manual label fills in by itself."""
+    check_manual_label(db, user)
     start = _naive_utc(made_at) if made_at else timeutil.utc_now()
     try:
         use_by = use_by_for(db, food_group, condition, start, None, _default_tz(db, user), rule_required=True, vacuum=vacuum_packed)
@@ -572,6 +592,7 @@ def shelf_life_preview(food_group: Group, condition: Literal["chilled_raw", "vac
 
 
 def custom_pages(db: Session, user: User, body: CustomLabelIn) -> list[dict]:
+    check_manual_label(db, user)
     tz = _default_tz(db, user)
     made = _naive_utc(body.made_at) if body.made_at else timeutil.utc_now()
     use_by = _naive_utc(body.use_by) if body.use_by else None

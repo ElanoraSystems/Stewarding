@@ -53,7 +53,7 @@ export function ManualLabelForm() {
         <Field label="Food (portion name)">
           <Select value={pick} onChange={(e) => setPick(e.target.value)}>
             <option value="">Choose a portion name</option>
-            {names.map((n) => <option key={n.id} value={n.id}>{n.name}{n.food_item ? ` (${n.food_item})` : ''}</option>)}
+            {names.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}
             <option value={OTHER}>Other: type a name</option>
           </Select>
         </Field>

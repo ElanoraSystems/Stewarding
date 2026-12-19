@@ -212,3 +212,26 @@ def test_the_manual_label_gets_its_use_by_from_the_shelf_life_rule(client, login
     assert client.get(f"/api/lots/shelf-life-preview?{q}", headers=sup).json() == {"use_by": "2030-01-31T10:00:00Z", "problem": None}
     assert client.get("/api/lots/shelf-life-preview?food_group=mince&condition=chilled_raw&made_at=2030-01-01T10:00:00Z", headers=sup).json()["use_by"] == "2030-01-02T10:00:00Z"
     assert client.get("/api/lots/shelf-life-preview?food_group=nonsense&condition=frozen", headers=sup).status_code == 422
+
+
+def test_a_manager_can_lock_the_manual_label_for_butchers(client, login, db, clock, printer):
+    from .test_traceability import butcher
+    m, sup = login(MGR), login(SUP)
+    c = butcher(client, db, m)
+    q = "item=Staff%20meal&use_by=2030-01-02T10:00:00Z&made_at=2030-01-01T10:00:00Z"
+    on = lambda v: client.put("/api/settings", json={"values": {"lots.lock_manual_label_for_butchers": v}}, headers=m)
+    assert client.get("/api/lots/manual-label-access", headers=c).json() == {"locked": False}
+    assert client.get(f"/api/lots/custom-labels?{q}", headers=c).status_code == 200
+    assert on(1).status_code == 200
+    assert client.get("/api/lots/manual-label-access", headers=c).json() == {"locked": True}
+    locked = client.get(f"/api/lots/custom-labels?{q}", headers=c)
+    assert locked.status_code == 403 and "locked" in locked.json()["detail"]
+    assert client.get("/api/lots/shelf-life-preview?food_group=mince&condition=frozen", headers=c).status_code == 403
+    zebra = add(client, m, host="192.168.1.50", name="Pass Zebra").json()
+    client.put(f"{PRINTERS}/{zebra['id']}", headers=m, json={"name": "Pass Zebra", "host": "192.168.1.50", "port": printer.port, "dpi": 203})
+    assert client.post(f"{PRINTERS}/print", headers=c, json={"printer_id": zebra["id"], "custom": {"item": "Staff meal"}}).status_code == 403
+    assert client.get(f"/api/lots/custom-labels?{q}", headers=sup).status_code == 200            # a receiver who does not portion is not a butcher
+    assert client.get(f"/api/lots/custom-labels?{q}", headers=m).status_code == 200
+    assert client.get("/api/lots/manual-label-access", headers=m).json() == {"locked": False}
+    assert on(0).status_code == 200
+    assert client.get(f"/api/lots/custom-labels?{q}", headers=c).status_code == 200
