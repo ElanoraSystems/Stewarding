@@ -23,7 +23,7 @@ from ..services.traceability import usable
 from ..services.approvals import record_decision
 from ..services.work_area import enforce_work_area
 from ..services.visibility import hidden_points
-from ..services.monitoring import (CLOSED_ACTIONS, LEVEL_LABEL, warns, may_record, already_recorded, late_minutes_for, closed_until, describe, due_checks, failure_count, food_limits_for, judge, pending_entries,
+from ..services.monitoring import (waiting_for_time_out, CLOSED_ACTIONS, LEVEL_LABEL, warns, may_record, already_recorded, late_minutes_for, closed_until, describe, due_checks, failure_count, food_limits_for, judge, pending_entries,
                                   resolve_alerts, resolve_chain, UNTIMED_KINDS)
 from .equipment import serialize as serialize_equipment
 from .uploads import is_valid_evidence
@@ -152,13 +152,26 @@ def _opened_at(db: Session, readings: list[TemperatureReading]) -> dict[int, dat
     return dict(db.execute(select(TemperatureReading.id, TemperatureReading.recorded_at).where(TemperatureReading.id.in_(ids or {0}))).all())
 
 
+def _waiting_ids(db: Session, readings: list[TemperatureReading]) -> set[int]:
+    """The time-in readings among these that have no time out yet."""
+    ids = [r.id for r in readings if not r.rejected_at and r.schedule_id]
+    if not ids:
+        return set()
+    start_schedules = set(db.scalars(select(EquipmentSchedule.id).where(EquipmentSchedule.id.in_({r.schedule_id for r in readings if r.schedule_id}), EquipmentSchedule.phase == "start")))
+    starts = [r.id for r in readings if not r.rejected_at and r.schedule_id in start_schedules]
+    closed = set(db.scalars(select(TemperatureReading.start_reading_id).where(TemperatureReading.start_reading_id.in_(starts or [0]), TemperatureReading.rejected_at.is_(None))))
+    return {i for i in starts if i not in closed}
+
+
 def _serialize_readings(db: Session, readings: list[TemperatureReading], names: dict[int, str]) -> list[dict]:
     actions = _latest_actions(db, [r.id for r in readings])
     lots = _lots_of(db, [r.id for r in readings])
     opened = _opened_at(db, readings)
     links = capa.by_reading(db, readings)
     out = [_serialize_reading(db, r, names, actions, lots[r.id], links) for r in readings]
+    waiting = _waiting_ids(db, readings)
     for reading, item in zip(readings, out):
+        item["waiting_for_time_out"] = reading.id in waiting
         started = opened.get(reading.start_reading_id) if reading.start_reading_id else None
         item["open_minutes"] = int((reading.recorded_at - started).total_seconds() // 60) if started else None
     return out
@@ -413,7 +426,7 @@ def _record(db: Session, user: User, body: ReadingIn, at: datetime | None = None
                f"Approaching the limit: {eq.name} ({reading.stage}) {describe(reading)}",
                key=f"temp_warn:{reading.id}", body=f"Passed, but close to the limit ({reading.min_limit or '-'} to {reading.max_limit or '-'} {reading.unit or ''}).".replace("  ", " "),
                priority="high", location_id=eq.location_id, link="/monitoring")
-    if eq.approvers:  # the people named to review this log are told there is something to review: one alert per log per hour, not one per reading
+    if eq.approvers and sched.phase != "start":  # the people named to review this log are told there is something to review once an entry is complete (a time in waits for its time out): one alert per log per hour, not one per reading
         notify(db, [u for u in approvers.active_ids(db, eq.approvers) if u != user.id], "review_needed", f"Review: {eq.name} readings",
                key=f"review:{eq.id}:{now:%Y%m%d%H}", body=f"{reading.stage}: {describe(reading)} recorded and waiting for your review.",
                location_id=eq.location_id, link="/tasks")
@@ -545,7 +558,7 @@ def review_readings(body: ReviewManyIn, user: User = Depends(require("temp.revie
     now, reviewed = timeutil.utc_now(), []
     for reading in db.scalars(select(TemperatureReading).where(TemperatureReading.id.in_(set(body.reading_ids)))):
         check_location(user, db, reading.location_id)
-        if reading.reviewed_at or reading.rejected_at or reading.recorded_by == user.id or not _may_decide_reading(db, user, reading):
+        if reading.reviewed_at or reading.rejected_at or reading.recorded_by == user.id or not _may_decide_reading(db, user, reading) or waiting_for_time_out(db, reading):
             continue
         reading.reviewed_by, reading.reviewed_at = user.id, now
         record_decision(db, user, "reading", reading.id, True, body.comment)
@@ -567,6 +580,8 @@ def review_reading(reading_id: int, body: CommentIn | None = None, user: User = 
         raise HTTPException(status.HTTP_403_FORBIDDEN, "You cannot review your own reading")
     if reading.reviewed_at or reading.rejected_at:
         raise HTTPException(status.HTTP_409_CONFLICT, "Reading was already reviewed")
+    if waiting_for_time_out(db, reading):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This time in goes for approval together with its time out. Record the time out first")
     reading.reviewed_by, reading.reviewed_at = user.id, timeutil.utc_now()
     record_decision(db, user, "reading", reading.id, True, body.comment if body else None)
     audit(db, user, "monitoring.review", "temperature_reading", reading.id)

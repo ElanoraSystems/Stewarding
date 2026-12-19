@@ -16,7 +16,7 @@ from ..services.checklists import OPEN, effective_status, overdue_after
 from ..services.settings import get_setting
 from ..services.summary import grouped, pending_items
 from ..services.visibility import hidden_points, hidden_templates
-from ..services.monitoring import CLOSED_ACTIONS, due_checks, failure_count, failure_counts, may_record
+from ..services.monitoring import CLOSED_ACTIONS, due_checks, failure_count, failure_counts, may_record, ready_for_approval
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 
@@ -101,7 +101,7 @@ def _manager_view(db: Session, user: User, now: datetime, location_id: int | Non
     awaiting_tasks = db.scalar(scoped(select(func.count()).select_from(ChecklistInstance).where(
         ChecklistInstance.status == "pending_verification", ChecklistInstance.task_id.not_in(awaiting_skipped)), ChecklistInstance.location_id))
     awaiting_readings = db.scalar(scoped(select(func.count()).select_from(TemperatureReading).where(
-        TemperatureReading.reviewed_at.is_(None), TemperatureReading.rejected_at.is_(None), TemperatureReading.retest_of_id.is_(None),
+        TemperatureReading.reviewed_at.is_(None), TemperatureReading.rejected_at.is_(None), TemperatureReading.retest_of_id.is_(None), ready_for_approval(),
         TemperatureReading.recorded_at >= now - timedelta(days=14), TemperatureReading.equipment_id.not_in((no_points | not_mine_p) or {0})), TemperatureReading.location_id))
     awaiting_breakage = db.scalar(scoped(select(func.count()).select_from(BreakageIncident).where(
         BreakageIncident.status.in_(("reported", "pending_approval"))), BreakageIncident.location_id))

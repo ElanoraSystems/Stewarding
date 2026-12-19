@@ -399,3 +399,24 @@ def test_the_unlinked_list_finds_a_reheat_that_joined_no_cooled_batch_and_sugges
     linked = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": reheat["id"], "cooked_from_id": start["id"], "readings": [{"schedule_id": c["id"], "value": 4, "reference": start["reference"]} for c in checks(reheat, "start")]})
     assert linked.status_code == 201, linked.text
     assert [x["reference"] for x in client.get("/api/monitoring/unlinked", params={"location_id": loc}, headers=m).json()] == ["Tomatto sauce"]  # a linked one is not listed
+
+
+def test_a_time_in_goes_for_approval_only_together_with_its_time_out(client, login, db, clock):
+    m, steward, sup = login(MGR), login(STEWARD), login("sup.mk@example.test")
+    point = make(client, m, db, "defrosting")
+    started = start(client, steward, point).json()
+    ids = [r["id"] for r in started]
+    queue = lambda h: [r["id"] for r in client.get("/api/approvals", headers=h).json()["readings"]]
+    assert not set(ids) & set(queue(sup))                                              # an open time in is not up for approval
+    shown = {r["id"]: r for r in client.get("/api/monitoring/readings", headers=m).json()["items"]}
+    assert all(shown[i]["waiting_for_time_out"] for i in ids)
+    blocked = client.post(f"/api/monitoring/readings/{ids[0]}/review", headers=sup)
+    assert blocked.status_code == 409 and "time out" in blocked.json()["detail"]
+    assert client.post("/api/monitoring/readings/review", json={"reading_ids": ids}, headers=sup).json() == {"reviewed": 0, "skipped": len(ids)}
+    done = finish(client, steward, point, ids[0])
+    assert done.status_code == 201
+    both = set(ids) | {r["id"] for r in done.json()}
+    assert both <= set(queue(sup))                                                      # now the time in and the time out are both up for approval
+    shown = {r["id"]: r for r in client.get("/api/monitoring/readings", headers=m).json()["items"]}
+    assert not any(shown[i]["waiting_for_time_out"] for i in ids)
+    assert client.post("/api/monitoring/readings/review", json={"reading_ids": sorted(both)}, headers=sup).json()["reviewed"] == len(both)

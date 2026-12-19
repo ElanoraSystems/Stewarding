@@ -34,6 +34,7 @@ interface Reading {
   max_limit: number | null
   passed: boolean
   open_minutes?: number | null
+  waiting_for_time_out?: boolean
   warning?: boolean
   recorded_by: number
   recorded_by_name: string | null
@@ -80,7 +81,7 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
     `/monitoring/readings${qs({ location_id: locationId, equipment_id: equipmentId, passed: result, date_from: from, date_to: to, page, size: SIZE, k: refreshKey })}`,
   )
 
-  const pending = (data?.items ?? []).filter((r) => !r.reviewed_at && !r.rejected_at && r.recorded_by !== me?.id)
+  const pending = (data?.items ?? []).filter((r) => !r.reviewed_at && !r.rejected_at && !r.waiting_for_time_out && r.recorded_by !== me?.id)
   const toggle = (id: number) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))
 
   async function decide(decision: Decision, note: string) {
@@ -101,6 +102,7 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
   const approvalOf = (r: Reading) => (
     r.reviewed_at ? <Badge tone="ok">Approved by {r.reviewed_by_name}</Badge>
       : r.rejected_at ? <span><Badge tone="critical">Rejected by {r.rejected_by_name}</Badge><span className="mt-1 block text-xs text-ink-muted">{r.reject_reason}</span></span>
+      : r.waiting_for_time_out ? <Badge tone="warn" title="A time in goes for approval together with its time out">Waiting for the time out</Badge>
       : canReview && r.recorded_by !== me?.id ? (
         <DecisionButtons onApprove={() => setDeciding({ ids: [r.id], initial: 'approved' })} onReject={() => setDeciding({ ids: [r.id], initial: 'rejected' })} />
       ) : <Badge title={r.recorded_by === me?.id ? 'You recorded this, so someone else approves it' : 'Waiting for a supervisor or manager'}>Awaiting approval</Badge>
@@ -144,7 +146,7 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
                 <p className="text-sm text-ink-muted">{label(r.stage)}{r.retest_of_id && <Badge className="ml-1">Retest</Badge>} - {fmtDateTime(r.recorded_at, timezone)}</p>
               </div>
               <span className="flex shrink-0 items-center gap-2">
-                {canReview && !r.reviewed_at && !r.rejected_at && r.recorded_by !== me?.id && <input type="checkbox" className="h-5 w-5" aria-label={`Select reading ${r.id}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />}
+                {canReview && !r.reviewed_at && !r.rejected_at && !r.waiting_for_time_out && r.recorded_by !== me?.id && <input type="checkbox" className="h-5 w-5" aria-label={`Select reading ${r.id}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />}
                 <Badge tone={!r.passed ? 'critical' : r.warning ? 'warn' : 'ok'}>{!r.passed ? 'Fail' : r.warning ? 'Approaching limit' : 'Pass'}</Badge>
               </span>
             </div>
@@ -173,7 +175,7 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
           {loading && !data ? <SkeletonRows cols={10} /> : data?.items.map((r) => (
             <tr key={r.id} className={!r.passed ? 'bg-danger-soft/50' : r.warning ? 'bg-warn-soft/50' : undefined}>
               {canReview && (
-                <Td>{!r.reviewed_at && !r.rejected_at && r.recorded_by !== me?.id && <input type="checkbox" aria-label={`Select reading ${r.id}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />}</Td>
+                <Td>{!r.reviewed_at && !r.rejected_at && !r.waiting_for_time_out && r.recorded_by !== me?.id && <input type="checkbox" aria-label={`Select reading ${r.id}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} />}</Td>
               )}
               <Td>{fmtDateTime(r.recorded_at, timezone)}</Td>
               <Td className="font-medium">{names.get(r.equipment_id)}</Td>
@@ -191,6 +193,7 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
               <Td>
                 {r.reviewed_at ? <Badge tone="ok">Approved by {r.reviewed_by_name}</Badge>
                   : r.rejected_at ? <span><Badge tone="critical">Rejected by {r.rejected_by_name}</Badge><span className="mt-1 block text-xs text-ink-muted">{r.reject_reason}</span></span>
+                  : r.waiting_for_time_out ? <Badge tone="warn" title="A time in goes for approval together with its time out">Waiting for the time out</Badge>
                   : canReview && r.recorded_by !== me?.id ? (
                     <DecisionButtons compact onApprove={() => setDeciding({ ids: [r.id], initial: 'approved' })} onReject={() => setDeciding({ ids: [r.id], initial: 'rejected' })} />
                   ) : <Badge title={r.recorded_by === me?.id ? 'You recorded this, so someone else approves it' : 'Waiting for a supervisor or manager'}>Awaiting approval</Badge>}

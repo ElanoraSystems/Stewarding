@@ -141,8 +141,8 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
   const [readyHours, setReadyHours] = useState('')  // a time in: how long this item takes, empty for the check's standard
   const [doneAt, setDoneAt] = useState('')  // defrosting and cooling: the time in (or out) as shown; sent only when it was changed from now
   const [doneAtChanged, setDoneAtChanged] = useState(false)
-  const [outs, setOuts] = useState<Record<number, { at: string; temp: string }>>({})  // defrosting and cooling: optional time outs (time and core temperature, by stage) entered together with the time in
-  const setOut = (id: number, part: Partial<{ at: string; temp: string }>) => setOuts((o) => ({ ...o, [id]: { ...(o[id] ?? { at: '', temp: '' }), ...part } }))
+  const [outs, setOuts] = useState<Record<number, { at: string; temp: string; yes: string }>>({})  // defrosting and cooling: optional time outs (time and core temperature, by stage) entered together with the time in
+  const setOut = (id: number, part: Partial<{ at: string; temp: string; yes: string }>) => setOuts((o) => ({ ...o, [id]: { ...(o[id] ?? { at: '', temp: '', yes: '' }), ...part } }))
   const [comment, setComment] = useState('')
   const [action, setAction] = useState('')
   const [file, setFile] = useState<File | null>(null)
@@ -184,6 +184,8 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
   const probes = Array.isArray(found) ? found : []
   const untimed = selected?.kind === 'Defrosting' || selected?.kind === 'Cooling'
   const outStages = untimed && timeInCheck && !prefill?.startReadingId ? schedules.filter((x) => x.phase === 'finish' && (x.value_type === 'number' || x.value_type === 'yes_no')) : []  // the steps after the time in that can be entered together with it
+  const outGroups = outStages.reduce<Schedule[][]>((groups, c) => { const g = groups.find((x) => x[0].stage === c.stage); if (g) g.push(c); else groups.push([c]); return groups }, [])  // a time out is one entry (one time, one core temperature, whether it is fully defrosted), even when it is made of several checks
+  const outDone = (g: Schedule[]) => { const o = outs[g[0].id]; return !!o?.at && (!g.some((c) => c.value_type === 'number') || (o.temp ?? '') !== '') && (!g.some((c) => c.value_type === 'yes_no') || (o.yes ?? '') !== '') }
   const reheated = selected?.kind === 'Reheating' && timeInCheck && !prefill?.startReadingId ? schedules.find((x) => x.phase === 'finish' && x.value_type === 'number') : undefined  // reheating: the core temperature after reheating is entered on the same page
   useEffect(() => {
     if (untimed && !doneAtChanged) setDoneAt(nowLocal())
@@ -254,10 +256,10 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
           await api('/monitoring/readings/batch', { body: { equipment_id: Number(equipmentId), start_reading_id: made[0].id, probe_id: chosenProbe?.id ?? null, ...where, readings: [{ schedule_id: reheated.id, value: Number(outs[reheated.id].temp) }] } })
         }
         if (untimed && timeInCheck && !prefill?.startReadingId && made?.[0]) {  // time outs given together with the time in, one stage after the other and only while each earlier one is complete
-          for (const c of schedules.filter((x) => x.phase === 'finish' && (x.value_type === 'number' || x.value_type === 'yes_no'))) {
-            const out = outs[c.id]
-            if (!out?.at || out.temp === '') break
-            await api('/monitoring/readings/batch', { body: { equipment_id: Number(equipmentId), start_reading_id: made[0].id, probe_id: chosenProbe?.id ?? null, ...where, readings: [{ schedule_id: c.id, ...(c.value_type === 'yes_no' ? { value: 1 } : { value: Number(out.temp) }), recorded_at: new Date(out.at).toISOString() }] } })
+          for (const g of outGroups) {
+            if (!outDone(g)) break
+            const out = outs[g[0].id]
+            await api('/monitoring/readings/batch', { body: { equipment_id: Number(equipmentId), start_reading_id: made[0].id, probe_id: chosenProbe?.id ?? null, ...where, readings: g.map((c) => ({ schedule_id: c.id, value: c.value_type === 'yes_no' ? Number(out.yes) : Number(out.temp), recorded_at: new Date(out.at).toISOString() })) } })
           }
         }
       }
@@ -387,19 +389,31 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
         )}
         {outStages.length > 0 && (
           <div className="space-y-2 rounded-md border border-border p-3">
-            <p className="text-sm font-medium">{outStages.length > 1 ? 'Time outs (optional)' : 'Time out (optional)'}</p>
-            <p className="text-xs text-ink-muted">{selected?.kind === 'Cooling' ? (outStages.length > 1 ? 'Leave empty while it is still cooling: you record each step from the open entry when it is done. Fill them in only if they are already done.' : 'Leave empty while it is still cooling: record the time out from the open entry when it is cooled.') : 'Leave empty while it is still defrosting: it shows as defrosting with the time so far, and you record the time out when it is done.'}</p>
-            {outStages.map((c, i) => {
-              const ready = i === 0 || (!!outs[outStages[i - 1].id]?.at && (outs[outStages[i - 1].id]?.temp ?? '') !== '')
-              const out = outs[c.id]
-              const many = outStages.length > 1
+            <p className="text-sm font-medium">{outGroups.length > 1 ? 'Time outs (optional)' : 'Time out (optional)'}</p>
+            <p className="text-xs text-ink-muted">{selected?.kind === 'Cooling' ? (outGroups.length > 1 ? 'Leave empty while it is still cooling: you record each step from the open entry when it is done. Fill them in only if they are already done.' : 'Leave empty while it is still cooling: record the time out from the open entry when it is cooled.') : 'Leave empty while it is still defrosting: it shows as defrosting with the time so far, and you record the time out when it is done.'}</p>
+            {outGroups.map((g, i) => {
+              const lead = g[0]
+              const number = g.find((c) => c.value_type === 'number')
+              const yesNo = g.find((c) => c.value_type === 'yes_no')
+              const ready = i === 0 || outDone(outGroups[i - 1])
+              const out = outs[lead.id]
+              const many = outGroups.length > 1
               return (
-                <div key={c.id} className="space-y-2">
-                  {many && <p className="text-sm font-medium">{c.stage}{c.min_value != null || c.max_value != null ? ` (${c.min_value ?? ''} to ${c.max_value ?? ''} ${c.unit ?? '°C'})` : ''}</p>}
-                  <Field label={many ? `${c.stage}: time (date and time)` : 'Time out (date and time)'}>
-                    <DateInput withTime max={nowLocal()} disabled={!ready} value={out?.at ?? ''} onChange={(v) => setOut(c.id, { at: v })} />
+                <div key={lead.id} className="space-y-2">
+                  {many && <p className="text-sm font-medium">{lead.stage}{number && (number.min_value != null || number.max_value != null) ? ` (${number.min_value ?? ''} to ${number.max_value ?? ''} ${number.unit ?? '°C'})` : ''}</p>}
+                  <Field label={many ? `${lead.stage}: time (date and time)` : 'Time out (date and time)'}>
+                    <DateInput withTime max={nowLocal()} disabled={!ready} value={out?.at ?? ''} onChange={(v) => setOut(lead.id, { at: v })} />
                   </Field>
-                  {out?.at && <Field label={many ? `${c.stage}: core temperature (C)` : 'Core temperature at the time out (C)'}><SignedNumberInput required value={out.temp} onChange={(v) => setOut(c.id, { temp: v })} /></Field>}
+                  {out?.at && number && <Field label={many ? `${lead.stage}: core temperature (C)` : 'Core temperature at the time out (C)'}><SignedNumberInput required value={out.temp} onChange={(v) => setOut(lead.id, { temp: v })} /></Field>}
+                  {out?.at && yesNo && (
+                    <Field label={yesNo.parameter}>
+                      <Select required className="w-36" value={out.yes} onChange={(e) => setOut(lead.id, { yes: e.target.value })}>
+                        <option value="">Select</option>
+                        <option value="1">Yes</option>
+                        <option value="0">No</option>
+                      </Select>
+                    </Field>
+                  )}
                 </div>
               )
             })}

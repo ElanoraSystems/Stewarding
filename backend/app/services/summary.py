@@ -12,7 +12,7 @@ from .checklists import OPEN, overdue_after
 from .visibility import hidden_points
 from .inventory import shortage_rows
 from .settings import get_setting
-from .monitoring import CLOSED_ACTIONS, describe, due_checks, may_record
+from .monitoring import CLOSED_ACTIONS, describe, due_checks, may_record, ready_for_approval
 from .reference import employee_names, user_names
 
 URGENCY_RANK = {"critical": 0, "high": 1, "normal": 2}
@@ -92,7 +92,7 @@ def pending_items(db: Session, location_ids: set[int] | None, now: datetime, hid
     for loc_id, count, oldest in db.execute(
             select(TemperatureReading.location_id, func.count(), func.min(TemperatureReading.recorded_at))
             .join(Equipment, Equipment.id == TemperatureReading.equipment_id)
-            .where(Equipment.active.is_(True), TemperatureReading.location_id.in_(locations), TemperatureReading.reviewed_at.is_(None), TemperatureReading.rejected_at.is_(None),
+            .where(Equipment.active.is_(True), TemperatureReading.location_id.in_(locations), TemperatureReading.reviewed_at.is_(None), TemperatureReading.rejected_at.is_(None), ready_for_approval(),
                    TemperatureReading.retest_of_id.is_(None), TemperatureReading.recorded_at >= cutoff, Equipment.id.not_in(not_mine_p or {0}))
             .group_by(TemperatureReading.location_id)):
         add("monitoring_review", loc_id, "normal", "Supervisor or manager", f"{plural(count, 'monitoring reading')} awaiting approval",
