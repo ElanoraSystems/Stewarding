@@ -271,4 +271,6 @@ def test_a_frozen_lot_label_has_a_blank_date_gun_area_and_no_thick_use_by_box(cl
     assert "AFTER DEFROSTING" not in page(chilled, "zpl").text
     info = {"code": "X-1", "item": "Beef", "condition": "Frozen", "pack": "Pack 1 of 2", "use_by": "1 Jan 2030 10:00", "link": "https://x/l/X-1", "date_box": True}
     assert labels.labels_pdf([info]).startswith(b"%PDF") and "portrait" not in labels.labels_html([info])
-    assert "AFTER DEFROSTING" not in labels.labels_html([info], layout="portrait")                             # the portrait label is unchanged
+    portrait = labels.labels_html([{**info, "warning": "Refrozen"}], layout="portrait")                         # the tall label has the sticker area and the refrozen flag too
+    assert "AFTER DEFROSTING" in portrait and "REFROZEN" in portrait and 'class="datebox"' in portrait
+    assert "AFTER DEFROSTING" not in labels.labels_html([{**info, "date_box": False}], layout="portrait")      # other conditions keep the plain portrait label
