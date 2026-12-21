@@ -806,13 +806,50 @@ def test_a_butcher_or_manager_freezes_a_defrosted_lot_again_and_the_label_says_p
     assert "possibly refrozen" not in plain                                                      # an ordinary lot's label is unchanged
 
 
-def test_a_lot_past_its_use_by_cannot_be_frozen_again(client, login, db, clock):
+def test_a_lot_past_its_defrosted_use_by_can_still_be_frozen_again_and_it_is_flagged(client, login, db, clock):
+    from sqlalchemy import select
+    from app.models import AuditLog
     m, sup, cook, lot, child = setup(client, login, db)
     whole = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="RZ2", temp_c=-19, qty=4, unit="kg", expiry_on="2026-12-30").json()
     client.post(f"{LOTS}/{whole['id']}/thaw", headers=cook, json={"temp_c": -20})
     clock.advance(days=3)                                                                        # past the 24 hour defrosted shelf life
-    blocked = client.post(f"{LOTS}/{whole['id']}/refreeze", headers=m, json={"reason": "Forgot it"})
-    assert blocked.status_code == 409 and "past its use-by" in blocked.json()["detail"]
+    done = client.post(f"{LOTS}/{whole['id']}/refreeze", headers=cook, json={"reason": "Forgot it"})
+    assert done.status_code == 200 and done.json()["condition"] == "frozen" and done.json()["refrozen"] is True and done.json()["past_use_by"] is False     # a new frozen use-by
+    page = client.get(f"{LOTS}/{whole['id']}", headers=m).json()
+    assert any(e["kind"] == "refreeze" and "after the defrosted use-by" in e["detail"] for e in page["events"])
+    assert any(a.action == "lot.refreeze" and a.after.get("after_defrosted_use_by") for a in db.scalars(select(AuditLog)))
+    assert "REFROZEN" in client.get(f"{LOTS}/labels?ids={whole['id']}&fmt=html", headers=m).text
+    other = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="RZ9", temp_c=-19, qty=4, unit="kg", expiry_on="2026-12-30").json()
+    client.post(f"{LOTS}/{other['id']}/thaw", headers=cook, json={"temp_c": -20})
+    client.post(f"{LOTS}/{other['id']}/status", headers=m, json={"status": "on_hold", "note": "Held for a check"})
+    assert client.post(f"{LOTS}/{other['id']}/refreeze", headers=cook, json={"reason": "Held lot"}).status_code == 409     # only the use-by is overridden, never a hold
+
+
+def test_defrost_and_portion_in_one_save_for_a_butcher_with_the_refrozen_flag(client, login, db, clock):
+    from sqlalchemy import select
+    from app.models import AuditLog, Lot
+    m, sup, cook, lot, child = setup(client, login, db)
+    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="DP1", temp_c=-19, qty=10, unit="kg", expiry_on="2026-12-30").json()
+    url = f"{LOTS}/{frozen['id']}/defrost-and-portion"
+    clock.advance(days=5)
+    started = (timeutil.utc_now() - timedelta(days=4)).isoformat() + "Z"
+    ended = (timeutil.utc_now() - timedelta(minutes=5)).isoformat() + "Z"
+    thaw = {"temp_c": -20, "qty": 4, "started_at": started, "finished_at": ended, "core_temp_c": 3, "back_dated_reason": "forgot"}
+    split = {"parts": [part(condition="frozen", size=200, unit="g", count=20)]}
+    assert client.post(url, headers=sup, json={"thaw": thaw, "split": split}).status_code == 403                           # receiving alone is not enough
+    assert client.post(url, headers=cook, json={"thaw": {k: v for k, v in thaw.items() if k != "finished_at"}, "split": split}).status_code == 422      # the time out is needed
+    kept = client.post(url, headers=cook, json={"thaw": thaw, "split": {"parts": [part(condition="thawed", size=200, unit="g", count=20)]}})
+    assert kept.status_code == 409 and "frozen again" in kept.json()["detail"]                                            # past its defrosted use-by: only to be frozen again
+    assert db.scalar(select(Lot).where(Lot.id == frozen["id"])).condition == "frozen"                                      # nothing was saved: the defrost was rolled back too
+    done = client.post(url, headers=cook, json={"thaw": thaw, "split": split})
+    assert done.status_code == 201, done.text
+    got = done.json()
+    assert got["defrosted"]["condition"] == "thawed" and len(got["lots"]) == 1 and got["lots"][0]["condition"] == "frozen" and got["lots"][0]["refrozen"] is True
+    assert got["lots"][0]["past_use_by"] is False and any("had passed" in w for w in got["warnings"])
+    page = client.get(f"{LOTS}/{got['lots'][0]['id']}", headers=m).json()
+    assert any("after the defrosted use-by" in e["detail"] for e in page["timeline"])
+    assert any(a.action == "lot.split" and a.after and a.after.get("refrozen_after_defrosted_use_by") for a in db.scalars(select(AuditLog)))
+    assert "REFROZEN" in client.get(f"{LOTS}/labels?ids={got['lots'][0]['id']}&fmt=html", headers=m).text
 
 
 def test_freezing_again_keeps_the_same_quantity_and_packs(client, login, db, clock):

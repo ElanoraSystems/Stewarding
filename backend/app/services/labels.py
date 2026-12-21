@@ -74,6 +74,7 @@ def _boxed_layout(info: dict) -> list[dict]:
     add(_clip(info.get("detail") or "", font(False), 7.2, BOX_COL_W), 7.2)
     y += 0.6
     add(_clip((info.get("pack") or "").upper(), font(True), 8.5, BOX_COL_W), 8.5, True)
+    add(_clip((info.get("warning") or "").upper(), font(True), 8.5, BOX_COL_W), 8.5, True)
     for line in _fit(info.get("condition") or "", font(False), 6.8, BOX_COL_W * mm, 2):
         add(line, 6.8)
     add(_clip(f"Origin: {info['origin']}" if info.get("origin") else "", font(False), 6.8, BOX_COL_W), 6.8)
