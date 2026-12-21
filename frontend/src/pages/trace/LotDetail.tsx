@@ -165,7 +165,7 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
           <LotHistory lot={lot} family={data.family} items={data.timeline} onOpen={onOpen} />
         </div>
       )}
-      {thawing && lot && data.defrost && (thawing === 'start' ? <ThawModal lot={lot} limits={data.defrost.limits} left={data.balance?.left} unit={data.balance?.unit} onClose={() => setThawing(null)} onDone={() => { reload(); onChanged() }} /> : <DefrostDoneModal lot={lot} limits={data.defrost.limits} onClose={() => setThawing(null)} onDone={() => { reload(); onChanged() }} />)}
+      {thawing && lot && data.defrost && (thawing === 'start' ? <ThawModal lot={lot} limits={data.defrost.limits} left={data.balance?.left} unit={data.balance?.unit} onClose={() => setThawing(null)} onDone={() => { reload(); onChanged() }} onPortion={can('lot.split') ? (d) => navigate(`/traceability?tab=split&lot=${encodeURIComponent(d.code)}&lot_id=${d.id}`) : undefined} /> : <DefrostDoneModal lot={lot} limits={data.defrost.limits} onClose={() => setThawing(null)} onDone={() => { reload(); onChanged() }} />)}
       {erasing && lot && <EraseLotModal lot={lot} portions={data?.forward.length ?? 0} checks={new Set((data?.uses_forward ?? []).map((u) => u.reading_id)).size} onClose={() => setErasing(false)} />}
       {usingSome && lot && <UsedSomeModal lot={lot} onClose={() => setUsingSome(false)} onDone={() => { reload(); onChanged() }} />}
       {issuing && lot && <IssueModal lot={lot} left={data?.balance?.left} unit={data?.balance?.unit} onClose={() => setIssuing(false)} onDone={() => { reload(); onChanged() }} />}
