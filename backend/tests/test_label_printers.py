@@ -251,3 +251,24 @@ def test_the_manual_label_uses_the_vacuum_rule_and_warns_not_to_refreeze_chilled
     html = lambda extra: client.get(f"/api/lots/custom-labels?item=Burger&fmt=html{extra}", headers=sup).text
     assert "DO NOT REFREEZE" in html("&chilled=true")
     assert "DO NOT REFREEZE" not in html("")
+
+
+def test_a_frozen_lot_label_has_a_blank_date_gun_area_and_no_thick_use_by_box(client, login, db, clock):
+    from app.services import labels
+    from .test_traceability import butcher, food, receive, rule
+    m, sup = login(MGR), login(SUP)
+    item = food(client, m)
+    rule(client, m)
+    frozen = receive(client, sup, db, item, condition="frozen", temp_c=-19, qty=4, unit="kg", expiry_on="2026-12-30").json()
+    chilled = receive(client, sup, db, item, supplier_lot="CH1", condition="chilled_raw", temp_c=3, qty=4, unit="kg", expiry_on="2026-03-10").json()
+    page = lambda lot, fmt: client.get(f"/api/lots/labels?ids={lot['id']}&fmt={fmt}", headers=sup)
+    html, zpl = page(frozen, "html").text, page(frozen, "zpl").text
+    assert 'class="datebox"' in html and "AFTER DEFROSTING" in html and "boxed" in html
+    assert "AFTER DEFROSTING" in zpl and "USE BY" in zpl and f"^GB{round(69 * 203 / 25.4)}," not in zpl          # dotted dashes, not one full-width box
+    assert page(frozen, "pdf").content.startswith(b"%PDF")
+    plain = page(chilled, "html").text
+    assert "datebox" not in plain.split("</style>")[1] and "AFTER DEFROSTING" not in plain                      # only frozen labels carry it
+    assert "AFTER DEFROSTING" not in page(chilled, "zpl").text
+    info = {"code": "X-1", "item": "Beef", "condition": "Frozen", "pack": "Pack 1 of 2", "use_by": "1 Jan 2030 10:00", "link": "https://x/l/X-1", "date_box": True}
+    assert labels.labels_pdf([info]).startswith(b"%PDF") and "portrait" not in labels.labels_html([info])
+    assert "AFTER DEFROSTING" not in labels.labels_html([info], layout="portrait")                             # the portrait label is unchanged
