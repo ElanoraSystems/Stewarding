@@ -44,6 +44,8 @@ def _facts(info: dict) -> list[str]:
 BOX_W, BOX_H, BOX_X, BOX_Y = 25.0, 16.0, 3.0, 21.0  # mm from the top left
 BOX_QR = 17.0
 BOX_COL, BOX_COL_W = 31.0, 41.0
+TICK = 2.0  # mm: the short corner marks at the foot of the sticker area
+BAND_TOP, BAND_BOTTOM = 37.8, 43.4  # the use-by line sits between two dotted lines instead of inside a thick outline, which spares the thermal head
 
 
 def _clip(text: str, font: str, size: float, width_mm: float) -> str:
@@ -85,7 +87,8 @@ def _boxed_layout(info: dict) -> list[dict]:
 
 def _box_captions() -> list[dict]:
     """Two small captions inside the date-gun box, a hint of the two lines the gun prints; the sticker covers them."""
-    return [{"text": "DEFROSTED", "size": 5, "bold": False, "x": BOX_X + 1.5, "base": BOX_Y + 5.2}, {"text": "USE BY", "size": 5, "bold": False, "x": BOX_X + 1.5, "base": BOX_Y + 12.2}]
+    return [{"text": "AFTER DEFROSTING", "size": 5.5, "bold": True, "x": BOX_X + 1.5, "base": BOX_Y + 3.4}, {"text": "DEFROSTED", "size": 5, "bold": False, "x": BOX_X + 1.5, "base": BOX_Y + 7.6},
+            {"text": "USE BY", "size": 5, "bold": False, "x": BOX_X + 1.5, "base": BOX_Y + 12.6}]
 
 
 def labels_pdf(labels: list[dict], flip: bool = False) -> bytes:
@@ -107,8 +110,12 @@ def labels_pdf(labels: list[dict], flip: bool = False) -> bytes:
         if boxed:
             page.setLineWidth(0.25 * mm)
             page.setDash(1.2 * mm, 1.2 * mm)
-            page.rect(BOX_X * mm, LABEL[1] - (BOX_Y + BOX_H) * mm, BOX_W * mm, BOX_H * mm, stroke=1, fill=0)
+            page.line(BOX_X * mm, LABEL[1] - BOX_Y * mm, (BOX_X + BOX_W) * mm, LABEL[1] - BOX_Y * mm)
             page.setDash()
+            foot = LABEL[1] - (BOX_Y + BOX_H) * mm
+            for x, dx in ((BOX_X * mm, 1), ((BOX_X + BOX_W) * mm, -1)):
+                page.line(x, foot, x + dx * TICK * mm, foot)
+                page.line(x, foot, x, foot + TICK * mm)
             for line in [*_boxed_layout(info), *_box_captions()]:
                 page.setFont("Helvetica-Bold" if line["bold"] else "Helvetica", line["size"])
                 page.drawString(line["x"] * mm, LABEL[1] - line["base"] * mm, line["text"])
@@ -144,8 +151,14 @@ def labels_pdf(labels: list[dict], flip: bool = False) -> bytes:
 
         band_y, band_h = 6.6 * mm, 5.6 * mm
         page.setLineWidth(0.35 * mm)
+        if boxed:
+            page.setDash(1.2 * mm, 1.2 * mm)
+            for top in (BAND_TOP, BAND_BOTTOM):
+                page.line(side, LABEL[1] - top * mm, LABEL[0] - side, LABEL[1] - top * mm)
+            page.setDash()
         if not custom or info.get("use_by"):
-            page.rect(side, band_y, LABEL[0] - 2 * side, band_h, stroke=1, fill=0)  # an outline, not a solid block: kinder to a thermal print head
+            if not boxed:
+                page.rect(side, band_y, LABEL[0] - 2 * side, band_h, stroke=1, fill=0)  # an outline, not a solid block: kinder to a thermal print head
             page.setFont("Helvetica-Bold", 12)
             page.drawCentredString(LABEL[0] / 2, band_y + 1.6 * mm, f"USE BY {info['use_by']}" if info.get("use_by") else "NO USE-BY SET")
         page.setFillColor(colors.black)
@@ -182,9 +195,14 @@ html, body { margin: 0; padding: 0; background: #fff; font-family: Helvetica, Ar
 .band { left: 3mm; top: 37.8mm; width: 69mm; height: 5.6mm; border: 0.35mm solid #000; color: #000; font-size: 12pt; font-weight: bold; text-align: center; line-height: 4.9mm }
 .code { left: 3mm; top: 43.6mm; width: 69mm; font-size: 12.5pt; font-weight: bold; text-align: center }
 .boxed .qr { width: 17mm; height: 17mm }
-.boxed .datebox { left: 3mm; top: 21mm; width: 25mm; height: 16mm; border: 0.3mm dashed #000 }
-.boxed .t { left: 31mm; width: 41mm; line-height: 1; white-space: nowrap; overflow: hidden }
+.boxed .datebox { left: 3mm; top: 21mm; width: 25mm; height: 16mm; border-top: 0.3mm dashed #000 }
+.boxed .datebox::before, .boxed .datebox::after { content: ""; position: absolute; bottom: 0; width: 2mm; height: 2mm; border-bottom: 0.3mm solid #000 }
+.boxed .datebox::before { left: 0; border-left: 0.3mm solid #000 }
+.boxed .datebox::after { right: 0; border-right: 0.3mm solid #000 }
+.boxed .band { border: 0; border-top: 0.3mm dashed #000; border-bottom: 0.3mm dashed #000; height: 5.6mm; line-height: 4.9mm }
+.boxed .t { left: 31mm; width: 41mm; line-height: 1.2; white-space: nowrap }
 .boxed .t.cap { left: 4.5mm; width: 22mm }
+.boxed .code { top: 44.2mm }
 .custom .item, .custom .detail, .custom .side { left: 3mm; width: 69mm }
 .custom .item { max-height: 8.3mm }
 @media screen { body { background: #e5e7eb; padding: 12px } .label { margin: 0 0 12px; box-shadow: 0 1px 4px rgba(0,0,0,.3) } }
@@ -276,21 +294,22 @@ def _boxed_zpl(info: dict, dot: float, width: int, height: int, flip: bool) -> l
     out = ["^XA", "^POI" if flip else "^PON", f"^PW{width}", f"^LL{height}", "^LH0,0", "^CI28",
            f"^FO{side},{side}^BQN,2,{magnification}^FDMA,{_zpl_text(info.get('link') or info['code'])}^FS"]
     x0, y0, w, h, thick = round(BOX_X * dot), round(BOX_Y * dot), round(BOX_W * dot), round(BOX_H * dot), max(1, round(0.3 * dot))
-    dash, step = round(1.2 * dot), round(2.4 * dot)
-    for k in range(0, w, step):  # a dotted outline, drawn as short dashes
-        n = min(dash, w - k)
-        out += [f"^FO{x0 + k},{y0}^GB{n},{thick},{thick}^FS", f"^FO{x0 + k},{y0 + h - thick}^GB{n},{thick},{thick}^FS"]
-    for k in range(0, h, step):
-        n = min(dash, h - k)
-        out += [f"^FO{x0},{y0 + k}^GB{thick},{n},{thick}^FS", f"^FO{x0 + w - thick},{y0 + k}^GB{thick},{n},{thick}^FS"]
+    dash, step, tick = round(1.2 * dot), round(2.4 * dot), round(TICK * dot)
+
+    def dotted(x: int, y: int, length: int) -> list[str]:  # a dotted line, drawn as short dashes
+        return [f"^FO{x + k},{y}^GB{min(dash, length - k)},{thick},{thick}^FS" for k in range(0, length, step)]
+
+    out += dotted(x0, y0, w)  # the sticker area: a dotted top line and two short marks at its lower corners
+    out += [f"^FO{x0},{y0 + h - thick}^GB{tick},{thick},{thick}^FS", f"^FO{x0},{y0 + h - tick}^GB{thick},{tick},{thick}^FS",
+            f"^FO{x0 + w - tick},{y0 + h - thick}^GB{tick},{thick},{thick}^FS", f"^FO{x0 + w - thick},{y0 + h - tick}^GB{thick},{tick},{thick}^FS"]
+    out += dotted(side, round(BAND_TOP * dot), full) + dotted(side, round(BAND_BOTTOM * dot), full)
     for line in [*_boxed_layout(info), *_box_captions()]:
         size = round(line["size"] * 0.3528 * dot)
         wide = round((BOX_W - 3 if line["x"] == BOX_X + 1.5 else BOX_COL_W) * dot)
         out.append(f"^FO{round(line['x'] * dot)},{round((line['base'] - line['size'] * 0.3528 * 0.8) * dot)}^A0N,{size},{size}^FB{wide},1,0,L^FD{_zpl_text(line['text'])}^FS")
-    out += [f"^FO{side},{round(37.8 * dot)}^GB{full},{round(5.6 * dot)},{max(1, round(0.35 * dot))}^FS",
-            f"^FO{side},{round(38.9 * dot)}^A0N,{round(3.6 * dot)},{round(3.6 * dot)}^FB{full},1,0,C^FD"
+    out += [f"^FO{side},{round(38.9 * dot)}^A0N,{round(3.6 * dot)},{round(3.6 * dot)}^FB{full},1,0,C^FD"
             f"{_zpl_text('USE BY ' + info['use_by'] if info.get('use_by') else 'NO USE-BY SET')}^FS",
-            f"^FO{side},{round(43.6 * dot)}^A0N,{round(4.2 * dot)},{round(4.2 * dot)}^FB{full},1,0,C^FD{_zpl_text(info['code'])}^FS", "^XZ"]
+            f"^FO{side},{round(44.2 * dot)}^A0N,{round(4.2 * dot)},{round(4.2 * dot)}^FB{full},1,0,C^FD{_zpl_text(info['code'])}^FS", "^XZ"]
     return out
 
 
