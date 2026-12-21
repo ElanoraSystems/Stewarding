@@ -1075,7 +1075,7 @@ def use_by_preview(lot_id: int, condition: Literal["chilled_raw", "vacuum_chille
     parent = _get(db, user, lot_id)
     now = timeutil.utc_now()
     tz = db.get(Location, parent.location_id).timezone
-    freezing = condition == "frozen" and parent.condition in ("chilled_raw", "vacuum_chilled")
+    freezing = condition == "frozen" and parent.condition in ("chilled_raw", "vacuum_chilled", "thawed")  # frozen in-house, also after defrosting: the frozen shelf life counts from now
     try:
         use_by = use_by_for(db, parent.food_group, condition, now, None if freezing else parent.expiry_on, tz, rule_required=True, vacuum=vacuum_packed and condition == "frozen", marinated=marinated)
     except LotError as exc:
@@ -1111,7 +1111,7 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
         if part.condition == "thawed" and parent.condition != "thawed":
             raise HTTPException(status.HTTP_409_CONFLICT, "Defrost the lot first, then portion it")
         # chilled food frozen in-house starts again on the in-house frozen shelf life: the supplier's chilled date no longer limits it 
-        freezing = part.condition == "frozen" and parent.condition in ("chilled_raw", "vacuum_chilled")
+        freezing = part.condition == "frozen" and parent.condition in ("chilled_raw", "vacuum_chilled", "thawed")
         try:
             use_by = use_by_for(db, parent.food_group, part.condition, now, None if freezing else parent.expiry_on, tz, rule_required=True, vacuum=part.vacuum_packed, marinated=part.marinated)
         except LotError as exc:
@@ -1226,7 +1226,7 @@ def make_mix(body: MixIn, user: User = Depends(require("lot.split")), db: Sessio
         raise HTTPException(status.HTTP_409_CONFLICT, "Only a mix that has defrosted lots in it can be defrosted. Defrost those lots first")
     tz = db.get(Location, first.location_id).timezone
     manager = "lot.manage" in permissions_of(user)
-    freezing = body.condition == "frozen" and not thawed  # chilled food frozen in-house starts on the in-house frozen shelf life
+    freezing = body.condition == "frozen"  # food frozen in-house, defrosted or not, starts on the in-house frozen shelf life
     expiry = min((x.expiry_on for x, _ in sources if x.expiry_on), default=None)
     try:
         use_by = use_by_for(db, item.food_group, body.condition, now, None if freezing else expiry, tz, rule_required=True, vacuum=body.vacuum_packed, marinated=body.marinated)
@@ -1786,7 +1786,7 @@ class RefreezeIn(BaseModel):
 
 @router.post("/{lot_id}/refreeze")
 def refreeze_lot(lot_id: int, body: RefreezeIn, user: User = Depends(any_of("lot.manage", "lot.split")), db: Session = Depends(get_db)):
-    """A defrosted lot is frozen again: it keeps its code and history, is flagged as possibly refrozen (the label says so) and never gets a later use-by than it had while defrosted.
+    """A defrosted lot is frozen again: it keeps its code and history, is flagged as possibly refrozen (the label says so) and gets the in-house frozen shelf life counted from now.
     A manager or a butcher may do it; the reason and who did it are kept on the lot and in the audit log."""
     lot = _get(db, user, lot_id)
     now, reason = timeutil.utc_now(), _clean(body.reason)
@@ -1797,11 +1797,9 @@ def refreeze_lot(lot_id: int, body: RefreezeIn, user: User = Depends(any_of("lot
         raise HTTPException(status.HTTP_409_CONFLICT, f"{blocked}, so it cannot be frozen again")
     tz = db.get(Location, lot.location_id).timezone
     try:
-        use_by = use_by_for(db, lot.food_group, "frozen", now, lot.expiry_on, tz, rule_required=True, vacuum=body.vacuum_packed, marinated=bool(lot.marinated))
+        use_by = use_by_for(db, lot.food_group, "frozen", now, None, tz, rule_required=True, vacuum=body.vacuum_packed, marinated=bool(lot.marinated))
     except LotError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
-    if lot.use_by and (use_by is None or lot.use_by < use_by):  # freezing again does not add life: never later than it had while defrosted
-        use_by = lot.use_by
     if use_by is not None and use_by <= now:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The lot would already be past its use-by date")
     was = lot.use_by

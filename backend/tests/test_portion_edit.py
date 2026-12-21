@@ -1,5 +1,6 @@
 import pytest
-from datetime import timedelta
+from app import timeutil
+from datetime import datetime, timedelta
 from .helpers import MGR, SUP
 from .test_traceability import LOTS, butcher, food, part, receive, rule
 
@@ -186,6 +187,8 @@ def test_a_portion_frozen_again_after_defrosting_is_flagged_as_possible_refreezi
     client.post(f"{LOTS}/{frozen['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3})
     again = client.post(f"{LOTS}/{frozen['id']}/split", headers=cook, json={"parts": [part(condition="frozen", size=200, unit="g", count=2)]}).json()["lots"][0]
     assert again["refrozen"] is True and frozen["refrozen"] is False
+    expected = timeutil.utc_now() + timedelta(hours=2000)                                                   # the frozen shelf life (2000 h here) counts from now, not the 24 h defrosted one
+    assert abs(datetime.fromisoformat(again["use_by"].rstrip("Z")) - expected.replace(tzinfo=None)) < timedelta(minutes=2)
     assert any("possible refreezing" in e["detail"] for e in client.get(f"{LOTS}/{again['id']}", headers=m).json()["timeline"])
     chilled = receive(client, sup, db, lot["food_item_id"], condition="chilled_raw", supplier_lot="RF2", temp_c=3, expiry_on="2026-03-10").json()
     fresh = client.post(f"{LOTS}/{chilled['id']}/split", headers=cook, json={"temp_c": 3, "parts": [part(condition="frozen", size=200, unit="g", count=1)]}).json()["lots"][0]
@@ -793,7 +796,7 @@ def test_a_butcher_or_manager_freezes_a_defrosted_lot_again_and_the_label_says_p
     assert done.status_code == 200, done.text
     got = done.json()
     assert got["condition"] == "frozen" and got["refrozen"] is True and got["code"] == whole["code"]
-    assert got["use_by"] <= thawed["use_by"]                                                     # freezing again adds no life
+    assert got["use_by"] > thawed["use_by"]                                                      # frozen again: the in-house frozen shelf life counts from now, not the short defrosted one
     page = client.get(f"{LOTS}/{whole['id']}", headers=m).json()
     assert any(e["kind"] == "refreeze" and "Plans changed" in e["detail"] for e in page["events"]) and page["refreeze_blocked"] == "Not defrosted"
     assert db.scalars(select(AuditLog).where(AuditLog.action == "lot.refreeze")).first() is not None
