@@ -109,6 +109,21 @@ describe('defrosting', () => {
     expect(mocks.api).toHaveBeenCalledWith('/lots/5/thaw', { method: 'POST', body: expect.objectContaining({ temp_c: -20, core_temp_c: 3, started_at: expect.any(String), finished_at: expect.any(String) }) })
   })
 
+  it('offers a reason picked from a list for a back-dated entry, already chosen, and sends it', async () => {
+    const user = userEvent.setup()
+    render(<ThawModal lot={lot} limits={limits} onClose={() => {}} onDone={() => {}} />)
+    expect(screen.queryByLabelText(/Reason for a back-dated entry/)).toBeNull()
+    await user.type(screen.getByLabelText(/Temperature going in/), '-20')
+    await user.selectOptions(screen.getByLabelText('Method of defrosting'), 'chiller')
+    fireEvent.change(screen.getByLabelText('Time in (date and time)'), { target: { value: '2026-03-02T08:00' } })
+    const reason = screen.getByLabelText(/Reason for a back-dated entry/) as HTMLSelectElement
+    expect(reason.tagName).toBe('SELECT')
+    expect(reason.value).toBe('forgot')
+    await user.selectOptions(reason, 'busy')
+    await user.click(screen.getByRole('button', { name: 'Start defrosting' }))
+    expect(mocks.api).toHaveBeenCalledWith('/lots/5/thaw', { method: 'POST', body: expect.objectContaining({ started_at: expect.any(String), back_dated_reason: 'busy' }) })
+  })
+
   it('records fully defrosted with the core temperature and warns when too warm', async () => {
     const user = userEvent.setup()
     render(<DefrostDoneModal lot={{ ...lot, condition: 'thawed' }} limits={limits} onClose={() => {}} onDone={() => {}} />)

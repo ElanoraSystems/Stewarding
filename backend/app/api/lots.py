@@ -1332,6 +1332,9 @@ def defrost_method_text(method: str | None, other: str | None) -> str | None:
     return DEFROST_METHODS[method]
 
 
+BACK_DATED_REASONS = {"forgot": "Forgot to record it on the day", "busy": "Recorded late after a busy shift", "system_down": "The app or tablet was not available", "paper_record": "Entered from a paper record"}
+
+
 class ThawIn(BaseModel):
     method: Literal["chiller", "cold_water", "microwave", "other"] | None = None  # how it is defrosted
     method_other: str | None = Field(default=None, max_length=30)
@@ -1341,6 +1344,7 @@ class ThawIn(BaseModel):
     started_at: datetime | None = None  # when defrosting started, if earlier than now (entered late)
     finished_at: datetime | None = None  # optional: when it finished, if it already has
     core_temp_c: Decimal | None = Field(default=None, ge=-60, le=80)  # core temperature at the finish; needed with finished_at
+    back_dated_reason: Literal["forgot", "busy", "system_down", "paper_record"] | None = None  # a defrost that already ran past its use-by is recorded only with a reason, chosen from the list
 
     @model_validator(mode="after")
     def _finish_needs_a_temperature(self):
@@ -1454,8 +1458,12 @@ def thaw_lot(lot_id: int, body: ThawIn, user: User = Depends(require("lot.split"
         use_by = use_by_for(db, lot.food_group, "thawed", at, lot.expiry_on, tz, rule_required=True)
     except LotError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    back_dated = ""
     if use_by is not None and use_by <= now:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Counting from that time the defrosted lot would already be past its use-by date")
+        if body.back_dated_reason is None:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Defrosting started {timeutil.local_text(at, tz)}, so its defrosted use-by was {timeutil.local_text(use_by, tz)}, which has passed. "
+                                "If it really happened, record it as a back-dated entry and choose why it is late; the lot is then kept only as a record, past its use-by")
+        back_dated = BACK_DATED_REASONS[body.back_dated_reason]
     limits = defrost_limits(db, lot.location_id)
     warnings = []
     temp = float(body.temp_c)
@@ -1498,8 +1506,10 @@ def thaw_lot(lot_id: int, body: ThawIn, user: User = Depends(require("lot.split"
         db.add(LotLink(parent_id=lot.id, child_id=child.id))
         db.add(LotEvent(lot_id=lot.id, kind="split", detail=f"Defrosted {amount:g} {unit} as {child.code}; the rest of {lot.code} stays frozen"[:300], user_id=user.id, at=now))
         detail = f"Defrosting started at {temp:g} C{f', {method}' if method else ''} ({amount:g} {unit}{split_text} taken from {lot.code}); use by {timeutil.local_text(use_by, tz)}" + (f". Warning: {warnings[0]}" if warnings else "")
+        if back_dated:
+            detail = f"Back-dated record, already past its use-by: {back_dated}. " + detail
         db.add(LotEvent(lot_id=child.id, kind="thaw", detail=detail[:300], user_id=user.id, at=at))
-        audit(db, user, "lot.thaw", "lot", lot.id, None, {"child": child.code, "qty": float(amount), "unit": unit, "use_by": iso(use_by), "temp_c": temp, "warnings": warnings})
+        audit(db, user, "lot.thaw", "lot", lot.id, None, {"child": child.code, "qty": float(amount), "unit": unit, "use_by": iso(use_by), "temp_c": temp, "warnings": warnings, **({"back_dated_reason": back_dated} if back_dated else {})})
         log = _log_defrost(db, user, child, "start", body.temp_c, f"Defrosted from the lot: {amount:g} {unit} of {lot.code}" + (f". Method: {method}" if method else ""), at=at if at != now else None)
         fin = _finish(db, user, child, True, body.core_temp_c, fin_at, now) if fin_at else None
         db.commit()
@@ -1508,8 +1518,10 @@ def thaw_lot(lot_id: int, body: ThawIn, user: User = Depends(require("lot.split"
     was_thawed = (lot.thawed_at, lot.thawed_by, lot.defrost_method)  # kept so an undo of this round can put the earlier round back
     lot.condition, lot.thawed_at, lot.thawed_by, lot.use_by, lot.defrost_method = "thawed", at, user.id, use_by, method
     detail = f"Defrosting started at {temp:g} C{f', {method}' if method else ''}; use by {timeutil.local_text(use_by, tz)}" + (f". Warning: {warnings[0]}" if warnings else "")
+    if back_dated:
+        detail = f"Back-dated record, already past its use-by: {back_dated}. " + detail
     db.add(LotEvent(lot_id=lot.id, kind="thaw", detail=detail[:300], user_id=user.id, at=at))
-    audit(db, user, "lot.thaw", "lot", lot.id, {"use_by": iso(was), "pack_count": was_packs[0], "pack_description": was_packs[1], "thawed_at": iso(was_thawed[0]), "thawed_by": was_thawed[1], "defrost_method": was_thawed[2]}, {"use_by": iso(use_by), "temp_c": temp, "warnings": warnings})
+    audit(db, user, "lot.thaw", "lot", lot.id, {"use_by": iso(was), "pack_count": was_packs[0], "pack_description": was_packs[1], "thawed_at": iso(was_thawed[0]), "thawed_by": was_thawed[1], "defrost_method": was_thawed[2]}, {"use_by": iso(use_by), "temp_c": temp, "warnings": warnings, **({"back_dated_reason": back_dated} if back_dated else {})})
     log = _log_defrost(db, user, lot, "start", body.temp_c, "Defrosted from the lot" + (f". Method: {method}" if method else ""), at=at if at != now else None)
     fin = _finish(db, user, lot, True, body.core_temp_c, fin_at, now) if fin_at else None
     db.commit()

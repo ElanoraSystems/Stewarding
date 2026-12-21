@@ -970,3 +970,22 @@ def test_a_manager_can_lock_received_deliveries_for_butchers(client, login, db, 
     assert client.put(f"{LOTS}/{fresh['id']}", headers=m, json={**body, "reason": "Manager fix"}).status_code == 200
     client.put("/api/settings", json={"values": {"lots.lock_delivery_for_butchers": 0}}, headers=m)
     assert client.put(f"{LOTS}/{fresh['id']}", headers=both, json={**body, "reason": "Unlocked again"}).status_code == 200
+
+
+def test_a_back_dated_defrost_past_its_use_by_is_saved_only_as_a_record_with_a_reason(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="BD1", temp_c=-19, qty=10, unit="kg", expiry_on="2026-12-30").json()
+    clock.advance(hours=24 * 6)                                                                           # it sat in the freezer; the defrost it forgot to record started 4 days ago
+    long_ago = (timeutil.utc_now() - timedelta(days=4)).isoformat() + "Z"
+    body = {"temp_c": -20, "qty": 4, "started_at": long_ago}
+    refused = client.post(f"{LOTS}/{frozen['id']}/thaw", headers=cook, json=body)
+    assert refused.status_code == 400 and "back-dated entry" in refused.json()["detail"] and "use-by was" in refused.json()["detail"]
+    assert client.post(f"{LOTS}/{frozen['id']}/thaw", headers=cook, json={**body, "back_dated_reason": "typed text"}).status_code == 422
+    assert client.post(f"{LOTS}/{frozen['id']}/thaw", headers=sup, json={**body, "back_dated_reason": "forgot"}).status_code == 403      # receiving alone is not enough
+    done = client.post(f"{LOTS}/{frozen['id']}/thaw", headers=cook, json={**body, "back_dated_reason": "forgot"})
+    assert done.status_code == 200, done.text
+    got = done.json()
+    assert got["condition"] == "thawed" and got["past_use_by"] is True
+    assert client.post(f"{LOTS}/{got['id']}/split", headers=cook, json={"parts": [part(condition="thawed")]}).status_code == 409   # a record only: past its use-by
+    timeline = client.get(f"{LOTS}/{got['id']}", headers=m).json()["timeline"]
+    assert any("Back-dated record" in e["detail"] and "Forgot to record it on the day" in e["detail"] for e in timeline)

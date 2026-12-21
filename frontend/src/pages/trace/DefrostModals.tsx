@@ -26,6 +26,7 @@ interface Props {
 }
 
 /** Starting to defrost a frozen lot: the temperature going in, as the defrosting log's time in. */
+export const BACK_DATED_REASONS = [['forgot', 'Forgot to record it on the day'], ['busy', 'Recorded late after a busy shift'], ['system_down', 'The app or tablet was not available'], ['paper_record', 'Entered from a paper record']] as const
 export const DEFROST_METHODS = [['chiller', 'In the chiller (0 to 4 C)'], ['cold_water', 'Under cold running water'], ['microwave', 'Microwave'], ['other', 'Other (type it)']] as const
 
 export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & { left?: number | null; unit?: string | null }) {
@@ -34,6 +35,7 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
   const [temp, setTemp] = useState('')
   const [startedAt, setStartedAt] = useState('')  // empty is now; the field shows the time of opening and is sent only if it was changed
   const [changed, setChanged] = useState(false)
+  const [backReason, setBackReason] = useState('forgot')  // a back-dated defrost that already ran past its use-by is recorded only with a reason
   const [finishedAt, setFinishedAt] = useState('')
   const [core, setCore] = useState('')
   const [method, setMethod] = useState('')  // how it is defrosted, chosen every time
@@ -63,7 +65,7 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
     let note = ''
     let made: { id: number; code: string; packs: number } = { id: lot.id, code: lot.code, packs: 0 }
     const ok = await run(async () => {
-      const got = (await api<{ id: number; code: string; packs?: number; monitoring?: { note: string } | null }>(`/lots/${lot.id}/thaw`, { method: 'POST', body: { temp_c: value, method, ...(method === 'other' ? { method_other: methodOther.trim() } : {}), ...(packsMode ? (partial ? { packs: nPacks } : {}) : { ...(partial || split > 1 ? { qty: partial ? qty : left } : {}), ...(split > 1 ? { packs: split } : {}) }), ...(startedAt && changed ? { started_at: new Date(startedAt).toISOString() } : {}), ...(finishedAt ? { finished_at: new Date(finishedAt).toISOString(), core_temp_c: Number(core) } : {}) } }))
+      const got = (await api<{ id: number; code: string; packs?: number; monitoring?: { note: string } | null }>(`/lots/${lot.id}/thaw`, { method: 'POST', body: { temp_c: value, method, ...(method === 'other' ? { method_other: methodOther.trim() } : {}), ...(packsMode ? (partial ? { packs: nPacks } : {}) : { ...(partial || split > 1 ? { qty: partial ? qty : left } : {}), ...(split > 1 ? { packs: split } : {}) }), ...(startedAt && changed ? { started_at: new Date(startedAt).toISOString(), back_dated_reason: backReason } : {}), ...(finishedAt ? { finished_at: new Date(finishedAt).toISOString(), core_temp_c: Number(core) } : {}) } }))
       note = got?.monitoring?.note ?? ''
       const whole = !partial && measured && left! < (lot.qty ?? 0) - 1e-9  // some of it went earlier: the pack numbers would not match
       if (got?.id) made = { id: got.id, code: got.code, packs: whole ? 0 : (got.packs ?? 0) > 1 ? got.packs! : 0 }
@@ -128,6 +130,14 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
         </Field>
         {method === 'other' && <Field label="Describe the method"><Input maxLength={30} value={methodOther} onChange={(e) => setMethodOther(e.target.value)} required /></Field>}
         <Field label="Time in (date and time)"><DateInput withTime value={startedAt || nowLocal} max={nowLocal} onChange={(v) => { setStartedAt(v); setChanged(true) }} /></Field>
+        {changed && (
+          <Field label="Reason for a back-dated entry (needed if it is already past its use-by)">
+            <Select value={backReason} onChange={(e) => setBackReason(e.target.value)}>
+              {BACK_DATED_REASONS.map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+            </Select>
+            <p className="mt-1 text-xs text-ink-muted">If the defrosted use-by from this time in has already passed, the lot is saved only as a record, past its use-by. It cannot be portioned or issued.</p>
+          </Field>
+        )}
         <Field label="Time out (optional, only if it has already finished)"><DateInput withTime max={nowLocal} value={finishedAt} onChange={setFinishedAt} /></Field>
         {finishedAt && <Field label="Core temperature at the time out (C)"><SignedNumberInput value={core} onChange={setCore} required /></Field>}
       </form>
