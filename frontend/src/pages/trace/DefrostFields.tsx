@@ -30,7 +30,7 @@ export function DefrostFields({ value, onChange, limits }: { value: DefrostDraft
   return (
     <fieldset className="space-y-3 rounded-lg border border-border p-3">
       <legend className="px-1 text-sm font-semibold">Defrost it now, then portion it</legend>
-      <p className="text-sm text-ink-muted">Record the defrosting time in and time out here. It is saved together with the portions, or not at all.</p>
+      <p className="text-sm text-ink-muted">Record the defrosting time in and time out here. It is saved together with the portions, or not at all. The defrosted shelf life counts from the time out.</p>
       <Field label={`Temperature going in (C), frozen is ${limits.in_min} to ${limits.in_max}`}><SignedNumberInput value={value.temp} onChange={(temp) => set({ temp })} required /></Field>
       {outside && <p role="alert" className="text-sm text-danger">This is outside {limits.in_min} to {limits.in_max} C. It will be recorded with a warning.</p>}
       <Field label="Method of defrosting">

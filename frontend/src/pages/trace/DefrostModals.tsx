@@ -89,7 +89,7 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone, onPortion 
 
   return (
     <Modal open onClose={onClose} size="md" title={`Start defrosting ${lot.code}`}
-      description="Record the temperature as defrosting starts. The defrosted use-by counts from the time in. Portions frozen again afterwards are flagged as possibly refrozen."
+      description="Record the temperature as defrosting starts. The defrosted use-by counts from the time out, when it is fully defrosted (until then, from the time in). Portions frozen again afterwards are flagged as possibly refrozen."
       footer={<><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" form="thaw-form" disabled={temp === '' || !Number.isFinite(value) || badAmount || badSplit || method === '' || (method === 'other' && methodOther.trim() === '') || (finishedAt !== '' && (core === '' || !Number.isFinite(Number(core))))}>Start defrosting</Button></>}>
       <form id="thaw-form" onSubmit={save} className="space-y-3">
         {measured && packSize && packsLeft > 0 && (
@@ -135,7 +135,7 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone, onPortion 
             <Select value={backReason} onChange={(e) => setBackReason(e.target.value)}>
               {BACK_DATED_REASONS.map(([key, text]) => <option key={key} value={key}>{text}</option>)}
             </Select>
-            <p className="mt-1 text-xs text-ink-muted">If the defrosted use-by from this time in has already passed, the lot is saved only as a record, past its use-by. It cannot be portioned or issued.</p>
+            <p className="mt-1 text-xs text-ink-muted">If the defrosted use-by has already passed, the lot is saved only as a record, past its use-by. It cannot be portioned or issued.</p>
           </Field>
         )}
         <Field label="Time out (optional, only if it has already finished)"><DateInput withTime max={nowLocal} value={finishedAt} onChange={setFinishedAt} /></Field>

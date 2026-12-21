@@ -834,7 +834,7 @@ def test_defrost_and_portion_in_one_save_for_a_butcher_with_the_refrozen_flag(cl
     assert client.put("/api/settings", json={"values": {"defrost.max_hours": 0}}, headers=m).status_code == 200      # this one is about the refrozen flag, not the longest defrost
     clock.advance(days=5)
     started = (timeutil.utc_now() - timedelta(days=4)).isoformat() + "Z"
-    ended = (timeutil.utc_now() - timedelta(minutes=5)).isoformat() + "Z"
+    ended = (timeutil.utc_now() - timedelta(days=3)).isoformat() + "Z"                                        # finished 3 days ago: the 24 hour defrosted shelf life counted from here has passed too
     thaw = {"temp_c": -20, "qty": 4, "started_at": started, "finished_at": ended, "core_temp_c": 3, "back_dated_reason": "forgot"}
     split = {"parts": [part(condition="frozen", size=200, unit="g", count=20)]}
     assert client.post(url, headers=sup, json={"thaw": thaw, "split": split}).status_code == 403                           # receiving alone is not enough
@@ -1045,6 +1045,7 @@ def test_a_defrost_with_no_time_out_stops_at_the_longest_defrost_and_only_a_mana
     assert refused.status_code == 409 and "only a manager" in refused.json()["detail"]
     done = client.post(f"{LOTS}/{thawed['id']}/defrosted", headers=m, json={"fully_defrosted": True, "temp_c": 3})
     assert done.status_code == 200 and any("more than 10 hours" in w for w in done.json()["warnings"])
+    assert not any("counted from now" in e["detail"] for e in client.get(f"{LOTS}/{thawed['id']}", headers=m).json()["events"])      # a late time out gives no fresh shelf life
     # a time out entered together with the time in is also held to the limit for a butcher
     other = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="MX2", temp_c=-19, qty=10, unit="kg", expiry_on="2026-12-30").json()
     clock.advance(hours=13)
@@ -1053,3 +1054,21 @@ def test_a_defrost_with_no_time_out_stops_at_the_longest_defrost_and_only_a_mana
     assert client.post(f"{LOTS}/{other['id']}/thaw", headers=cook, json=body).status_code == 409
     assert client.put("/api/settings", json={"values": {"defrost.max_hours": 0}}, headers=m).status_code == 200
     assert client.post(f"{LOTS}/{other['id']}/thaw", headers=cook, json=body).status_code == 200      # 0 = no limit
+
+
+def test_the_defrosted_shelf_life_starts_when_defrosting_is_finished(client, login, db, clock):
+    from sqlalchemy import select
+    from app.models import AuditLog
+    m, sup, cook, lot, child = setup(client, login, db)
+    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="SL1", temp_c=-19, qty=10, unit="kg", expiry_on="2026-12-30").json()
+    started = client.post(f"{LOTS}/{frozen['id']}/thaw", headers=cook, json={"temp_c": -20}).json()
+    first = started["use_by"]                                                                       # while it defrosts: counted from the time in, so it never runs unlimited
+    clock.advance(hours=20)
+    done = client.post(f"{LOTS}/{frozen['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3})
+    assert done.status_code == 200
+    after = client.get(f"{LOTS}/{frozen['id']}", headers=m).json()
+    assert after["lot"]["use_by"] > first                                                             # now counted from the time out: 24 h from the finish, not from the start
+    assert any(e["kind"] == "defrosted" and "counted from now" in e["detail"] for e in after["events"])
+    assert any(a.action == "lot.defrosted" and a.after.get("use_by") for a in db.scalars(select(AuditLog)))
+    both = client.post(f"{LOTS}/{frozen['id']}/refreeze", headers=cook, json={"reason": "Not needed"})
+    assert both.status_code == 200
