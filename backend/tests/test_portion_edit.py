@@ -833,7 +833,7 @@ def test_defrost_and_portion_in_one_save_for_a_butcher_with_the_refrozen_flag(cl
     url = f"{LOTS}/{frozen['id']}/defrost-and-portion"
     clock.advance(days=5)
     started = (timeutil.utc_now() - timedelta(days=4)).isoformat() + "Z"
-    ended = (timeutil.utc_now() - timedelta(minutes=5)).isoformat() + "Z"
+    ended = (timeutil.utc_now() - timedelta(days=3)).isoformat() + "Z"                                        # finished 3 days ago: the 24 hour defrosted shelf life counted from here has passed too
     thaw = {"temp_c": -20, "qty": 4, "started_at": started, "finished_at": ended, "core_temp_c": 3, "back_dated_reason": "forgot"}
     split = {"parts": [part(condition="frozen", size=200, unit="g", count=20)]}
     assert client.post(url, headers=sup, json={"thaw": thaw, "split": split}).status_code == 403                           # receiving alone is not enough
@@ -1026,3 +1026,21 @@ def test_a_back_dated_defrost_past_its_use_by_is_saved_only_as_a_record_with_a_r
     assert client.post(f"{LOTS}/{got['id']}/split", headers=cook, json={"parts": [part(condition="thawed")]}).status_code == 409   # a record only: past its use-by
     timeline = client.get(f"{LOTS}/{got['id']}", headers=m).json()["timeline"]
     assert any("Back-dated record" in e["detail"] and "Forgot to record it on the day" in e["detail"] for e in timeline)
+
+
+def test_the_defrosted_shelf_life_starts_when_defrosting_is_finished(client, login, db, clock):
+    from sqlalchemy import select
+    from app.models import AuditLog
+    m, sup, cook, lot, child = setup(client, login, db)
+    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="SL1", temp_c=-19, qty=10, unit="kg", expiry_on="2026-12-30").json()
+    started = client.post(f"{LOTS}/{frozen['id']}/thaw", headers=cook, json={"temp_c": -20}).json()
+    first = started["use_by"]                                                                       # while it defrosts: counted from the time in, so it never runs unlimited
+    clock.advance(hours=20)
+    done = client.post(f"{LOTS}/{frozen['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3})
+    assert done.status_code == 200
+    after = client.get(f"{LOTS}/{frozen['id']}", headers=m).json()
+    assert after["lot"]["use_by"] > first                                                             # now counted from the time out: 24 h from the finish, not from the start
+    assert any(e["kind"] == "defrosted" and "counted from now" in e["detail"] for e in after["events"])
+    assert any(a.action == "lot.defrosted" and a.after.get("use_by") for a in db.scalars(select(AuditLog)))
+    both = client.post(f"{LOTS}/{frozen['id']}/refreeze", headers=cook, json={"reason": "Not needed"})
+    assert both.status_code == 200
