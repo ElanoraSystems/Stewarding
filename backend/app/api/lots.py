@@ -1470,13 +1470,13 @@ def thaw_lot(lot_id: int, body: ThawIn, user: User = Depends(require("lot.split"
     if fin_at is not None and not at <= fin_at <= now + timedelta(minutes=2):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The time out must be after the time in and not in the future")
     try:
-        use_by = use_by_for(db, lot.food_group, "thawed", at, lot.expiry_on, tz, rule_required=True)
+        use_by = use_by_for(db, lot.food_group, "thawed", fin_at or at, lot.expiry_on, tz, rule_required=True)  # the defrosted shelf life starts when defrosting is finished; until then it counts from the time in
     except LotError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     back_dated = ""
     if use_by is not None and use_by <= now:
         if body.back_dated_reason is None:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Defrosting started {timeutil.local_text(at, tz)}, so its defrosted use-by was {timeutil.local_text(use_by, tz)}, which has passed. "
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Defrosting {'finished' if fin_at else 'started'} {timeutil.local_text(fin_at or at, tz)}, so its defrosted use-by was {timeutil.local_text(use_by, tz)}, which has passed. "
                                 "If it really happened, record it as a back-dated entry and choose why it is late; the lot is then kept only as a record, past its use-by")
         back_dated = BACK_DATED_REASONS[body.back_dated_reason]
     limits = defrost_limits(db, lot.location_id)
@@ -1526,7 +1526,7 @@ def thaw_lot(lot_id: int, body: ThawIn, user: User = Depends(require("lot.split"
         db.add(LotEvent(lot_id=child.id, kind="thaw", detail=detail[:300], user_id=user.id, at=at))
         audit(db, user, "lot.thaw", "lot", lot.id, None, {"child": child.code, "qty": float(amount), "unit": unit, "use_by": iso(use_by), "temp_c": temp, "warnings": warnings, **({"back_dated_reason": back_dated} if back_dated else {})})
         log = _log_defrost(db, user, child, "start", body.temp_c, f"Defrosted from the lot: {amount:g} {unit} of {lot.code}" + (f". Method: {method}" if method else ""), at=at if at != now else None)
-        fin = _finish(db, user, child, True, body.core_temp_c, fin_at, now) if fin_at else None
+        fin = _finish(db, user, child, True, body.core_temp_c, fin_at, now, restart=False) if fin_at else None
         _commit(db)
         return {**_lot(child, _maps(db), now), "warnings": warnings, "partial": True, "packs": packs, "parent_code": lot.code, "monitoring": log, "finish": fin}
     was = lot.use_by
@@ -1538,7 +1538,7 @@ def thaw_lot(lot_id: int, body: ThawIn, user: User = Depends(require("lot.split"
     db.add(LotEvent(lot_id=lot.id, kind="thaw", detail=detail[:300], user_id=user.id, at=at))
     audit(db, user, "lot.thaw", "lot", lot.id, {"use_by": iso(was), "pack_count": was_packs[0], "pack_description": was_packs[1], "thawed_at": iso(was_thawed[0]), "thawed_by": was_thawed[1], "defrost_method": was_thawed[2]}, {"use_by": iso(use_by), "temp_c": temp, "warnings": warnings, **({"back_dated_reason": back_dated} if back_dated else {})})
     log = _log_defrost(db, user, lot, "start", body.temp_c, "Defrosted from the lot" + (f". Method: {method}" if method else ""), at=at if at != now else None)
-    fin = _finish(db, user, lot, True, body.core_temp_c, fin_at, now) if fin_at else None
+    fin = _finish(db, user, lot, True, body.core_temp_c, fin_at, now, restart=False) if fin_at else None
     _commit(db)
     return {**_lot(lot, _maps(db), now), "warnings": warnings, "partial": False, "packs": lot.pack_count or 1, "monitoring": log, "finish": fin}
 
@@ -1586,8 +1586,9 @@ def _defrost_count(db: Session, lot: Lot) -> int:
     return int(db.scalar(select(func.count()).select_from(LotEvent).where(LotEvent.lot_id == lot.id, LotEvent.kind == "thaw")) or 0)
 
 
-def _finish(db: Session, user: User, lot: Lot, fully: bool, temp_c: Decimal, at: datetime | None, now: datetime, log: bool = True) -> dict:
-    """The time out: fully defrosted and the core temperature, on the lot and in the Defrosting log. `at` is when it really finished, if entered late."""
+def _finish(db: Session, user: User, lot: Lot, fully: bool, temp_c: Decimal, at: datetime | None, now: datetime, log: bool = True, restart: bool = True) -> dict:
+    """The time out: fully defrosted and the core temperature, on the lot and in the Defrosting log. `at` is when it really finished, if entered late.
+    The defrosted shelf life starts here: once defrosting is finished the use-by is counted again from the time out (until then it was counted from the time in)."""
     when = at or now
     limits = defrost_limits(db, lot.location_id)
     temp = float(temp_c)
@@ -1603,9 +1604,20 @@ def _finish(db: Session, user: User, lot: Lot, fully: bool, temp_c: Decimal, at:
         lot.status = "on_hold"
     kind = "defrosted" if complete else "defrost_check"
     said = "Defrosting finished" if complete else "Checked, not fully defrosted yet"
-    detail = f"{said}: core {temp:g} C" + (f". Warning: {'; '.join(warnings)}" if warnings else "")
+    restarted = ""
+    was_use_by = lot.use_by
+    if complete and restart and lot.condition == "thawed":
+        tz = db.get(Location, lot.location_id).timezone
+        try:
+            fresh = use_by_for(db, lot.food_group, "thawed", when, lot.expiry_on, tz, rule_required=False)
+        except LotError:
+            fresh = None
+        if fresh is not None:
+            lot.use_by = fresh
+            restarted = f". Defrosted shelf life counted from now: use by {timeutil.local_text(fresh, tz)}"
+    detail = f"{said}: core {temp:g} C" + restarted + (f". Warning: {'; '.join(warnings)}" if warnings else "")
     db.add(LotEvent(lot_id=lot.id, kind=kind, detail=detail[:300], user_id=user.id, at=when))
-    audit(db, user, "lot.defrosted", "lot", lot.id, None, {"temp_c": temp, "fully_defrosted": fully, "complete": complete, "warnings": warnings})
+    audit(db, user, "lot.defrosted", "lot", lot.id, {"use_by": iso(was_use_by)} if restarted else None, {"temp_c": temp, "fully_defrosted": fully, "complete": complete, "warnings": warnings, **({"use_by": iso(lot.use_by)} if restarted else {})})
     entry = _log_defrost(db, user, lot, "finish", temp_c, "Defrosting finished, recorded from the lot", at=at) if complete and log else None
     return {"warnings": warnings, "completed": complete, "monitoring": entry}
 
