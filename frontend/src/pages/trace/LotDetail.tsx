@@ -25,8 +25,11 @@ import { LotHistory } from '@/pages/trace/LotHistory'
 import { StatusBox } from '@/pages/trace/LotStory'
 import type { Status, Trace } from '@/pages/trace/types'
 
+export type LotSection = 'overview' | 'actions' | 'labels' | 'history'
+
 interface Props {
   id: number
+  section?: LotSection  // one part of the lot, for the lot window; left out, the whole lot is shown (its own page)
   onOpen: (id: number) => void
   onChanged?: () => void
 }
@@ -36,7 +39,8 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** One lot with where it came from, what was made from it, the checks that used it and its history. It has one main action, chosen from the lot's state, and the rest sit under More actions. */
-export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
+export function LotDetail({ id, section, onOpen, onChanged = () => undefined }: Props) {
+  const show = (part: LotSection) => !section || section === part
   const { me } = useAuth()
   const run = useRun()
   const toast = useToast()
@@ -82,12 +86,12 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
     <div>
       {!lot || !data ? <Skeleton className="h-40 w-full" /> : (
         <div className="space-y-6">
-          <div>
+          {!section && <div>
             <h2 className="text-xl font-semibold">Lot {lot.code}</h2>
             <p className="text-sm text-ink-muted">{lot.item}{lot.location ? `, ${lot.location}` : ''}</p>
-          </div>
-          <StatusBox lot={lot} family={data.family} defrostCount={data.defrost?.count ?? 0} />
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-4">
+          </div>}
+          {show('overview') && <StatusBox lot={lot} family={data.family} defrostCount={data.defrost?.count ?? 0} />}
+          {show('overview') && <dl className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-4">
             <Fact label="Type">{lot.kind === 'portion' ? 'Portions' : 'Delivery'}</Fact>
             <Fact label="Storage">{lot.condition_label}{lot.thawed_at ? ` (defrosted ${fmtDateTime(lot.thawed_at)})` : ''}</Fact>
             <Fact label="Supplier">{lot.supplier}</Fact>
@@ -104,13 +108,13 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
             <Fact label="Tag number">{lot.tag_number}</Fact>
             <Fact label="Location">{lot.location}</Fact>
             <Fact label="Note">{lot.note}</Fact>
-          </dl>
+          </dl>}
 
-          {(data.defrost?.count ?? 0) > 1 && (
+          {show('overview') && (data.defrost?.count ?? 0) > 1 && (
             <p role="status" className="rounded-lg border border-warn/30 bg-warn/10 p-3 text-sm font-medium text-warn">Defrosted {data.defrost?.count} times and frozen again in between. Each defrost counts its use-by from its own start time.</p>
           )}
 
-          {(can('lot.split') || can('lot.manage')) && (
+          {show('actions') && (can('lot.split') || can('lot.manage')) && (
             <div className="space-y-4 rounded-lg border border-border p-3">
               {lot.status !== 'active' && can('lot.manage') && <Button type="button" onClick={() => change('active')}>{lot.status === 'on_hold' ? 'Release' : 'Reopen'}</Button>}
               {lot.status === 'active' && (
@@ -155,14 +159,13 @@ export function LotDetail({ id, onOpen, onChanged = () => undefined }: Props) {
             </div>
           )}
 
-          <div className="flex flex-wrap items-end justify-between gap-3 rounded-lg bg-surface-muted p-3">
+          {show('labels') && <div className="flex flex-wrap items-end justify-between gap-3 rounded-lg bg-surface-muted p-3">
             <LabelActions ids={[lot.id]} packs={lot.kind === 'portion' ? lot.pack_count ?? 0 : 0} />
             <Button type="button" variant="outline" onClick={exportTrace}><FileText className="h-4 w-4" aria-hidden /> Trace report (PDF)</Button>
             <Button type="button" variant="outline" onClick={() => navigate(`/traceability?tab=recall&lot=${encodeURIComponent(lot.code)}`)}>Recall trace</Button>
-          </div>
+          </div>}
 
-
-          <LotHistory lot={lot} family={data.family} items={data.timeline} onOpen={onOpen} />
+          {show('history') && <LotHistory lot={lot} family={data.family} items={data.timeline} onOpen={onOpen} />}
         </div>
       )}
       {thawing && lot && data.defrost && (thawing === 'start' ? <ThawModal lot={lot} limits={data.defrost.limits} left={data.balance?.left} unit={data.balance?.unit} onClose={() => setThawing(null)} onDone={() => { reload(); onChanged() }} onPortion={can('lot.split') ? (d) => navigate(`/traceability?tab=split&lot=${encodeURIComponent(d.code)}&lot_id=${d.id}`) : undefined} /> : <DefrostDoneModal lot={lot} limits={data.defrost.limits} onClose={() => setThawing(null)} onDone={() => { reload(); onChanged() }} />)}

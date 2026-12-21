@@ -11,7 +11,8 @@ import { FOOD_GROUPS } from '@/lib/reportCatalog'
 import { qs, useApi } from '@/lib/useApi'
 import { BulkStatusModal } from '@/pages/trace/BulkStatusModal'
 import { UsedSomeModal } from '@/pages/trace/UsedSomeModal'
-import { LotFamily } from '@/pages/trace/LotFamily'
+import { LotCard } from '@/pages/trace/LotCard'
+import { LotWindow } from '@/pages/trace/LotWindow'
 import { STATUS_LABEL, type Lot } from '@/pages/trace/types'
 
 const SIZE = 15
@@ -41,7 +42,7 @@ export function LotsTab({ kind: initialKind }: { kind: 'received' | 'portion' | 
   const [usingSome, setUsingSome] = useState<Lot | null>(null)
   const [clearing, setClearing] = useState<{ ids: number[]; status: 'used_up' | 'discarded' } | null>(null)
   const navigate = useNavigate()
-  const setOpen = (id: number) => navigate(`/traceability/lot/${id}`)
+  const [openId, setOpen] = useState<number | null>(null)  // the lot whose window is open
   // a label's QR code opens its lot: /l/CODE leads here with ?lot=CODE
   const wanted = params.get('lot')
   const linked = useApi<{ id: number }>(wanted ? `/lots/by-code/${encodeURIComponent(wanted)}` : null)
@@ -115,27 +116,30 @@ export function LotsTab({ kind: initialKind }: { kind: 'received' | 'portion' | 
         </div>
       )}
       {loading && !data && <Skeleton className="h-32 w-full" />}
-      <div className="space-y-4">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {data?.items.map((l, i) => (
-          <div key={l.id} className="space-y-2">
-            {dayKey(l.created_at) !== dayKey(data.items[i - 1]?.created_at) && <h3 className="pt-2 text-sm font-semibold uppercase tracking-wide text-ink-muted">{dayHeading(l.created_at)}{l.kind === 'received' ? ' - received' : ' - portioned'}</h3>}
-            {canClear && view === 'live' && l.status === 'active' ? (
-              <div className="flex items-start gap-3">
-                <input type="checkbox" aria-label={`Select ${l.code}`} className="mt-5 h-5 w-5 shrink-0" checked={picked.includes(l.id)}
-                  onChange={(e) => setPicked((all) => (e.target.checked ? [...all, l.id] : all.filter((id) => id !== l.id)))} />
-                <div className="min-w-0 flex-1 space-y-1">
-                  <LotFamily lot={l} onOpen={setOpen} showPortions={false} />
+          <div key={l.id} className="contents">
+            {dayKey(l.created_at) !== dayKey(data.items[i - 1]?.created_at) && <h3 className="col-span-full pt-2 text-sm font-semibold uppercase tracking-wide text-ink-muted">{dayHeading(l.created_at)}{l.kind === 'received' ? ' - received' : ' - portioned'}</h3>}
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <div className="min-h-0 flex-1"><LotCard lot={l} onOpen={setOpen} /></div>
+              {canClear && view === 'live' && l.status === 'active' && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                  <label className="flex min-h-10 items-center gap-2 text-sm">
+                    <input type="checkbox" aria-label={`Select ${l.code}`} className="h-5 w-5 shrink-0" checked={picked.includes(l.id)}
+                      onChange={(e) => setPicked((all) => (e.target.checked ? [...all, l.id] : all.filter((id) => id !== l.id)))} /> Select
+                  </label>
                   <div className="flex flex-wrap justify-end gap-2">
                     {l.kind === 'portion' && (l.packs_left ?? 0) > 1 && <Button type="button" size="sm" variant="outline" onClick={() => setUsingSome(l)}>Used some</Button>}
                     <Button type="button" size="sm" variant="outline" onClick={() => setClearing({ ids: [l.id], status: 'used_up' })}>Used up</Button>
                   </div>
                 </div>
-              </div>
-            ) : <LotFamily lot={l} onOpen={setOpen} showPortions={false} />}
+              )}
+            </div>
           </div>
         ))}
       </div>
       {data?.items.length === 0 && <EmptyState title={view === 'history' ? 'Nothing used up or discarded yet' : kind === 'received' ? 'No deliveries found' : kind === 'portion' ? 'No portioned lots found' : 'No lots found'} />}
+      {openId !== null && <LotWindow id={openId} code={data?.items.find((l) => l.id === openId)?.code} onOpen={setOpen} onClose={() => setOpen(null)} onChanged={reload} />}
       {usingSome && <UsedSomeModal lot={usingSome} onClose={() => setUsingSome(null)} onDone={reload} />}
       {clearing && <BulkStatusModal ids={clearing.ids} status={clearing.status} onClose={() => setClearing(null)} onDone={() => { setPicked([]); reload() }} />}
       {data && <Pagination page={page} size={SIZE} total={data.total} onPage={setPage} />}
