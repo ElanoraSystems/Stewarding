@@ -511,9 +511,9 @@ def label_pages(db: Session, user: User, lot_ids: list[int], copies: int, style:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, f"At most {MAX_LABELS} labels at a time")
         if packs:
             # one label per pack, each numbered "Pack 3 of 10"; copies repeat each numbered label
-            pages += [{**_label(lot, maps, style, again and tuple(again), cycles), "pack": f"Pack {n} of {packs}", "link": link} for n in range(1, packs + 1) for _ in range(copies)]
+            pages += [{**_label(lot, maps, style, again and tuple(again), cycles), "pack": f"Pack {n} of {packs}", "link": link, "date_box": lot.condition == "frozen"} for n in range(1, packs + 1) for _ in range(copies)]
         else:
-            pages += [{**_label(lot, maps, style, again and tuple(again), cycles), "link": link}] * copies
+            pages += [{**_label(lot, maps, style, again and tuple(again), cycles), "link": link, "date_box": lot.condition == "frozen"}] * copies
     return pages
 
 

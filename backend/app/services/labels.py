@@ -7,6 +7,7 @@ from reportlab.graphics.shapes import Drawing
 from reportlab.lib import colors
 from reportlab.lib.units import mm
 from reportlab.lib.utils import simpleSplit
+from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
 from .traceability import lot_code
@@ -39,14 +40,63 @@ def _facts(info: dict) -> list[str]:
     return [line for line in (f"Supplier: {supplier}" if supplier else "", dates, stamped) if line]
 
 
+# A frozen lot label has a blank dotted box for the outlet to stick the small date-gun label (defrosted, use by) on: two columns, the QR code and the box on the left, the text on the right.
+BOX_W, BOX_H, BOX_X, BOX_Y = 25.0, 16.0, 3.0, 21.0  # mm from the top left
+BOX_QR = 17.0
+BOX_COL, BOX_COL_W = 31.0, 41.0
+
+
+def _clip(text: str, font: str, size: float, width_mm: float) -> str:
+    text = " ".join(text.split())
+    if stringWidth(text, font, size) <= width_mm * mm:
+        return text
+    while len(text) > 1 and stringWidth(text + "...", font, size) > width_mm * mm:
+        text = text[:-1]
+    return text.rstrip() + "..."
+
+
+def _boxed_layout(info: dict) -> list[dict]:
+    """The text of a frozen label with a date-gun box: every line with its size, weight and baseline (mm from the top), in one right-hand column."""
+    out: list[dict] = []
+    y = 3.0
+
+    def add(text: str, size: float, bold: bool = False) -> None:
+        nonlocal y
+        if text:
+            out.append({"text": text, "size": size, "bold": bold, "x": BOX_COL, "base": y + size * 0.3528 * 0.8})
+            y += size * 0.3528 * 1.18
+
+    font = lambda bold: "Helvetica-Bold" if bold else "Helvetica"
+    for line in _fit(info["item"], font(True), 10, BOX_COL_W * mm, 2):
+        add(line, 10, True)
+    add(_clip(info.get("detail") or "", font(False), 7.2, BOX_COL_W), 7.2)
+    y += 0.6
+    add(_clip((info.get("pack") or "").upper(), font(True), 8.5, BOX_COL_W), 8.5, True)
+    for line in _fit(info.get("condition") or "", font(False), 6.8, BOX_COL_W * mm, 2):
+        add(line, 6.8)
+    add(_clip(f"Origin: {info['origin']}" if info.get("origin") else "", font(False), 6.8, BOX_COL_W), 6.8)
+    y += 1.0
+    dates = "  ".join(part for part in (f"Prod {info['produced']}" if info.get("produced") else "", f"Exp {info['expiry']}" if info.get("expiry") else "") if part)
+    stamped = f"{info.get('stamp_label', 'Received')} {info['stamped']}" + (f" by {info['by']}" if info.get("by") else "") if info.get("stamped") else ""
+    for text in (f"Supplier: {info['supplier']}" if info.get("supplier") else "", dates, stamped):
+        add(_clip(text, font(False), 6.6, BOX_COL_W), 6.6)
+    return out
+
+
+def _box_captions() -> list[dict]:
+    """Two small captions inside the date-gun box, a hint of the two lines the gun prints; the sticker covers them."""
+    return [{"text": "DEFROSTED", "size": 5, "bold": False, "x": BOX_X + 1.5, "base": BOX_Y + 5.2}, {"text": "USE BY", "size": 5, "bold": False, "x": BOX_X + 1.5, "base": BOX_Y + 12.2}]
+
+
 def labels_pdf(labels: list[dict], flip: bool = False) -> bytes:
     """One 75 x 50 mm page per label: QR, the readable facts, a bold use-by band and the lot code. `flip` turns each page 180 degrees for printers that feed the label the other way up."""
     buf = io.BytesIO()
     page = canvas.Canvas(buf, pagesize=LABEL)
     for info in labels:
         page.setPageRotation(180 if flip else 0)
-        side, size = 3 * mm, 21 * mm
         custom = bool(info.get("custom"))  # a manual label has no lot, so no QR code: its text uses the whole width
+        boxed = bool(info.get("date_box")) and not custom
+        side, size = 3 * mm, (BOX_QR if boxed else 21) * mm
         if not custom:
             widget = qr.QrCodeWidget(info.get("link") or info["code"], barLevel="M")
             x0, y0, x1, y1 = widget.getBounds()
@@ -54,34 +104,43 @@ def labels_pdf(labels: list[dict], flip: bool = False) -> bytes:
             drawing.add(widget)
             renderPDF.draw(drawing, page, side, LABEL[1] - side - size)
         page.setFillColor(colors.black)
+        if boxed:
+            page.setLineWidth(0.25 * mm)
+            page.setDash(1.2 * mm, 1.2 * mm)
+            page.rect(BOX_X * mm, LABEL[1] - (BOX_Y + BOX_H) * mm, BOX_W * mm, BOX_H * mm, stroke=1, fill=0)
+            page.setDash()
+            for line in [*_boxed_layout(info), *_box_captions()]:
+                page.setFont("Helvetica-Bold" if line["bold"] else "Helvetica", line["size"])
+                page.drawString(line["x"] * mm, LABEL[1] - line["base"] * mm, line["text"])
         page.setFont("Helvetica", 6.5)
-        for n, line in enumerate(_fit(info.get("condition") or "", "Helvetica", 6.5, size + 2 * mm, 2) if not custom else []):
+        for n, line in enumerate(_fit(info.get("condition") or "", "Helvetica", 6.5, size + 2 * mm, 2) if not custom and not boxed else []):
             page.drawString(side, LABEL[1] - side - size - 7 - n * 6.8, line)
 
         left = side if custom else 29 * mm
         width = LABEL[0] - left - side
         y = LABEL[1] - 6 * mm
-        page.setFont("Helvetica-Bold", 10)
-        for line in _fit(info["item"], "Helvetica-Bold", 10, width, 2):
-            page.drawString(left, y, line)
-            y -= 11.5
-        page.setFont("Helvetica", 7.2)
-        for line in _fit(info.get("detail") or "", "Helvetica", 7.2, width, 2):
-            page.drawString(left, y, line)
-            y -= 8.6
+        if not boxed:
+            page.setFont("Helvetica-Bold", 10)
+            for line in _fit(info["item"], "Helvetica-Bold", 10, width, 2):
+                page.drawString(left, y, line)
+                y -= 11.5
+            page.setFont("Helvetica", 7.2)
+            for line in _fit(info.get("detail") or "", "Helvetica", 7.2, width, 2):
+                page.drawString(left, y, line)
+                y -= 8.6
 
-        y = LABEL[1] - 20.5 * mm
-        for line, bold in _side(info):
-            page.setFont("Helvetica-Bold" if bold else "Helvetica", 8.5 if bold else 7.4)
-            for part in _fit(line, "Helvetica-Bold" if bold else "Helvetica", 8.5 if bold else 7.4, width, 1):
-                page.drawString(left, y, part)
-            y -= 9
-        page.setFont("Helvetica", 7.4)
-        y = 18.3 * mm
-        for line in _facts(info):
-            for part in _fit(line, "Helvetica", 7.4, LABEL[0] - 2 * side, 1):
-                page.drawString(side, y, part)
-            y -= 8.2
+            y = LABEL[1] - 20.5 * mm
+            for line, bold in _side(info):
+                page.setFont("Helvetica-Bold" if bold else "Helvetica", 8.5 if bold else 7.4)
+                for part in _fit(line, "Helvetica-Bold" if bold else "Helvetica", 8.5 if bold else 7.4, width, 1):
+                    page.drawString(left, y, part)
+                y -= 9
+            page.setFont("Helvetica", 7.4)
+            y = 18.3 * mm
+            for line in _facts(info):
+                for part in _fit(line, "Helvetica", 7.4, LABEL[0] - 2 * side, 1):
+                    page.drawString(side, y, part)
+                y -= 8.2
 
         band_y, band_h = 6.6 * mm, 5.6 * mm
         page.setLineWidth(0.35 * mm)
@@ -122,6 +181,10 @@ html, body { margin: 0; padding: 0; background: #fff; font-family: Helvetica, Ar
 .fact { left: 3mm; width: 69mm; font-size: 7pt; line-height: 1; white-space: nowrap; overflow: hidden }
 .band { left: 3mm; top: 37.8mm; width: 69mm; height: 5.6mm; border: 0.35mm solid #000; color: #000; font-size: 12pt; font-weight: bold; text-align: center; line-height: 4.9mm }
 .code { left: 3mm; top: 43.6mm; width: 69mm; font-size: 12.5pt; font-weight: bold; text-align: center }
+.boxed .qr { width: 17mm; height: 17mm }
+.boxed .datebox { left: 3mm; top: 21mm; width: 25mm; height: 16mm; border: 0.3mm dashed #000 }
+.boxed .t { left: 31mm; width: 41mm; line-height: 1; white-space: nowrap; overflow: hidden }
+.boxed .t.cap { left: 4.5mm; width: 22mm }
 .custom .item, .custom .detail, .custom .side { left: 3mm; width: 69mm }
 .custom .item { max-height: 8.3mm }
 @media screen { body { background: #e5e7eb; padding: 12px } .label { margin: 0 0 12px; box-shadow: 0 1px 4px rgba(0,0,0,.3) } }
@@ -135,6 +198,9 @@ def labels_html(labels: list[dict], flip: bool = False, layout: str = "landscape
         return _portrait_html(labels, flip)
     pages = []
     for info in labels:
+        if info.get("date_box") and not info.get("custom"):
+            pages.append(_boxed_html(info, flip))
+            continue
         facts = "".join(f'<div class="fact" style="top:{29.8 + n * 2.7:.1f}mm">{e(line)}</div>' for n, line in enumerate(_facts(info)))
         side = "".join(f'<div class="side{" b" if bold else ""}" style="top:{18.6 + n * 3.2:.1f}mm">{e(line)}</div>' for n, (line, bold) in enumerate(_side(info)))
         use_by = f"USE BY {info['use_by']}" if info.get("use_by") else "NO USE-BY SET"
@@ -145,6 +211,15 @@ def labels_html(labels: list[dict], flip: bool = False, layout: str = "landscape
             + ("" if info.get("custom") and not info.get("use_by") else f'<div class="band">{e(use_by)}</div>') + f'<div class="code">{e(info["code"])}</div></div>')
     return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Labels</title>'
             f'<style>{_HTML_CSS}</style></head><body>{"".join(pages)}<script>window.addEventListener("load", function () {{ setTimeout(function () {{ window.print() }}, 300) }})</script></body></html>')
+
+
+def _boxed_html(info: dict, flip: bool) -> str:
+    e = html.escape
+    lines = "".join(f'<div class="t{" cap" if l["x"] == BOX_X + 1.5 else ""}" style="top:{l["base"] - l["size"] * 0.3528 * 0.8:.2f}mm;font-size:{l["size"]}pt;font-weight:{"bold" if l["bold"] else "normal"}">{e(l["text"])}</div>'
+                    for l in [*_boxed_layout(info), *_box_captions()])
+    use_by = f"USE BY {info['use_by']}" if info.get("use_by") else "NO USE-BY SET"
+    return (f'<div class="label boxed{" flip" if flip else ""}"><div class="qr">{_qr_svg(info.get("link") or info["code"])}</div><div class="datebox"></div>{lines}'
+            f'<div class="band">{e(use_by)}</div><div class="code">{e(info["code"])}</div></div>')
 
 
 _PORTRAIT_CSS = '''
@@ -194,6 +269,31 @@ def _zpl_text(text: str) -> str:
     return text.replace("^", " ").replace("~", " ")
 
 
+def _boxed_zpl(info: dict, dot: float, width: int, height: int, flip: bool) -> list[str]:
+    side = round(3 * dot)
+    full = width - 2 * side
+    magnification = max(2, int(BOX_QR * dot / 29))
+    out = ["^XA", "^POI" if flip else "^PON", f"^PW{width}", f"^LL{height}", "^LH0,0", "^CI28",
+           f"^FO{side},{side}^BQN,2,{magnification}^FDMA,{_zpl_text(info.get('link') or info['code'])}^FS"]
+    x0, y0, w, h, thick = round(BOX_X * dot), round(BOX_Y * dot), round(BOX_W * dot), round(BOX_H * dot), max(1, round(0.3 * dot))
+    dash, step = round(1.2 * dot), round(2.4 * dot)
+    for k in range(0, w, step):  # a dotted outline, drawn as short dashes
+        n = min(dash, w - k)
+        out += [f"^FO{x0 + k},{y0}^GB{n},{thick},{thick}^FS", f"^FO{x0 + k},{y0 + h - thick}^GB{n},{thick},{thick}^FS"]
+    for k in range(0, h, step):
+        n = min(dash, h - k)
+        out += [f"^FO{x0},{y0 + k}^GB{thick},{n},{thick}^FS", f"^FO{x0 + w - thick},{y0 + k}^GB{thick},{n},{thick}^FS"]
+    for line in [*_boxed_layout(info), *_box_captions()]:
+        size = round(line["size"] * 0.3528 * dot)
+        wide = round((BOX_W - 3 if line["x"] == BOX_X + 1.5 else BOX_COL_W) * dot)
+        out.append(f"^FO{round(line['x'] * dot)},{round((line['base'] - line['size'] * 0.3528 * 0.8) * dot)}^A0N,{size},{size}^FB{wide},1,0,L^FD{_zpl_text(line['text'])}^FS")
+    out += [f"^FO{side},{round(37.8 * dot)}^GB{full},{round(5.6 * dot)},{max(1, round(0.35 * dot))}^FS",
+            f"^FO{side},{round(38.9 * dot)}^A0N,{round(3.6 * dot)},{round(3.6 * dot)}^FB{full},1,0,C^FD"
+            f"{_zpl_text('USE BY ' + info['use_by'] if info.get('use_by') else 'NO USE-BY SET')}^FS",
+            f"^FO{side},{round(43.6 * dot)}^A0N,{round(4.2 * dot)},{round(4.2 * dot)}^FB{full},1,0,C^FD{_zpl_text(info['code'])}^FS", "^XZ"]
+    return out
+
+
 def labels_zpl(labels: list[dict], dpi: int = 203, flip: bool = False) -> str:
     """The same label in Zebra's own language, sized for the given printer resolution."""
     dot = dpi / 25.4
@@ -203,6 +303,9 @@ def labels_zpl(labels: list[dict], dpi: int = 203, flip: bool = False) -> str:
     full = width - 2 * side
     out = []
     for info in labels:
+        if info.get("date_box") and not info.get("custom"):
+            out += _boxed_zpl(info, dot, width, height, flip)
+            continue
         custom = bool(info.get("custom"))
         left = side if custom else round(29 * dot)
         block = width - left - side
