@@ -263,8 +263,33 @@ html, body { margin: 0; padding: 0; background: #fff; font-family: Helvetica, Ar
 .band b { display: block; font-size: 10.5pt }
 .code { top: 67.6mm; font-size: 10.5pt; font-weight: bold; text-align: center; line-height: 1 }
 .custom .facts { top: 28mm; font-size: 7.5pt; max-height: 28mm }
+.boxed .meta { max-height: 16mm; overflow: hidden }
+.boxed .condline { font-size: 6.8pt; white-space: normal; max-height: 5.4mm }
+.boxed .facts div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.boxed .qr { top: 35.5mm; width: 16mm; height: 16mm }
+.boxed .datebox { left: 22mm; top: 35.5mm; width: 25mm; height: 16mm; border-top: 0.3mm dashed #000 }
+.boxed .datebox::before, .boxed .datebox::after { content: ""; position: absolute; bottom: 0; width: 2mm; height: 2mm; border-bottom: 0.3mm solid #000 }
+.boxed .datebox::before { left: 0; border-left: 0.3mm solid #000 }
+.boxed .datebox::after { right: 0; border-right: 0.3mm solid #000 }
+.boxed .datebox span { position: absolute; left: 1.5mm; font-size: 5pt; line-height: 1; white-space: nowrap }
+.boxed .facts { top: 52.4mm }
+.boxed .band { top: 61mm; height: 8mm; border: 0; border-top: 0.3mm dashed #000; border-bottom: 0.3mm dashed #000; padding-top: 0.6mm }
+.boxed .code { top: 69.8mm }
 @media screen { body { background: #e5e7eb; padding: 12px } .label { margin: 0 0 12px; box-shadow: 0 1px 4px rgba(0,0,0,.3) } }
 '''
+
+
+def _boxed_portrait(info: dict, flip: bool) -> str:
+    """A frozen lot label on 50 x 75 mm stock: the QR code and the blank date-gun sticker area side by side, the text above and below, REFROZEN among the bold lines."""
+    e = html.escape
+    meta = "".join(f'<div class="{"pack" if bold else "origin"}">{e(line)}</div>' for line, bold in _side(info) if not line.startswith("Origin:"))
+    meta += f'<div class="origin condline">{e(info.get("condition") or "")}</div>' + (f'<div class="origin">{e("Origin: " + info["origin"])}</div>' if info.get("origin") else "")
+    facts = "".join(f"<div>{e(line)}</div>" for line in _facts(info))
+    use_by = e(info["use_by"]) if info.get("use_by") else "NOT SET"
+    caps = "".join(f'<span style="top:{c["base"] - BOX_Y - c["size"] * 0.3528 * 0.8:.2f}mm;font-weight:{"bold" if c["bold"] else "normal"};font-size:{c["size"]}pt">{e(c["text"])}</span>' for c in _box_captions())
+    return (f'<div class="label boxed{" flip" if flip else ""}"><div class="item">{e(info["item"])}</div><div class="detail">{e(info.get("detail") or "")}</div><div class="meta">{meta}</div>'
+            f'<div class="qr">{_qr_svg(info.get("link") or info["code"])}</div><div class="datebox">{caps}</div><div class="facts">{facts}</div>'
+            f'<div class="band"><small>USE BY</small><b>{use_by}</b></div><div class="code">{e(info["code"])}</div></div>')
 
 
 def _portrait_html(labels: list[dict], flip: bool) -> str:
@@ -272,6 +297,9 @@ def _portrait_html(labels: list[dict], flip: bool) -> str:
     e = html.escape
     pages = []
     for info in labels:
+        if info.get("date_box") and not info.get("custom"):
+            pages.append(_boxed_portrait(info, flip))
+            continue
         side = _side(info)
         meta = "".join(f'<div class="{"pack" if bold else "origin"}">{e(line)}</div>' for line, bold in side)
         facts = "".join(f"<div>{e(line)}</div>" for line in _facts(info))
