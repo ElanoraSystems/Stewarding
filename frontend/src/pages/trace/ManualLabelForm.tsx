@@ -27,7 +27,6 @@ export function ManualLabelForm() {
   const [kept, setKept] = useState<'chilled_raw' | 'frozen'>('chilled_raw')
   const [vacuum, setVacuum] = useState(false)
   const [detail, setDetail] = useState('')
-  const [storage, setStorage] = useState('')
   const [made, setMade] = useState(() => local(new Date()))
   const [byHand, setByHand] = useState('')
 
@@ -36,12 +35,12 @@ export function ManualLabelForm() {
   const known = chosen?.food_item_id ? foods.find((f) => f.id === chosen.food_item_id)?.food_group : undefined
   const foodGroup = known ?? group
   const condition = kept === 'chilled_raw' && vacuum ? 'vacuum_chilled' : kept
-  const rule = useApi<{ use_by: string | null; problem: string | null }>(foodGroup && made ? `/lots/shelf-life-preview?food_group=${foodGroup}&condition=${condition}&vacuum_packed=${vacuum}&made_at=${encodeURIComponent(iso(made) ?? '')}` : null).data
+  const rule = useApi<{ use_by: string | null; problem: string | null; vacuum_rule: boolean }>(foodGroup && made ? `/lots/shelf-life-preview?food_group=${foodGroup}&condition=${condition}&vacuum_packed=${vacuum}&made_at=${encodeURIComponent(iso(made) ?? '')}` : null).data
   const useBy = rule?.use_by ?? (rule?.problem || !foodGroup ? iso(byHand) : undefined)
   const bad = !!byHand && !rule?.use_by && !!made && new Date(byHand) <= new Date(made)
   const ready = item.length >= 2 && !bad
-  const note = [kept === 'frozen' ? 'Frozen' : 'Chilled', vacuum ? 'vacuum packed' : '', storage.trim()].filter(Boolean).join(', ')
-  const custom: CustomLabel = { item, detail: detail.trim(), storage: note, made_at: iso(made), use_by: useBy }
+  const note = [kept === 'frozen' ? 'Frozen' : 'Chilled', vacuum ? 'vacuum packed' : ''].filter(Boolean).join(', ')
+  const custom: CustomLabel = { item, detail: detail.trim(), storage: note, made_at: iso(made), use_by: useBy, chilled: kept === 'chilled_raw' }
 
   return (
     <div className="space-y-4 rounded-xl border border-border bg-surface p-5">
@@ -76,9 +75,10 @@ export function ManualLabelForm() {
         <label className="flex items-center gap-2 self-end pb-2 text-sm font-medium"><input type="checkbox" checked={vacuum} onChange={(e) => setVacuum(e.target.checked)} /> Vacuum packed</label>
         <Field label="Made on"><DateInput withTime value={made} onChange={setMade} /></Field>
         <Field label="Description (optional)"><Input maxLength={120} value={detail} onChange={(e) => setDetail(e.target.value)} /></Field>
-        <Field label="Storage note (optional)"><Input maxLength={40} placeholder="e.g. Keep at the back of the chiller" value={storage} onChange={(e) => setStorage(e.target.value)} /></Field>
       </div>
       {rule?.use_by && <p role="status" className="rounded-lg bg-surface-muted p-3 text-sm">Use by <span className="font-semibold">{fmtDateTime(rule.use_by)}</span><span className="text-ink-muted"> (from the shelf-life rule for this food, {kept === 'frozen' ? 'frozen' : 'chilled'})</span></p>}
+      {vacuum && rule?.use_by && !rule.vacuum_rule && <p role="alert" className="rounded-lg border border-warn/30 bg-warn/10 p-3 text-sm font-medium text-warn">No vacuum packed shelf life is set for this food, so the normal {kept === 'frozen' ? 'frozen' : 'chilled'} shelf life is used. A manager can set it under Food Traceability &gt; Shelf life.</p>}
+      {kept === 'chilled_raw' && <p className="rounded-lg border border-warn/30 bg-warn/10 p-3 text-sm font-medium text-warn">The label will say "Do not refreeze".</p>}
       {foodGroup && rule?.problem && <p role="alert" className="rounded-lg border border-warn/30 bg-warn/10 p-3 text-sm font-medium text-warn">{rule.problem}. You can type a use-by yourself below, or ask a manager to set the rule.</p>}
       {pick !== '' && !foodGroup && <p className="text-sm text-ink-muted">Choose the food type and the use-by is filled in from the shelf-life rules. Or type one yourself.</p>}
       {(!foodGroup || rule?.problem) && pick !== '' && (
