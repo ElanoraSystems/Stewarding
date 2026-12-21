@@ -543,6 +543,7 @@ class CustomLabelIn(BaseModel):
     storage: str | None = Field(default=None, max_length=60)  # for example "Keep chilled 0-5 C"
     made_at: datetime | None = None  # when it was made; none means now
     use_by: datetime | None = None
+    chilled: bool = False  # chilled food: the label adds "Do not refreeze" by itself
     copies: int = Field(default=1, ge=1, le=50)
 
     @field_validator("item", "detail", "storage")
@@ -584,11 +585,16 @@ def shelf_life_preview(food_group: Group, condition: Literal["chilled_raw", "vac
     """The use-by our shelf-life rule gives food of this group, kept this way, made at this time: what the manual label fills in by itself."""
     check_manual_label(db, user)
     start = _naive_utc(made_at) if made_at else timeutil.utc_now()
+    vacuum_key = "frozen_vacuum" if condition == "frozen" else "vacuum_chilled"
+    own = shelf_hours(db, food_group, vacuum_key) if vacuum_packed else None
+    plain = "chilled_raw" if condition == "vacuum_chilled" else condition  # no vacuum rule set: the plain chilled or frozen rule is used, and the label form says so
     try:
-        use_by = use_by_for(db, food_group, condition, start, None, _default_tz(db, user), rule_required=True, vacuum=vacuum_packed)
+        use_by = use_by_for(db, food_group, plain, start, None, _default_tz(db, user), rule_required=True, vacuum=vacuum_packed)
+        if own is not None and condition != "frozen":
+            use_by = use_by_for(db, food_group, "vacuum_chilled", start, None, _default_tz(db, user), rule_required=True)
     except LotError as exc:
-        return {"use_by": None, "problem": str(exc)}
-    return {"use_by": iso(use_by), "problem": None}
+        return {"use_by": None, "problem": str(exc), "vacuum_rule": own is not None}
+    return {"use_by": iso(use_by), "problem": None, "vacuum_rule": own is not None}
 
 
 def custom_pages(db: Session, user: User, body: CustomLabelIn) -> list[dict]:
@@ -599,18 +605,18 @@ def custom_pages(db: Session, user: User, body: CustomLabelIn) -> list[dict]:
     if use_by is not None and use_by <= made:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The use-by must be after the time it was made")
     name = _maps(db)["user"].get(user.id)
-    info = {"custom": True, "code": "MANUAL LABEL", "item": body.item, "detail": body.detail or "", "condition": "", "pack": body.storage or "", "stamp_label": "Made",
+    info = {"custom": True, "code": "MANUAL LABEL", "item": body.item, "detail": body.detail or "", "condition": "", "pack": body.storage or "", "warning": "Do not refreeze" if body.chilled else "", "stamp_label": "Made",
             "stamped": timeutil.local_text(made, tz), "by": _initials(name), "use_by": timeutil.local_text(use_by, tz) if use_by else ""}
     return [info] * body.copies
 
 
 @router.get("/custom-labels")
 def custom_labels(item: str = Query(min_length=2, max_length=120), detail: str | None = Query(None, max_length=120), storage: str | None = Query(None, max_length=60),
-                  made_at: datetime | None = None, use_by: datetime | None = None, copies: int = Query(1, ge=1, le=50), fmt: Literal["pdf", "zpl", "html"] = "pdf",
+                  made_at: datetime | None = None, use_by: datetime | None = None, chilled: bool = False, copies: int = Query(1, ge=1, le=50), fmt: Literal["pdf", "zpl", "html"] = "pdf",
                   dpi: int = Query(203, ge=150, le=600), flip: bool = False, layout: Literal["landscape", "portrait"] = "landscape",
                   user: User = Depends(any_of("lot.view", "lot.receive", "lot.split")), db: Session = Depends(get_db)):
     """The same 75 x 50 mm label, typed by hand: for food that has no lot, so it links to nothing."""
-    pages = custom_pages(db, user, CustomLabelIn(item=item, detail=detail, storage=storage, made_at=made_at, use_by=use_by, copies=copies))
+    pages = custom_pages(db, user, CustomLabelIn(item=item, detail=detail, storage=storage, made_at=made_at, use_by=use_by, chilled=chilled, copies=copies))
     if fmt == "zpl":
         return Response(labels.labels_zpl(pages, dpi, flip), media_type="text/plain", headers={"Content-Disposition": 'attachment; filename="manual-labels.zpl"'})
     if fmt == "html":

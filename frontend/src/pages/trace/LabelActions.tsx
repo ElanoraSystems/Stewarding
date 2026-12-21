@@ -22,7 +22,7 @@ const CHOICE = 'lot_label_printer'
 let helperSearch: Promise<LocalHelper | null> | undefined
 
 /** Prints the 75 x 50 mm labels for some lots: straight to a network Zebra, to a Zebra on this computer, or as a PDF. */
-export interface CustomLabel { item: string; detail?: string; storage?: string; made_at?: string; use_by?: string }
+export interface CustomLabel { item: string; detail?: string; storage?: string; made_at?: string; use_by?: string; chilled?: boolean }
 
 /** `custom` prints a hand-typed label that belongs to no lot instead of the labels of `ids`. */
 export function LabelActions({ ids, copies: start = 1, packs = 0, custom }: { ids: number[]; copies?: number; packs?: number; custom?: CustomLabel }) {
@@ -43,7 +43,7 @@ export function LabelActions({ ids, copies: start = 1, packs = 0, custom }: { id
     }
   })
   const count = Math.min(50, Math.max(1, Number(copies) || 1))
-  const typed = custom ? new URLSearchParams(Object.entries(custom).filter(([, v]) => v) as [string, string][]).toString() : ''
+  const typed = custom ? new URLSearchParams(Object.entries(custom).filter(([, v]) => v).map(([k, v]) => [k, String(v)]) as [string, string][]).toString() : ''
   const path = custom ? '/api/lots/custom-labels' : '/api/lots/labels'
   const query = custom ? `${typed}&copies=${count}${flip ? '&flip=true' : ''}` : `ids=${ids.join(',')}&copies=${count}&style=${style}${flip ? '&flip=true' : ''}`
   const printer = printers.find((p) => String(p.id) === chosen) ?? printers[0]

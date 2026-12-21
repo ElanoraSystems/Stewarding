@@ -25,7 +25,7 @@ def _fit(text: str, font: str, size: float, width: float, limit: int) -> list[st
 
 def _side(info: dict) -> list[tuple[str, bool]]:
     """Short lines under the item name, to the right of the QR code: which pack this is, and where the meat came from."""
-    lines = [((info.get("pack") or "").upper(), True), (f"Origin: {info['origin']}" if info.get("origin") else "", False)]
+    lines = [((info.get("pack") or "").upper(), True), ((info.get("warning") or "").upper(), True), (f"Origin: {info['origin']}" if info.get("origin") else "", False)]
     return [(line, bold) for line, bold in lines if line]
 
 

@@ -209,7 +209,7 @@ def test_the_manual_label_gets_its_use_by_from_the_shelf_life_rule(client, login
     assert none["use_by"] is None and "No shelf-life rule" in none["problem"]
     assert client.put("/api/lots/rules", headers=m, json={"food_group": "mince", "condition": "frozen", "hours": 720}).status_code == 200
     assert client.put("/api/lots/rules", headers=m, json={"food_group": "mince", "condition": "chilled_raw", "hours": 24}).status_code == 200
-    assert client.get(f"/api/lots/shelf-life-preview?{q}", headers=sup).json() == {"use_by": "2030-01-31T10:00:00Z", "problem": None}
+    assert client.get(f"/api/lots/shelf-life-preview?{q}", headers=sup).json() == {"use_by": "2030-01-31T10:00:00Z", "problem": None, "vacuum_rule": False}
     assert client.get("/api/lots/shelf-life-preview?food_group=mince&condition=chilled_raw&made_at=2030-01-01T10:00:00Z", headers=sup).json()["use_by"] == "2030-01-02T10:00:00Z"
     assert client.get("/api/lots/shelf-life-preview?food_group=nonsense&condition=frozen", headers=sup).status_code == 422
 
@@ -235,3 +235,19 @@ def test_a_manager_can_lock_the_manual_label_for_butchers(client, login, db, clo
     assert client.get("/api/lots/manual-label-access", headers=m).json() == {"locked": False}
     assert on(0).status_code == 200
     assert client.get(f"/api/lots/custom-labels?{q}", headers=c).status_code == 200
+
+
+def test_the_manual_label_uses_the_vacuum_rule_and_warns_not_to_refreeze_chilled_food(client, login, db, clock):
+    m, sup = login(MGR), login(SUP)
+    put = lambda cond, hours: client.put("/api/lots/rules", headers=m, json={"food_group": "mince", "condition": cond, "hours": hours})
+    for cond, hours in (("chilled_raw", 24), ("frozen", 720)):
+        assert put(cond, hours).status_code == 200
+    base = "food_group=mince&vacuum_packed=true&made_at=2030-01-01T10:00:00Z"
+    plain = client.get(f"/api/lots/shelf-life-preview?{base}&condition=vacuum_chilled", headers=sup).json()
+    assert plain == {"use_by": "2030-01-02T10:00:00Z", "problem": None, "vacuum_rule": False}  # no vacuum rule yet: the chilled one, and it says so
+    assert put("vacuum_chilled", 72).status_code == 200 and put("frozen_vacuum", 1440).status_code == 200
+    assert client.get(f"/api/lots/shelf-life-preview?{base}&condition=vacuum_chilled", headers=sup).json() == {"use_by": "2030-01-04T10:00:00Z", "problem": None, "vacuum_rule": True}
+    assert client.get(f"/api/lots/shelf-life-preview?{base}&condition=frozen", headers=sup).json()["use_by"] == "2030-03-02T10:00:00Z"
+    html = lambda extra: client.get(f"/api/lots/custom-labels?item=Burger&fmt=html{extra}", headers=sup).text
+    assert "DO NOT REFREEZE" in html("&chilled=true")
+    assert "DO NOT REFREEZE" not in html("")
