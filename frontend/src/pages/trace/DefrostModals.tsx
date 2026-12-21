@@ -29,7 +29,7 @@ interface Props {
 export const BACK_DATED_REASONS = [['forgot', 'Forgot to record it on the day'], ['busy', 'Recorded late after a busy shift'], ['system_down', 'The app or tablet was not available'], ['paper_record', 'Entered from a paper record']] as const
 export const DEFROST_METHODS = [['chiller', 'In the chiller (0 to 4 C)'], ['cold_water', 'Under cold running water'], ['microwave', 'Microwave'], ['other', 'Other (type it)']] as const
 
-export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & { left?: number | null; unit?: string | null }) {
+export function ThawModal({ lot, limits, left, unit, onClose, onDone, onPortion }: Props & { left?: number | null; unit?: string | null; onPortion?: (defrosted: { id: number; code: string }) => void }) {
   const run = useRun()
   const toast = useToast()
   const [temp, setTemp] = useState('')
@@ -40,7 +40,7 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
   const [core, setCore] = useState('')
   const [method, setMethod] = useState('')  // how it is defrosted, chosen every time
   const [methodOther, setMethodOther] = useState('')
-  const [labelFor, setLabelFor] = useState<{ id: number; code: string; packs: number } | null>(null)  // after saving: the new label to print, so the old frozen one is replaced
+  const [labelFor, setLabelFor] = useState<{ id: number; code: string; packs: number; usable: boolean } | null>(null)  // after saving: the new label to print, so the old frozen one is replaced
   const nowLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)
   const measured = left != null && left > 0 && !!unit
   const packSize = lot.pack_count && lot.pack_count > 1 && lot.qty ? lot.qty / lot.pack_count : null  // a lot counted in packs: the weight of one
@@ -63,12 +63,12 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
   async function save(event: FormEvent) {
     event.preventDefault()
     let note = ''
-    let made: { id: number; code: string; packs: number } = { id: lot.id, code: lot.code, packs: 0 }
+    let made: { id: number; code: string; packs: number; usable: boolean } = { id: lot.id, code: lot.code, packs: 0, usable: true }
     const ok = await run(async () => {
-      const got = (await api<{ id: number; code: string; packs?: number; monitoring?: { note: string } | null }>(`/lots/${lot.id}/thaw`, { method: 'POST', body: { temp_c: value, method, ...(method === 'other' ? { method_other: methodOther.trim() } : {}), ...(packsMode ? (partial ? { packs: nPacks } : {}) : { ...(partial || split > 1 ? { qty: partial ? qty : left } : {}), ...(split > 1 ? { packs: split } : {}) }), ...(startedAt && changed ? { started_at: new Date(startedAt).toISOString(), back_dated_reason: backReason } : {}), ...(finishedAt ? { finished_at: new Date(finishedAt).toISOString(), core_temp_c: Number(core) } : {}) } }))
+      const got = (await api<{ id: number; code: string; packs?: number; past_use_by?: boolean; monitoring?: { note: string } | null }>(`/lots/${lot.id}/thaw`, { method: 'POST', body: { temp_c: value, method, ...(method === 'other' ? { method_other: methodOther.trim() } : {}), ...(packsMode ? (partial ? { packs: nPacks } : {}) : { ...(partial || split > 1 ? { qty: partial ? qty : left } : {}), ...(split > 1 ? { packs: split } : {}) }), ...(startedAt && changed ? { started_at: new Date(startedAt).toISOString(), back_dated_reason: backReason } : {}), ...(finishedAt ? { finished_at: new Date(finishedAt).toISOString(), core_temp_c: Number(core) } : {}) } }))
       note = got?.monitoring?.note ?? ''
       const whole = !partial && measured && left! < (lot.qty ?? 0) - 1e-9  // some of it went earlier: the pack numbers would not match
-      if (got?.id) made = { id: got.id, code: got.code, packs: whole ? 0 : (got.packs ?? 0) > 1 ? got.packs! : 0 }
+      if (got?.id) made = { id: got.id, code: got.code, packs: whole ? 0 : (got.packs ?? 0) > 1 ? got.packs! : 0, usable: !got.past_use_by }
     }, partial ? 'Defrosted part split off as its own lot: print its label' : 'Lot defrosted: reprint its label')
     if (ok) {
       toast('ok', `${note ? `${note}. ` : ''}Press "Defrosting finished" on the lot when it is fully defrosted`)
@@ -81,7 +81,7 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone }: Props & 
     return (
       <Modal open onClose={onClose} size="md" title={`Print the new label for ${labelFor.code}`}
         description="The food is now defrosted with a new use-by. Print this label and take the old frozen label off."
-        footer={<Button type="button" onClick={onClose}>Done</Button>}>
+        footer={<>{onPortion && labelFor.usable && <Button type="button" onClick={() => onPortion(labelFor)}>Portion this lot</Button>}<Button type="button" variant={onPortion && labelFor.usable ? 'outline' : 'default'} onClick={onClose}>Done</Button></>}>
         <LabelActions ids={[labelFor.id]} packs={labelFor.packs} />
       </Modal>
     )

@@ -42,6 +42,25 @@ describe('defrosting', () => {
     expect(screen.getByText('labels for 9')).toBeTruthy()
   })
 
+  it('offers Portion this lot after defrosting, for the lot that was defrosted, but not for a record past its use-by', async () => {
+    const user = userEvent.setup()
+    const onPortion = vi.fn()
+    mocks.api.mockResolvedValueOnce({ id: 9, code: 'F1-1', completed: true } as never)
+    const { unmount } = render(<ThawModal lot={lot} limits={limits} onClose={() => {}} onDone={() => {}} onPortion={onPortion} />)
+    await user.type(screen.getByLabelText(/Temperature going in/), '-20')
+    await user.selectOptions(screen.getByLabelText('Method of defrosting'), 'chiller')
+    await user.click(screen.getByRole('button', { name: 'Start defrosting' }))
+    await user.click(screen.getByRole('button', { name: 'Portion this lot' }))
+    expect(onPortion).toHaveBeenCalledWith(expect.objectContaining({ id: 9, code: 'F1-1' }))
+    unmount()
+    mocks.api.mockResolvedValueOnce({ id: 5, code: 'F1', past_use_by: true } as never)
+    render(<ThawModal lot={lot} limits={limits} onClose={() => {}} onDone={() => {}} onPortion={onPortion} />)
+    await user.type(screen.getByLabelText(/Temperature going in/), '-20')
+    await user.selectOptions(screen.getByLabelText('Method of defrosting'), 'chiller')
+    await user.click(screen.getByRole('button', { name: 'Start defrosting' }))
+    expect(screen.queryByRole('button', { name: 'Portion this lot' })).toBeNull()
+  })
+
   it('needs the words when the method is other', async () => {
     const user = userEvent.setup()
     render(<ThawModal lot={lot} limits={limits} onClose={() => {}} onDone={() => {}} />)
