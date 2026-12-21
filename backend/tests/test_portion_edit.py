@@ -831,6 +831,7 @@ def test_defrost_and_portion_in_one_save_for_a_butcher_with_the_refrozen_flag(cl
     m, sup, cook, lot, child = setup(client, login, db)
     frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="DP1", temp_c=-19, qty=10, unit="kg", expiry_on="2026-12-30").json()
     url = f"{LOTS}/{frozen['id']}/defrost-and-portion"
+    assert client.put("/api/settings", json={"values": {"defrost.max_hours": 0}}, headers=m).status_code == 200      # this one is about the refrozen flag, not the longest defrost
     clock.advance(days=5)
     started = (timeutil.utc_now() - timedelta(days=4)).isoformat() + "Z"
     ended = (timeutil.utc_now() - timedelta(minutes=5)).isoformat() + "Z"
