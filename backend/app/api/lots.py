@@ -1096,6 +1096,8 @@ def split_lot(lot_id: int, body: SplitIn, user: User = Depends(require("lot.spli
     now = timeutil.utc_now()
     reason = usable(parent, now)
     late_defrost = bool(reason) and parent.condition == "thawed" and parent.status == "active" and bool(parent.use_by and parent.use_by < now)  # the defrosted use-by has passed: it may still be portioned to be frozen again, and that is flagged
+    if late_defrost and _never_finished(db, parent, now):
+        raise HTTPException(status.HTTP_409_CONFLICT, f"{reason}. {NEVER_FINISHED}")
     defrost_use_by = timeutil.local_text(parent.use_by, db.get(Location, parent.location_id).timezone) if late_defrost else ""
     if reason and not late_defrost:
         raise HTTPException(status.HTTP_409_CONFLICT, f"{reason}, so it cannot be split")
@@ -1283,6 +1285,33 @@ def make_mix(body: MixIn, user: User = Depends(require("lot.split")), db: Sessio
 
 
 DEFROST_DEFAULTS = {"in_min": -40.0, "in_max": -18.0, "out_min": 0.0, "out_max": 5.0}  # the Defrosting log template's own limits
+
+
+def _max_defrost(db: Session) -> timedelta | None:
+    """The longest a defrost may run before its time out is recorded (setting, 0 = no limit)."""
+    hours = int(get_setting(db, "defrost.max_hours") or 0)
+    return timedelta(hours=hours) if hours > 0 else None
+
+
+def _cap_unfinished(db: Session, use_by: datetime | None, started: datetime) -> datetime | None:
+    """While the time out is not recorded the defrosted use-by also stops at the time in plus the longest a defrost may run."""
+    longest = _max_defrost(db)
+    if longest is None or use_by is None:
+        return use_by
+    return min(use_by, started + longest)
+
+
+def _defrost_too_long(db: Session, lot: Lot, when: datetime) -> bool:
+    longest = _max_defrost(db)
+    return longest is not None and lot.thawed_at is not None and when - lot.thawed_at > longest
+
+
+def _never_finished(db: Session, lot: Lot, now: datetime) -> bool:
+    """Defrosting has run past the longest allowed without its time out: the lot cannot even be frozen again until a manager records the time out."""
+    return lot.condition == "thawed" and lot.thawed_at is not None and _defrost_too_long(db, lot, now) and not _finished(db, lot)
+
+
+NEVER_FINISHED = "Its defrosting never had a time out recorded within the longest allowed, so a manager must record the time out first"
 
 
 def defrost_limits(db: Session, location_id: int) -> dict:
@@ -1473,6 +1502,8 @@ def thaw_lot(lot_id: int, body: ThawIn, user: User = Depends(require("lot.split"
         use_by = use_by_for(db, lot.food_group, "thawed", fin_at or at, lot.expiry_on, tz, rule_required=True)  # the defrosted shelf life starts when defrosting is finished; until then it counts from the time in
     except LotError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    if fin_at is None:
+        use_by = _cap_unfinished(db, use_by, at)
     back_dated = ""
     if use_by is not None and use_by <= now:
         if body.back_dated_reason is None:
@@ -1590,6 +1621,9 @@ def _finish(db: Session, user: User, lot: Lot, fully: bool, temp_c: Decimal, at:
     """The time out: fully defrosted and the core temperature, on the lot and in the Defrosting log. `at` is when it really finished, if entered late.
     The defrosted shelf life starts here: once defrosting is finished the use-by is counted again from the time out (until then it was counted from the time in)."""
     when = at or now
+    too_long = _defrost_too_long(db, lot, when)
+    if too_long and "lot.manage" not in permissions_of(user):
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Defrosting of {lot.code} started more than {int(get_setting(db, 'defrost.max_hours'))} hours before this time out, so only a manager can record it")
     limits = defrost_limits(db, lot.location_id)
     temp = float(temp_c)
     warnings = []
@@ -1604,9 +1638,11 @@ def _finish(db: Session, user: User, lot: Lot, fully: bool, temp_c: Decimal, at:
         lot.status = "on_hold"
     kind = "defrosted" if complete else "defrost_check"
     said = "Defrosting finished" if complete else "Checked, not fully defrosted yet"
+    if too_long:
+        warnings.append(f"the time out is more than {int(get_setting(db, 'defrost.max_hours'))} hours after the time in")
     restarted = ""
     was_use_by = lot.use_by
-    if complete and restart and lot.condition == "thawed":
+    if complete and restart and not too_long and lot.condition == "thawed":  # a time out past the longest defrost is only a late record: it does not give the lot a fresh shelf life
         tz = db.get(Location, lot.location_id).timezone
         try:
             fresh = use_by_for(db, lot.food_group, "thawed", when, lot.expiry_on, tz, rule_required=False)
@@ -1617,7 +1653,7 @@ def _finish(db: Session, user: User, lot: Lot, fully: bool, temp_c: Decimal, at:
             restarted = f". Defrosted shelf life counted from now: use by {timeutil.local_text(fresh, tz)}"
     detail = f"{said}: core {temp:g} C" + restarted + (f". Warning: {'; '.join(warnings)}" if warnings else "")
     db.add(LotEvent(lot_id=lot.id, kind=kind, detail=detail[:300], user_id=user.id, at=when))
-    audit(db, user, "lot.defrosted", "lot", lot.id, {"use_by": iso(was_use_by)} if restarted else None, {"temp_c": temp, "fully_defrosted": fully, "complete": complete, "warnings": warnings, **({"use_by": iso(lot.use_by)} if restarted else {})})
+    audit(db, user, "lot.defrosted", "lot", lot.id, {"use_by": iso(was_use_by)} if restarted else None, {"temp_c": temp, "fully_defrosted": fully, "complete": complete, "warnings": warnings, **({"use_by": iso(lot.use_by)} if restarted else {}), **({"over_max_hours": True} if too_long else {})})
     entry = _log_defrost(db, user, lot, "finish", temp_c, "Defrosting finished, recorded from the lot", at=at) if complete and log else None
     return {"warnings": warnings, "completed": complete, "monitoring": entry}
 
@@ -1632,7 +1668,7 @@ def defrost_from_log(db: Session, user: User, lots: list[Lot], temp_c: Decimal |
             continue
         tz = db.get(Location, lot.location_id).timezone
         try:
-            use_by = use_by_for(db, lot.food_group, "thawed", when, lot.expiry_on, tz, rule_required=True)
+            use_by = _cap_unfinished(db, use_by_for(db, lot.food_group, "thawed", when, lot.expiry_on, tz, rule_required=True), when)
         except LotError:
             continue
         if use_by is not None and use_by <= now:
@@ -1652,6 +1688,8 @@ def finish_from_log(db: Session, user: User, lots: list[Lot], temp_c: Decimal | 
     for lot in lots:
         if lot.condition != "thawed" or lot.thawed_at is None or _finished(db, lot):
             continue
+        if _defrost_too_long(db, lot, at or now) and "lot.manage" not in permissions_of(user):
+            continue  # past the longest defrost: the reading is saved but only a manager can finish the lot
         _finish(db, user, lot, True, temp_c, at, now, log=False)
 
 
@@ -1859,6 +1897,8 @@ def refreeze_lot(lot_id: int, body: RefreezeIn, user: User = Depends(any_of("lot
     late = bool(blocked) and lot.status == "active" and bool(lot.use_by and lot.use_by < now)  # past its defrosted use-by: it may still be frozen again, and that is flagged
     if blocked and not late:
         raise HTTPException(status.HTTP_409_CONFLICT, f"{blocked}, so it cannot be frozen again")
+    if late and _never_finished(db, lot, now):
+        raise HTTPException(status.HTTP_409_CONFLICT, f"{blocked}. {NEVER_FINISHED}")
     tz = db.get(Location, lot.location_id).timezone
     try:
         use_by = use_by_for(db, lot.food_group, "frozen", now, None, tz, rule_required=True, vacuum=body.vacuum_packed, marinated=bool(lot.marinated))
