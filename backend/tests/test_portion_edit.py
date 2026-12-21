@@ -1026,3 +1026,29 @@ def test_a_back_dated_defrost_past_its_use_by_is_saved_only_as_a_record_with_a_r
     assert client.post(f"{LOTS}/{got['id']}/split", headers=cook, json={"parts": [part(condition="thawed")]}).status_code == 409   # a record only: past its use-by
     timeline = client.get(f"{LOTS}/{got['id']}", headers=m).json()["timeline"]
     assert any("Back-dated record" in e["detail"] and "Forgot to record it on the day" in e["detail"] for e in timeline)
+
+
+def test_a_defrost_with_no_time_out_stops_at_the_longest_defrost_and_only_a_manager_can_record_a_later_time_out(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    assert client.get("/api/settings", headers=m).json()["settings"]["defrost.max_hours"] == 72
+    assert client.put("/api/settings", json={"values": {"defrost.max_hours": 10}}, headers=m).status_code == 200
+    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="MX1", temp_c=-19, qty=10, unit="kg", expiry_on="2026-12-30").json()
+    thawed = client.post(f"{LOTS}/{frozen['id']}/thaw", headers=cook, json={"temp_c": -20}).json()
+    started = timeutil.utc_now()
+    assert datetime.fromisoformat(thawed["use_by"].replace("Z", "")).replace(tzinfo=None) <= started + timedelta(hours=10, minutes=1)   # the 24 h rule is cut to the 10 h limit
+    clock.advance(hours=11)
+    assert client.post(f"{LOTS}/{thawed['id']}/split", headers=cook, json={"parts": [part(condition="frozen", size=200, unit="g", count=1)]}).status_code == 409
+    blocked = client.post(f"{LOTS}/{thawed['id']}/refreeze", headers=cook, json={"reason": "not needed today"})
+    assert blocked.status_code == 409 and "manager must record the time out" in blocked.json()["detail"]
+    refused = client.post(f"{LOTS}/{thawed['id']}/defrosted", headers=cook, json={"fully_defrosted": True, "temp_c": 3})
+    assert refused.status_code == 409 and "only a manager" in refused.json()["detail"]
+    done = client.post(f"{LOTS}/{thawed['id']}/defrosted", headers=m, json={"fully_defrosted": True, "temp_c": 3})
+    assert done.status_code == 200 and any("more than 10 hours" in w for w in done.json()["warnings"])
+    # a time out entered together with the time in is also held to the limit for a butcher
+    other = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="MX2", temp_c=-19, qty=10, unit="kg", expiry_on="2026-12-30").json()
+    clock.advance(hours=13)
+    started_at = (timeutil.utc_now() - timedelta(hours=12)).isoformat() + "Z"
+    body = {"temp_c": -20, "started_at": started_at, "finished_at": timeutil.utc_now().isoformat() + "Z", "core_temp_c": 3}
+    assert client.post(f"{LOTS}/{other['id']}/thaw", headers=cook, json=body).status_code == 409
+    assert client.put("/api/settings", json={"values": {"defrost.max_hours": 0}}, headers=m).status_code == 200
+    assert client.post(f"{LOTS}/{other['id']}/thaw", headers=cook, json=body).status_code == 200      # 0 = no limit
