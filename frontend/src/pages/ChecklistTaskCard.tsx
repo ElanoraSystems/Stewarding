@@ -97,7 +97,7 @@ export function ChecklistTaskCard({ item, timezone, staff, onChanged, selection,
   }
 
   const clock = useTick(!!item.opens_at)
-  const lateDone = !!item.late_minutes && (status === 'completed' || status === 'verified')  // recorded late: it stays red after it is done and approved, so a late task never looks like an on-time one
+  const lateDone = !!item.late_minutes && (status === 'completed' || status === 'verified')  // recorded late (the time it was done, never when it was approved): it stays red after it is approved, so a late task never looks like an on-time one
   const notYet = !!item.opens_at && new Date(item.opens_at).getTime() > clock
   return (
     <div className={cn('border-l-4 px-4 py-3', status === 'overdue' || status === 'failed' || lateDone ? 'border-l-danger bg-danger/5' : 'border-l-transparent')}>
@@ -111,7 +111,7 @@ export function ChecklistTaskCard({ item, timezone, staff, onChanged, selection,
             {(item.priority === 'high' || item.priority === 'critical') && <span className="font-medium text-warn">{item.priority} priority</span>}
           </p>
         </div>
-        {lateDone ? <Badge tone="critical">{status === 'verified' ? 'Approved late' : 'Completed late'}</Badge> : <StatusBadge status={status} />}
+        {lateDone ? <Badge tone="critical">{status === 'verified' ? 'Approved, recorded late' : 'Completed late'}</Badge> : <StatusBadge status={status} />}
         {!!item.late_minutes && <Badge tone="critical">Late by {fmtLate(item.late_minutes)}</Badge>}
         <div className="flex flex-wrap items-center gap-2">
           {open && can('checklist.complete') && (
