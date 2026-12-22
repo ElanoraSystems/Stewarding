@@ -1072,3 +1072,14 @@ def test_the_defrosted_shelf_life_starts_when_defrosting_is_finished(client, log
     assert any(a.action == "lot.defrosted" and a.after.get("use_by") for a in db.scalars(select(AuditLog)))
     both = client.post(f"{LOTS}/{frozen['id']}/refreeze", headers=cook, json={"reason": "Not needed"})
     assert both.status_code == 200
+
+
+def test_the_lot_list_says_what_a_lot_was_cut_from_and_what_is_left_of_a_lot_with_portions(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    items = client.get(f"{LOTS}?size=50", headers=m).json()["items"]
+    by_id = {x["id"]: x for x in items}
+    assert by_id[child["id"]]["from_codes"] == [lot["code"]]                       # the portions say which lot they were cut from
+    assert by_id[lot["id"]]["from_codes"] == []
+    balance = by_id[lot["id"]]["balance"]                                           # and the lot they came from says how much is in them and how much is left
+    assert balance["portioned"] > 0 and balance["left"] == round(balance["qty"] - balance["portioned"] - balance["waste"], 2)
+    assert by_id[child["id"]]["balance"] is None
