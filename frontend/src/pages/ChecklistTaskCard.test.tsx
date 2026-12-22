@@ -19,26 +19,38 @@ const task = (extra: Partial<Instance>) => ({
 describe('ChecklistTaskCard late tasks', () => {
   beforeEach(() => { mocks.calls.length = 0; mocks.geofence = false })
 
-  it('asks why an overdue task is late and will not submit without a reason', async () => {
+  it('asks why an overdue task is late from a list, or a typed reason, and will not submit without one', async () => {
     const user = userEvent.setup()
     render(<ChecklistTaskCard item={task({})} staff={[]} onChanged={() => undefined} timezone="UTC" />)
     await user.click(screen.getByRole('button', { name: /Complete/ }))
     const submit = screen.getByRole('button', { name: 'Submit' }) as HTMLButtonElement
     expect(submit.disabled).toBe(true)
-    await user.type(screen.getByLabelText(/Why is it late/), 'abc')
+    await user.selectOptions(screen.getByLabelText('Reason it is late'), 'other')
+    await user.type(screen.getByLabelText(/Type the reason/), 'abc')
     expect(submit.disabled).toBe(true)
-    await user.type(screen.getByLabelText(/Why is it late/), 'de')
+    await user.type(screen.getByLabelText(/Type the reason/), 'de')
     expect(submit.disabled).toBe(false)
     await user.click(submit)
     expect(mocks.calls[0].path).toBe('/checklists/instances/7/complete')
     expect((mocks.calls[0].body as { late_reason: string }).late_reason).toBe('abcde')
   })
 
+  it('sends a listed reason as its words', async () => {
+    const user = userEvent.setup()
+    mocks.calls.length = 0
+    render(<ChecklistTaskCard item={task({})} staff={[]} onChanged={() => undefined} timezone="UTC" />)
+    await user.click(screen.getByRole('button', { name: /Complete/ }))
+    await user.selectOptions(screen.getByLabelText('Reason it is late'), 'Opening or closing time changed')
+    expect(screen.queryByLabelText(/Type the reason/)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Submit' }))
+    expect((mocks.calls[0].body as { late_reason: string }).late_reason).toBe('Opening or closing time changed')
+  })
+
   it('does not ask a task that is not overdue for a reason', async () => {
     const user = userEvent.setup()
     render(<ChecklistTaskCard item={task({ effective_status: 'in_progress' })} staff={[]} onChanged={() => undefined} timezone="UTC" />)
     await user.click(screen.getByRole('button', { name: /Complete/ }))
-    expect(screen.queryByLabelText(/Why is it late/)).toBeNull()
+    expect(screen.queryByLabelText('Reason it is late')).toBeNull()
     expect((screen.getByRole('button', { name: 'Submit' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
