@@ -43,6 +43,7 @@ export interface Lot {
   thawed_at: string | null
   children?: Lot[]
   mixed_from?: string[] | null
+  from_codes?: string[]  // the lot(s) this one was cut from or made from
   balance?: Balance | null
 }
 

@@ -1026,3 +1026,14 @@ def test_a_back_dated_defrost_past_its_use_by_is_saved_only_as_a_record_with_a_r
     assert client.post(f"{LOTS}/{got['id']}/split", headers=cook, json={"parts": [part(condition="thawed")]}).status_code == 409   # a record only: past its use-by
     timeline = client.get(f"{LOTS}/{got['id']}", headers=m).json()["timeline"]
     assert any("Back-dated record" in e["detail"] and "Forgot to record it on the day" in e["detail"] for e in timeline)
+
+
+def test_the_lot_list_says_what_a_lot_was_cut_from_and_what_is_left_of_a_lot_with_portions(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    items = client.get(f"{LOTS}?size=50", headers=m).json()["items"]
+    by_id = {x["id"]: x for x in items}
+    assert by_id[child["id"]]["from_codes"] == [lot["code"]]                       # the portions say which lot they were cut from
+    assert by_id[lot["id"]]["from_codes"] == []
+    balance = by_id[lot["id"]]["balance"]                                           # and the lot they came from says how much is in them and how much is left
+    assert balance["portioned"] > 0 and balance["left"] == round(balance["qty"] - balance["portioned"] - balance["waste"], 2)
+    assert by_id[child["id"]]["balance"] is None

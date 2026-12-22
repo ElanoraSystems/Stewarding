@@ -8,7 +8,7 @@ from urllib.parse import quote, urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from .. import timeutil
 from ..audit import audit
@@ -743,8 +743,18 @@ def list_lots(q: str | None = None, lot_status: str | None = Query(None, alias="
     total, rows = paginate(db, stmt.order_by(Lot.id.desc()), page, size)
     maps = _maps(db)
     items = [_lot(r[0], maps, now) for r in rows]
+    ids = [r[0].id for r in rows]
+    if ids:  # what a lot was cut from (its parent's code) and, for a lot with portions cut from it, what is in them and what is left
+        parent = aliased(Lot)
+        from_codes: dict[int, list[str]] = {}
+        for child_id, code in db.execute(select(LotLink.child_id, parent.code).join(parent, parent.id == LotLink.parent_id).where(LotLink.child_id.in_(ids)).order_by(parent.id)):
+            from_codes.setdefault(child_id, []).append(code)
+        has_parts = set(db.scalars(select(LotLink.parent_id).where(LotLink.parent_id.in_(ids)).distinct()))
+        for item, row in zip(items, rows):
+            item["from_codes"] = from_codes.get(row[0].id, [])
+            if kind != "received":
+                item["balance"] = balance(db, row[0]) if row[0].id in has_parts else None
     if kind == "received":
-        ids = [r[0].id for r in rows]
         made = dict(db.execute(select(LotLink.parent_id, func.count()).where(LotLink.parent_id.in_(ids)).group_by(LotLink.parent_id)).all()) if ids else {}
         parts = dict(db.execute(select(LotLink.parent_id, func.count()).join(Lot, Lot.id == LotLink.child_id).where(
             LotLink.parent_id.in_(ids), Lot.thawed_at.is_not(None)).group_by(LotLink.parent_id)).all()) if ids else {}

@@ -28,8 +28,14 @@ export function LotCard({ lot, onOpen }: { lot: Lot; onOpen: (id: number) => voi
         {!!lot.packs_used && lot.pack_count ? <Badge tone={lot.packs_left ? 'warn' : undefined}>{lot.packs_left} of {lot.pack_count} packs left</Badge> : null}
       </span>
       <span className="mt-auto space-y-0.5 text-xs text-ink-muted">
-        {b ? <span className="block">{amountText(b.left, b.unit)} left of {amountText(b.qty, b.unit)}</span>
-          : lot.qty !== null && <span className="block">{amountText(lot.qty, lot.unit ?? '')}{lot.pack_description ? ` (${lot.pack_count} x ${lot.pack_description})` : ''}</span>}
+        {lot.mixed_from?.length ? <span className="block font-medium text-brand-deep">A mix of {lot.mixed_from.join(', ')}</span>
+          : !!lot.from_codes?.length && <span className="block font-medium text-brand-deep">Cut from {lot.from_codes.join(', ')}</span>}
+        {b ? (
+          <>
+            <span className="block">{amountText(b.qty, b.unit)} in all: {amountText(b.portioned, b.unit)} in portions{b.waste > 0 ? `, ${amountText(b.waste, b.unit)} waste` : ''}</span>
+            <span className={`block font-medium ${b.left <= 0 ? 'text-danger' : 'text-ink'}`}>{amountText(Math.max(b.left, 0), b.unit)} left</span>
+          </>
+        ) : lot.qty !== null && <span className="block">{amountText(lot.qty, lot.unit ?? '')}{lot.pack_description ? ` (${lot.pack_count} x ${lot.pack_description})` : ''}</span>}
         <span className="block">Use by {lot.use_by ? fmtDateTime(lot.use_by) : '-'}</span>
         <span className="block truncate">{lot.supplier ? `${lot.supplier}, ` : ''}{lot.kind === 'portion' ? 'Portioned' : 'Received'} {fmtDateTime(lot.created_at)}</span>
       </span>
