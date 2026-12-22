@@ -64,7 +64,7 @@ def test_the_checklist_record_shows_who_was_late_and_why_and_hides_the_columns_w
     row = next(r for r in group["rows"] if r["task"] == "Separate and remove waste")
     assert row["late"] == "30 min" and row["late_reason"] == "Waiting for the delivery"
     assert next(r for r in group["rows"] if r["task"] == "Clean drains and remove debris")["late"] == ""
-    assert row["_tone"] == {"late": "warn", "late_reason": "warn"}  # amber on screen, in the PDF and in the Excel
+    assert row["_tone"] == {"late": "bad", "late_reason": "bad"}  # red on screen, in the PDF and in the Excel
     assert "_tone" not in next(r for r in group["rows"] if r["task"] == "Clean drains and remove debris")
 
 

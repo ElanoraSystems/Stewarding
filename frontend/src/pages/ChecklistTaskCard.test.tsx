@@ -57,6 +57,12 @@ describe('ChecklistTaskCard late tasks', () => {
     render(<ChecklistTaskCard item={task({ status: 'verified', effective_status: 'verified', late_minutes: 75, late_reason: 'Delivery kept the team busy' })} staff={[]} onChanged={() => undefined} timezone="UTC" />)
     expect(screen.getByText('Late by 1 h 15 min')).toBeTruthy()
     expect(screen.getByText(/Delivery kept the team busy/)).toBeTruthy()
+    expect(screen.getByText('Approved late').className).toMatch(/danger/)    // red, not the green of an on-time approval
+  })
+  it('keeps the green badges for a task done on time', () => {
+    render(<ChecklistTaskCard item={task({ status: 'verified', effective_status: 'verified' })} staff={[]} onChanged={() => undefined} timezone="UTC" />)
+    expect(screen.getByText('Verified').className).toMatch(/ok/)
+    expect(screen.queryByText('Approved late')).toBeNull()
   })
   it('sends where the task was completed when the organization has a work area, and not when it has none', async () => {
     const user = userEvent.setup()

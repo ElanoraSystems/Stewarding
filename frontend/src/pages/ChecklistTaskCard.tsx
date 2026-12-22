@@ -97,9 +97,10 @@ export function ChecklistTaskCard({ item, timezone, staff, onChanged, selection,
   }
 
   const clock = useTick(!!item.opens_at)
+  const lateDone = !!item.late_minutes && (status === 'completed' || status === 'verified')  // recorded late: it stays red after it is done and approved, so a late task never looks like an on-time one
   const notYet = !!item.opens_at && new Date(item.opens_at).getTime() > clock
   return (
-    <div className={cn('border-l-4 px-4 py-3', status === 'overdue' || status === 'failed' ? 'border-l-danger bg-danger/5' : 'border-l-transparent')}>
+    <div className={cn('border-l-4 px-4 py-3', status === 'overdue' || status === 'failed' || lateDone ? 'border-l-danger bg-danger/5' : 'border-l-transparent')}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         {selection && <input type="checkbox" aria-label={`Select ${item.description}`} checked={selection.checked} onChange={selection.onToggle} />}
         <div className="min-w-0 flex-1 basis-64">
@@ -110,8 +111,8 @@ export function ChecklistTaskCard({ item, timezone, staff, onChanged, selection,
             {(item.priority === 'high' || item.priority === 'critical') && <span className="font-medium text-warn">{item.priority} priority</span>}
           </p>
         </div>
-        <StatusBadge status={status} />
-        {!!item.late_minutes && <Badge tone="warn">Late by {fmtLate(item.late_minutes)}</Badge>}
+        {lateDone ? <Badge tone="critical">{status === 'verified' ? 'Approved late' : 'Completed late'}</Badge> : <StatusBadge status={status} />}
+        {!!item.late_minutes && <Badge tone="critical">Late by {fmtLate(item.late_minutes)}</Badge>}
         <div className="flex flex-wrap items-center gap-2">
           {open && can('checklist.complete') && (
             notYet
@@ -133,7 +134,7 @@ export function ChecklistTaskCard({ item, timezone, staff, onChanged, selection,
         </div>
       </div>
       {item.instructions && <p className="mt-1 text-sm text-ink-muted">{item.instructions}</p>}
-      {!!item.late_minutes && item.late_reason && <p className="mt-2 text-sm text-warn">Why it was late: {item.late_reason}</p>}
+      {!!item.late_minutes && item.late_reason && <p className="mt-2 text-sm text-danger">Why it was late: {item.late_reason}</p>}
       {item.comment && <p className="mt-2 whitespace-pre-line rounded bg-surface-muted p-2 text-sm">{item.comment}</p>}
       {item.waive_reason && <p className="mt-1 text-sm text-ink-muted">Waived: {item.waive_reason}</p>}
 
