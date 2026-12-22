@@ -24,6 +24,16 @@ def _fit(text: str, font: str, size: float, width: float, limit: int) -> list[st
     return lines
 
 
+def _shrink(text: str, font: str, size: float, width_mm: float, floor: float) -> tuple[str, float]:
+    """One line made to fit its width: the font gets smaller (never below `floor`) before anything is cut off with dots."""
+    text = " ".join(text.split())
+    while size > floor and stringWidth(text, font, size) > width_mm * mm:
+        size = round(size - 0.1, 2)
+    if stringWidth(text, font, size) <= width_mm * mm:
+        return text, size
+    return _clip(text, font, size, width_mm), size
+
+
 def _side(info: dict) -> list[tuple[str, bool]]:
     """Short lines under the item name, to the right of the QR code: which pack this is, and where the meat came from."""
     lines = [((info.get("pack") or "").upper(), True), ((info.get("warning") or "").upper(), True), (f"Origin: {info['origin']}" if info.get("origin") else "", False)]
@@ -82,7 +92,9 @@ def _boxed_layout(info: dict) -> list[dict]:
     dates = "  ".join(part for part in (f"Prod {info['produced']}" if info.get("produced") else "", f"Exp {info['expiry']}" if info.get("expiry") else "") if part)
     stamped = f"{info.get('stamp_label', 'Received')} {info['stamped']}" + (f" by {info['by']}" if info.get("by") else "") if info.get("stamped") else ""
     for text in (f"Supplier: {info['supplier']}" if info.get("supplier") else "", dates, stamped):
-        add(_clip(text, font(False), 6.6, BOX_COL_W), 6.6)
+        if text:
+            fitted, size = _shrink(text, font(False), 6.6, BOX_COL_W, 5.4)
+            add(fitted, size)
     return out
 
 
@@ -265,18 +277,40 @@ html, body { margin: 0; padding: 0; background: #fff; font-family: Helvetica, Ar
 .custom .facts { top: 28mm; font-size: 7.5pt; max-height: 28mm }
 .boxed .meta { max-height: 16mm; overflow: hidden }
 .boxed .condline { font-size: 6.8pt; white-space: normal; max-height: 5.4mm }
-.boxed .facts div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.boxed .facts div { white-space: nowrap; line-height: 1; margin-bottom: 0.1mm }
 .boxed .qr { top: 35.5mm; width: 16mm; height: 16mm }
 .boxed .datebox { left: 22mm; top: 35.5mm; width: 25mm; height: 16mm; border-top: 0.3mm dashed #000 }
 .boxed .datebox::before, .boxed .datebox::after { content: ""; position: absolute; bottom: 0; width: 2mm; height: 2mm; border-bottom: 0.3mm solid #000 }
 .boxed .datebox::before { left: 0; border-left: 0.3mm solid #000 }
 .boxed .datebox::after { right: 0; border-right: 0.3mm solid #000 }
 .boxed .datebox span { position: absolute; left: 1.5mm; font-size: 5pt; line-height: 1; white-space: nowrap }
-.boxed .facts { top: 52.4mm }
-.boxed .band { top: 61mm; height: 8mm; border: 0; border-top: 0.3mm dashed #000; border-bottom: 0.3mm dashed #000; padding-top: 0.6mm }
-.boxed .code { top: 69.8mm }
+.boxed .facts { top: 51.9mm; max-height: none; overflow: visible }
+.boxed .band { top: 62.4mm; height: 8mm; border: 0; border-top: 0.3mm dashed #000; border-bottom: 0.3mm dashed #000; padding-top: 0.6mm }
+.boxed .code { top: 70.9mm }
 @media screen { body { background: #e5e7eb; padding: 12px } .label { margin: 0 0 12px; box-shadow: 0 1px 4px rgba(0,0,0,.3) } }
 '''
+
+
+def _portrait_facts(info: dict) -> list[tuple[str, float]]:
+    """The supplier, dates and received lines of the portrait label with the size each needs. The supplier may take two lines; the dates shrink and use short words, and take a second line rather than lose the expiry. Four lines fit at full size; five fit when all are a little smaller."""
+    width = 44.0
+    blocks: list[list[tuple[str, float]]] = []
+    for line in _facts(info):
+        if line.startswith("Supplier:"):
+            blocks.append([(part, 6.4) for part in _fit(line, "Helvetica", 6.4, width * mm, 2)])
+            continue
+        short = line.replace("Produced", "Prod").replace("Expiry", "Exp")
+        fitted = None
+        for variant in (line, short):
+            text, size = _shrink(variant, "Helvetica", 6.6, width, 5.6)
+            if text == " ".join(variant.split()):
+                fitted = [(text, size)]
+                break
+        blocks.append(fitted or [(part, 6.0) for part in _fit(short, "Helvetica", 6.0, width * mm, 2)])
+    lines = [line for block in blocks for line in block]
+    if len(lines) > 4:  # a long supplier and long dates: everything smaller so five lines still fit above the use-by band
+        lines = [(text, min(size, 5.4)) for text, size in lines]
+    return lines
 
 
 def _boxed_portrait(info: dict, flip: bool) -> str:
@@ -284,7 +318,7 @@ def _boxed_portrait(info: dict, flip: bool) -> str:
     e = html.escape
     meta = "".join(f'<div class="{"pack" if bold else "origin"}">{e(line)}</div>' for line, bold in _side(info) if not line.startswith("Origin:"))
     meta += f'<div class="origin condline">{e(info.get("condition") or "")}</div>' + (f'<div class="origin">{e("Origin: " + info["origin"])}</div>' if info.get("origin") else "")
-    facts = "".join(f"<div>{e(line)}</div>" for line in _facts(info))
+    facts = "".join(f'<div style="font-size:{size}pt">{e(text)}</div>' for text, size in _portrait_facts(info))
     use_by = e(info["use_by"]) if info.get("use_by") else "NOT SET"
     caps = "".join(f'<span style="top:{c["base"] - BOX_Y - c["size"] * 0.3528 * 0.8:.2f}mm;font-weight:{"bold" if c["bold"] else "normal"};font-size:{c["size"]}pt">{e(c["text"])}</span>' for c in _box_captions())
     return (f'<div class="label boxed{" flip" if flip else ""}"><div class="item">{e(info["item"])}</div><div class="detail">{e(info.get("detail") or "")}</div><div class="meta">{meta}</div>'
