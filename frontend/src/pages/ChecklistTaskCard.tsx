@@ -57,6 +57,9 @@ interface TaskCardProps {
   headsUp?: string  // shown in the Complete dialog, e.g. that an earlier day's tasks are still open
 }
 
+export const LATE_REASONS = ['Opening or closing time changed', 'Short staffed', 'Busy service', 'Delivery or supplier delay', 'Equipment not working', 'Event or large booking', 'Forgot to record it on time', 'App, tablet or network not available'] as const
+const OTHER = 'other'
+
 export function ChecklistTaskCard({ item, timezone, staff, onChanged, selection, headsUp }: TaskCardProps) {
   const { me } = useAuth()
   const run = useRun()
@@ -64,7 +67,9 @@ export function ChecklistTaskCard({ item, timezone, staff, onChanged, selection,
   const [dialog, setDialog] = useState<Dialog>(null)
   const [decide, setDecide] = useState<Decision | null>(null)
   const [comment, setComment] = useState('')
+  const [lateChoice, setLateChoice] = useState('')  // a listed reason, or OTHER to type one
   const [lateReason, setLateReason] = useState('')
+  const lateFinal = lateChoice === OTHER ? lateReason.trim() : lateChoice
   const [reading, setReading] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [assignee, setAssignee] = useState('')
@@ -84,7 +89,7 @@ export function ChecklistTaskCard({ item, timezone, staff, onChanged, selection,
   async function complete() {
     const ok = await run(async () => {
       const evidence = file ? await uploadFile(file) : null
-      await api(`${base}/complete`, { body: { ...(me?.geofence_checklists ? await currentPosition() : {}), comment: comment || null, reading: reading === '' ? null : Number(reading), evidence_path: evidence, late_reason: status === 'overdue' ? lateReason.trim() : null } })
+      await api(`${base}/complete`, { body: { ...(me?.geofence_checklists ? await currentPosition() : {}), comment: comment || null, reading: reading === '' ? null : Number(reading), evidence_path: evidence, late_reason: status === 'overdue' ? lateFinal : null } })
     }, 'Task submitted')
     if (ok) {
       setDialog(null)
@@ -97,9 +102,10 @@ export function ChecklistTaskCard({ item, timezone, staff, onChanged, selection,
   }
 
   const clock = useTick(!!item.opens_at)
+  const lateDone = !!item.late_minutes && (status === 'completed' || status === 'verified')  // recorded late (the time it was done, never when it was approved): it stays red after it is approved, so a late task never looks like an on-time one
   const notYet = !!item.opens_at && new Date(item.opens_at).getTime() > clock
   return (
-    <div className={cn('border-l-4 px-4 py-3', status === 'overdue' || status === 'failed' ? 'border-l-danger bg-danger/5' : 'border-l-transparent')}>
+    <div className={cn('border-l-4 px-4 py-3', status === 'overdue' || status === 'failed' || lateDone ? 'border-l-danger bg-danger/5' : 'border-l-transparent')}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         {selection && <input type="checkbox" aria-label={`Select ${item.description}`} checked={selection.checked} onChange={selection.onToggle} />}
         <div className="min-w-0 flex-1 basis-64">
@@ -110,8 +116,8 @@ export function ChecklistTaskCard({ item, timezone, staff, onChanged, selection,
             {(item.priority === 'high' || item.priority === 'critical') && <span className="font-medium text-warn">{item.priority} priority</span>}
           </p>
         </div>
-        <StatusBadge status={status} />
-        {!!item.late_minutes && <Badge tone="warn">Late by {fmtLate(item.late_minutes)}</Badge>}
+        {lateDone ? <Badge tone="critical">{status === 'verified' ? 'Approved, recorded late' : 'Completed late'}</Badge> : <StatusBadge status={status} />}
+        {!!item.late_minutes && <Badge tone="critical">Late by {fmtLate(item.late_minutes)}</Badge>}
         <div className="flex flex-wrap items-center gap-2">
           {open && can('checklist.complete') && (
             notYet
@@ -133,7 +139,7 @@ export function ChecklistTaskCard({ item, timezone, staff, onChanged, selection,
         </div>
       </div>
       {item.instructions && <p className="mt-1 text-sm text-ink-muted">{item.instructions}</p>}
-      {!!item.late_minutes && item.late_reason && <p className="mt-2 text-sm text-warn">Why it was late: {item.late_reason}</p>}
+      {!!item.late_minutes && item.late_reason && <p className="mt-2 text-sm text-danger">Why it was late: {item.late_reason}</p>}
       {item.comment && <p className="mt-2 whitespace-pre-line rounded bg-surface-muted p-2 text-sm">{item.comment}</p>}
       {item.waive_reason && <p className="mt-1 text-sm text-ink-muted">Waived: {item.waive_reason}</p>}
 
@@ -147,14 +153,21 @@ export function ChecklistTaskCard({ item, timezone, staff, onChanged, selection,
             </Field>
           )}
           {status === 'overdue' && (
+            <>
             <Field label="This task is overdue. Why is it late?">
-              <Input value={lateReason} maxLength={500} placeholder="At least 5 characters" onChange={(e) => setLateReason(e.target.value)} />
+              <Select aria-label="Reason it is late" value={lateChoice} onChange={(e) => setLateChoice(e.target.value)}>
+                <option value="">Choose a reason</option>
+                {LATE_REASONS.map((text) => <option key={text} value={text}>{text}</option>)}
+                <option value={OTHER}>Other (type the reason)</option>
+              </Select>
             </Field>
+            {lateChoice === OTHER && <Field label="Type the reason"><Input value={lateReason} maxLength={500} placeholder="At least 5 characters" onChange={(e) => setLateReason(e.target.value)} /></Field>}
+            </>
           )}
           <Field label="Comment (optional)"><Input value={comment} onChange={(e) => setComment(e.target.value)} /></Field>
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setDialog(null)}>Cancel</Button>
-            <Button disabled={status === 'overdue' && lateReason.trim().length < 5} onClick={complete}>Submit</Button>
+            <Button disabled={status === 'overdue' && lateFinal.length < 5} onClick={complete}>Submit</Button>
           </div>
         </div>
       </Modal>
