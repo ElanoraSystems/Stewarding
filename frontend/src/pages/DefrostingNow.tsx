@@ -8,7 +8,7 @@ import { useApi } from '@/lib/useApi'
 import { DefrostDoneModal, type DefrostLimits } from '@/pages/trace/DefrostModals'
 import type { Lot } from '@/pages/trace/types'
 
-interface Item { id: number; code: string; item: string | null; location: string | null; qty: number | null; unit: string | null; started_at: string; minutes: number; limits: DefrostLimits }
+interface Item { id: number; code: string; item: string | null; location: string | null; qty: number | null; unit: string | null; started_at: string; minutes: number; max_hours?: number; over_limit?: boolean; limits: DefrostLimits }
 interface Entry { start_reading_id: number; item: string | null; equipment: string; started_at: string; minutes: number }
 
 export const elapsed = (minutes: number) => (minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`)
@@ -19,6 +19,7 @@ export function DefrostingNow() {
   const { data, reload } = useApi<{ total: number; items: Item[]; entries: Entry[] }>(me?.permissions.includes('lot.view') ? '/lots/defrosting' : null)
   const [finishing, setFinishing] = useState<Item | null>(null)
   const canFinish = me?.permissions.includes('lot.split') ?? false
+  const isManager = me?.permissions.includes('lot.manage') ?? false
   if (!data || data.total === 0) return null
   return (
     <Card>
@@ -32,8 +33,11 @@ export function DefrostingNow() {
                 <span className="text-xs text-ink-muted">Time in {fmtDateTime(x.started_at)}{x.location ? ` - ${x.location}` : ''}</span>
               </Link>
               <span className="flex shrink-0 items-center gap-2">
-                <span className="font-medium tabular-nums">{elapsed(x.minutes)}</span>
-                {canFinish && <Button type="button" size="sm" variant="outline" onClick={() => setFinishing(x)}>Record time out</Button>}
+                <span className="flex flex-col items-end gap-1">
+                  <span className={`font-medium tabular-nums ${x.over_limit ? 'text-danger' : ''}`}>{elapsed(x.minutes)}</span>
+                  {!!x.max_hours && <span role="img" aria-label={`${Math.min(100, Math.round((x.minutes / (x.max_hours * 60)) * 100))}% of the ${x.max_hours} hour limit`} className="h-1.5 w-24 overflow-hidden rounded-full bg-surface-muted"><span className={`block h-full ${x.over_limit ? 'bg-danger' : 'bg-warn'}`} style={{ width: `${Math.min(100, (x.minutes / (x.max_hours * 60)) * 100)}%` }} /></span>}
+                </span>
+                {x.over_limit && !isManager ? <span className="text-xs font-medium text-danger">Manager only</span> : canFinish && <Button type="button" size="sm" variant="outline" onClick={() => setFinishing(x)}>{x.over_limit ? 'Record late time out' : 'Record time out'}</Button>}
               </span>
             </li>
           ))}

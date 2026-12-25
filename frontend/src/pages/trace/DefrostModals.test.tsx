@@ -5,6 +5,7 @@ import { DefrostDoneModal, ThawModal } from '@/pages/trace/DefrostModals'
 import type { Lot } from '@/pages/trace/types'
 
 const mocks = vi.hoisted(() => ({ api: vi.fn(async () => ({ completed: true })) }))
+vi.mock('@/components/RecentActivityNotice', () => ({ useRecentActivity: () => ({ notice: null, ok: true }) }))
 vi.mock('@/lib/api', () => ({ api: mocks.api }))
 vi.mock('@/lib/toast', () => ({ useRun: () => async (action: () => Promise<unknown>) => (await action(), true), useToast: () => vi.fn() }))
 

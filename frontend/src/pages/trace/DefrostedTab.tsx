@@ -2,6 +2,9 @@ import { useNavigate } from 'react-router-dom'
 import { Search } from 'lucide-react'
 import { useState } from 'react'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { useAuth } from '@/lib/auth'
+import { UnlinkedDefrostsModal } from '@/pages/UnlinkedDefrostsModal'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Pagination } from '@/components/ui/pagination'
@@ -12,7 +15,7 @@ import { amountText } from '@/lib/units'
 import { Facts } from '@/pages/trace/LotFamily'
 import { STATUS_LABEL, STATUS_TONE, type Lot } from '@/pages/trace/types'
 
-type Row = Lot & { finished_at: string | null; finish_note: string | null; from_lot: string | null; minutes: number | null }
+type Row = Lot & { finished_at: string | null; finish_note: string | null; from_lot: string | null; minutes: number | null; portions?: string[]; over_limit?: boolean }
 const STATES = [['all', 'All'], ['progress', 'Defrosting now'], ['finished', 'Defrosted']] as const
 const SIZE = 15
 const dayKey = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString('en-CA') : '')
@@ -29,6 +32,10 @@ export function DefrostedTab() {
   const [state, setState] = useState<'all' | 'progress' | 'finished'>('all')
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
+  const { me } = useAuth()
+  const [linking, setLinking] = useState(false)
+  const unlinked = useApi<unknown[]>(me?.permissions.includes('lot.manage') ? '/lots/unlinked-defrosts' : null)
+  const waiting = Array.isArray(unlinked.data) ? unlinked.data.length : 0
   const navigate = useNavigate()
   const setOpen = (id: number) => navigate(`/traceability/lot/${id}`)
   const { data, loading } = useApi<{ total: number; items: Row[] }>(`/lots/defrosted${qs({ state, q: search, page, size: SIZE })}`)
@@ -39,6 +46,7 @@ export function DefrostedTab() {
           <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-ink-muted" aria-hidden />
           <Input aria-label="Search defrosted lots" className="pl-9" placeholder="Lot code, food or supplier lot" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1) }} />
         </div>
+        {waiting > 0 && <Button type="button" variant="outline" onClick={() => setLinking(true)}>Entries with no lot ({waiting})</Button>}
         <div role="group" aria-label="Defrosting state" className="flex flex-wrap gap-2">
           {STATES.map(([key, text]) => (
             <button key={key} type="button" aria-pressed={state === key} onClick={() => { setState(key); setPage(1) }}
@@ -58,6 +66,7 @@ export function DefrostedTab() {
                     <span className="flex flex-wrap items-center gap-1.5">
                       <Badge>{x.kind === 'portion' ? 'Portion lot' : 'Whole lot'}</Badge>
                       <Badge tone={x.finished_at ? 'ok' : 'warn'}>{x.finished_at ? 'Defrosted' : 'Defrosting now'}</Badge>
+                      {x.over_limit && <Badge tone="critical">Past the longest defrost</Badge>}
                       <Badge tone={STATUS_TONE[x.status]}>{STATUS_LABEL[x.status]}</Badge>
                     </span>
                   </span>
@@ -70,12 +79,14 @@ export function DefrostedTab() {
                     <span>{x.finished_at ? `Time out ${fmtDateTime(x.finished_at)}` : `Waiting for the time out, ${since(x.minutes ?? 0)} so far`}</span>
                     {x.finish_note && <span>{x.finish_note}</span>}
                   </span>
+                  {!!x.portions?.length && <span className="block text-xs text-ink-muted">Portions cut from it: {x.portions.join(', ')}</span>}
                 </button>
               </Card>
             </li>
           ))}
         </ul>
       )}
+      <UnlinkedDefrostsModal open={linking} onClose={() => setLinking(false)} onChanged={unlinked.reload} />
       <Pagination page={page} size={SIZE} total={data?.total ?? 0} onPage={setPage} />
     </div>
   )

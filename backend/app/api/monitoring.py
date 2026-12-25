@@ -1,3 +1,4 @@
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -27,6 +28,9 @@ from ..services.monitoring import (waiting_for_time_out, CLOSED_ACTIONS, LEVEL_L
                                   resolve_alerts, resolve_chain, UNTIMED_KINDS)
 from .equipment import serialize as serialize_equipment
 from .uploads import is_valid_evidence
+
+FROM_LOT: ContextVar[bool] = ContextVar("from_lot", default=False)  # the entry is being made by a lot's own defrost, which has already thawed the lot
+
 
 router = APIRouter(prefix="/api/monitoring", tags=["monitoring"])
 
@@ -365,6 +369,17 @@ def _record(db: Session, user: User, body: ReadingIn, at: datetime | None = None
                 body.reference = cooked.reference  # the cooking record's own name, so the two steps cannot drift apart
             cooked_day = cooked.recorded_at
     lots = _lots_used(db, user, sched, body, start)
+    if eq.kind == "Defrosting" and sched.phase == "start" and body.retest_of_id is None and not FROM_LOT.get():
+        for lot in lots:  # one defrost, one record: a lot already thawed cannot be put into defrosting again
+            logged = lot.condition == "thawed" and lot.thawed_at is not None and db.scalar(  # its defrost already has a time in in this log
+                select(TemperatureReading.id).join(ReadingLot, ReadingLot.reading_id == TemperatureReading.id).join(EquipmentSchedule, EquipmentSchedule.id == TemperatureReading.schedule_id).join(
+                    Equipment, Equipment.id == TemperatureReading.equipment_id).where(ReadingLot.lot_id == lot.id, Equipment.kind == "Defrosting", EquipmentSchedule.phase == "start",
+                    TemperatureReading.rejected_at.is_(None), TemperatureReading.recorded_at >= lot.thawed_at - timedelta(minutes=5)).limit(1))
+            if logged:
+                since = timeutil.local_text(lot.thawed_at, db.get(Location, lot.location_id).timezone)
+                raise HTTPException(status.HTTP_409_CONFLICT, f"{lot.code} is already defrosting or defrosted (time in {since}). Record its time out instead, or use the portions cut from it")
+        if not lots and body.cooked_from_id is None and (body.reference or "").strip() and len((body.comment or "").strip()) < 5:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose the lot. If this food is not a lot, say why in the comment (for example: made in the kitchen, not received)")
     reference = ", ".join(lot.code for lot in lots)[:120] if lots else (start.reference if start else (body.reference or "").strip() or None)
     if reference and not lots and sched.phase is None and eq.kind == batches.COOKING_KIND and body.retest_of_id is None:
         reference = batches.label_for(db, eq.location_id, reference, at or timeutil.utc_now())  # a dish cooked in house: name, day cooked and a number, from the start

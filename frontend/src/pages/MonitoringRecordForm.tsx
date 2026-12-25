@@ -5,6 +5,7 @@ import { Field } from '@/components/ui/field'
 import { DateInput } from '@/components/ui/date-input'
 import { SignedNumberInput } from '@/components/ui/signed-number-input'
 import { Input } from '@/components/ui/input'
+import { DefrostLotPicker } from '@/components/DefrostLotPicker'
 import { LotPicker, type LotChoice } from '@/components/LotPicker'
 import { SignaturePad } from '@/components/SignaturePad'
 import { Select } from '@/components/ui/select'
@@ -435,8 +436,10 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
         )}
         {needsLots && (
           <div role="group" aria-labelledby="lots-label" className="space-y-1.5 text-sm font-medium">{/* a div, not a Field: a label around the picker hands taps on its list to the first control inside it, which loses the tap on a phone */}
-            <span id="lots-label">Food lot or lots, or type what it is</span>
-            <LotPicker value={lots} onChange={setLots} allowCustom={{ value: reference, onChange: setReference }} />
+            <span id="lots-label">{selected?.kind === 'Defrosting' ? 'Which frozen lot is being defrosted' : 'Food lot or lots, or type what it is'}</span>
+            {selected?.kind === 'Defrosting' && !!selected
+              ? <DefrostLotPicker locationId={selected.location_id} value={lots} onChange={(l) => { setLots(l); if (l.length) { setCookedFrom(null) } }} noLot={{ name: reference, onName: (t) => { setReference(t); if (t) setLots([]); setCookedFrom(null) }, reason: comment, onReason: setComment }} />
+              : <LotPicker value={lots} onChange={setLots} allowCustom={{ value: reference, onChange: setReference }} />}
             {picksBatch && batches.length > 0 && (
               <div className="mt-2 space-y-1">
                 <p className="text-xs text-ink-muted">Cooked in the kitchen ({selected?.kind === 'Defrosting' ? 'last 90 days' : 'last 5 days'}). Tap one to use it:</p>
@@ -489,12 +492,12 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
           </Field>
         </div>
       )}
-      <Field label="Comments (optional)"><Input value={comment} onChange={(e) => setComment(e.target.value)} /></Field>
+      {!(selected?.kind === 'Defrosting' && needsLots && lots.length === 0 && reference.trim() !== '') && <Field label="Comments (optional)"><Input value={comment} onChange={(e) => setComment(e.target.value)} /></Field>}
       <Field label="Photo evidence (optional)">
         <Input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
       </Field>
       <div className="sticky -bottom-5 -mx-6 -mb-5 border-t border-border bg-surface px-6 py-4">
-        <Button type="submit" className="w-full sm:w-auto" disabled={busy || alreadyDone || !complete || (foods !== null && !pick) || (needsReference && reference.trim() === '' && lots.length === 0) || (needsLots && lots.length === 0 && reference.trim() === '')}>
+        <Button type="submit" className="w-full sm:w-auto" disabled={busy || alreadyDone || !complete || (foods !== null && !pick) || (needsReference && reference.trim() === '' && lots.length === 0) || (needsLots && lots.length === 0 && reference.trim() === '') || (selected?.kind === 'Defrosting' && needsLots && lots.length === 0 && !chosenBatch && comment.trim().length < 5)}>
           {busy ? 'Saving...' : prefill?.retestOf ? 'Record retest' : cycle.length > 1 ? 'Record all' : 'Record check'}
         </Button>
       </div>
