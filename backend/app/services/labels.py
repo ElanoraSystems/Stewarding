@@ -42,12 +42,9 @@ def _side(info: dict) -> list[tuple[str, bool]]:
 
 def _facts(info: dict) -> list[str]:
     """The readable lines under the item: who supplied it, the original dates, and when it was received or portioned."""
-    lot_is_code = info.get("supplier_lot") and info["code"].startswith(lot_code(info["supplier_lot"]))
-    supplier = " - ".join(part for part in (info.get("supplier"), f"lot {info['supplier_lot']}" if info.get("supplier_lot") and not lot_is_code else "") if part)
-    dates = "   ".join(part for part in (f"Produced {info['produced']}" if info.get("produced") else "",
-                                         (f"Expiry {info['expiry']}" + (" (limits use-by)" if info.get("expiry_limits") else "")) if info.get("expiry") else "") if part)
+    supplier = info.get("supplier") or ""  # the supplier's batch and the original dates stay on the lot and behind the QR code: the label keeps one small date and the big use-by
     stamped = f"{info.get('stamp_label', 'Received')} {info['stamped']}" + (f"  by {info['by']}" if info.get("by") else "") if info.get("stamped") else ""
-    return [line for line in (f"Supplier: {supplier}" if supplier else "", dates, stamped) if line]
+    return [line for line in (f"Supplier: {supplier}" if supplier else "", stamped) if line]
 
 
 # A frozen lot label has a blank dotted box for the outlet to stick the small date-gun label (defrosted, use by) on: two columns, the QR code and the box on the left, the text on the right.
@@ -89,9 +86,8 @@ def _boxed_layout(info: dict) -> list[dict]:
         add(line, 6.8)
     add(_clip(f"Origin: {info['origin']}" if info.get("origin") else "", font(False), 6.8, BOX_COL_W), 6.8)
     y += 1.0
-    dates = "  ".join(part for part in (f"Prod {info['produced']}" if info.get("produced") else "", f"Exp {info['expiry']}" if info.get("expiry") else "") if part)
     stamped = f"{info.get('stamp_label', 'Received')} {info['stamped']}" + (f" by {info['by']}" if info.get("by") else "") if info.get("stamped") else ""
-    for text in (f"Supplier: {info['supplier']}" if info.get("supplier") else "", dates, stamped):
+    for text in (f"Supplier: {info['supplier']}" if info.get("supplier") else "", stamped):
         if text:
             fitted, size = _shrink(text, font(False), 6.6, BOX_COL_W, 5.4)
             add(fitted, size)

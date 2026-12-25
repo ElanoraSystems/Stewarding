@@ -279,9 +279,8 @@ def test_a_frozen_lot_label_has_a_blank_date_gun_area_and_no_thick_use_by_box(cl
 def test_long_supplier_and_date_lines_on_the_portrait_label_are_made_to_fit_not_cut_off():
     from app.services import labels
     info = {"code": "2026102-1-1", "item": "Veal", "condition": "Frozen", "use_by": "21 Jan 2027 11:42", "link": "https://x/l/X", "date_box": True, "supplier": "Fresh Express International Foods Trading LLC",
-            "produced": "03 Mar 2026", "expiry": "21 Feb 2027", "expiry_limits": True, "stamped": "22 Dec 2026 11:42", "stamp_label": "Portioned", "by": "AA"}
+            "produced": "03 Mar 2026", "expiry": "21 Feb 2027", "expiry_limits": True, "stamped": "22 Dec 2026", "stamp_label": "Portioned", "by": "AA"}
     lines = [text for text, _ in labels._portrait_facts(info)]
-    assert len(lines) <= 5 and any("21 Feb 2027" in t for t in lines) and any("limits" in t for t in lines)             # the expiry year is kept
-    assert not any(t.endswith("...") and "Exp" in t for t in lines)
-    short = labels._portrait_facts({**info, "expiry_limits": False})
-    assert [t for t, _ in short][2] == "Produced 03 Mar 2026 Expiry 21 Feb 2027"                                          # fits as it is: full words, a little smaller
+    assert lines == ["Supplier: Fresh Express International", "Foods Trading LLC", "Portioned 22 Dec 2026 by AA"] or (len(lines) <= 4 and lines[0].startswith("Supplier: Fresh Express"))    # the supplier name only: no batch, no produced or expiry dates
+    assert not any(word in " ".join(lines) for word in ("Prod", "Expiry", "Exp ", "limits", "lot "))
+    assert labels._portrait_facts({**info, "supplier_lot": "01181126"}) == labels._portrait_facts(info)                  # the supplier's batch stays off the label (it is behind the QR code)

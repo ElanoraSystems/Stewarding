@@ -248,7 +248,8 @@ def _label(lot: Lot, maps: dict, style: str = "container", froze: tuple[datetime
     return {"code": lot.code, "item": maps["item"].get(lot.food_item_id) or "", "detail": detail, "warning": "Refrozen" if lot.refrozen and lot.condition == "frozen" else "", "condition": (CONDITIONS[lot.condition] + (", keep chilled" if lot.condition == "thawed" else "")) + (", marinated" if lot.marinated else "") + (", possibly refrozen" if lot.refrozen else "") + (f", defrosted {cycles} times" if cycles > 1 else ""),  # defrosted food is held chilled: the outlet reads it on the label
             "supplier": maps["supplier"].get(lot.supplier_id) or "", "supplier_lot": lot.supplier_lot or "", "produced": _day(lot.produced_on),
             "expiry": _day(lot.expiry_on), "expiry_limits": _limited_by_supplier(lot, maps), "stamp_label": "Frozen again" if froze else "Defrosted" if lot.thawed_at else "Portioned" if portion else "Received",
-            "stamped": timeutil.local_text(froze[0] if froze else lot.thawed_at or lot.created_at, tz), "by": _initials(maps["user"].get(froze[1] if froze else lot.thawed_by or lot.created_by)), "use_by": timeutil.local_text(lot.use_by, tz), "location": maps["location"].get(lot.location_id) or "", "origin": lot.origin or ""}
+            "stamped": (timeutil.local_text if lot.thawed_at and not froze else timeutil.local_day)(froze[0] if froze else lot.thawed_at or lot.created_at, tz), "by": _initials(maps["user"].get(froze[1] if froze else lot.thawed_by or lot.created_by)),
+            "use_by": (timeutil.local_day if lot.condition == "frozen" else timeutil.local_text)(lot.use_by, tz), "location": maps["location"].get(lot.location_id) or "", "origin": lot.origin or ""}
 
 
 @router.get("/rules")

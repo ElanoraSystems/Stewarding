@@ -342,8 +342,7 @@ def test_a_portion_limited_by_the_supplier_date_says_so_on_its_label_and_in_the_
     free = client.post(f"{LOTS}/{long['id']}/split", headers=cook, json={"temp_c": 3, "parts": [part(condition="frozen", size=200, unit="g", count=1)]}).json()["lots"][0]
     assert free["use_by_limited"] is False
     from app.services.labels import _facts
-    assert any("(limits use-by)" in line for line in _facts({"code": "X", "expiry": "05 Mar 2026", "expiry_limits": True}))
-    assert not any("limits" in line for line in _facts({"code": "X", "expiry": "05 Mar 2026"}))
+    assert not any("limits" in line or "Expiry" in line for line in _facts({"code": "X", "expiry": "05 Mar 2026", "expiry_limits": True}))   # the supplier date is kept on the lot, not printed
 
 
 def test_a_manager_can_correct_a_portions_dates_but_not_push_the_use_by_past_the_limits(client, login, db, clock):

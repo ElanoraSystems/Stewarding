@@ -226,10 +226,11 @@ def test_labels_show_the_facts_and_come_as_pdf_or_zpl(client, login, db, clock):
     zpl = client.get(f"{LOTS}/labels?ids={child['id']}&fmt=zpl&dpi=300", headers=cook)
     text = zpl.text
     assert zpl.status_code == 200 and text.startswith("^XA") and "^PW886" in text and "^LL591" in text          # 75 x 50 mm at 300 dpi
-    for needle in (child["code"], "Chicken breast", "Al Wazzan Poultry", "B2610-884", "Produced 27 Feb 2026", "Expiry 10 Mar 2026", "Portioned 02 Mar 2026 06:05",
+    for needle in (child["code"], "Chicken breast", "Al Wazzan Poultry", "B2610-884", "Portioned 02 Mar 2026",
                    "24 x 200 g breast portions, vacuum", "USE BY"):
         assert needle in text, needle
-    assert "Received 02 Mar 2026 06:05" in client.get(f"{LOTS}/labels?ids={lot['id']}&fmt=zpl", headers=sup).text
+    assert "Produced" not in text and "Expiry" not in text and "lot B2610" not in text                              # kept on the lot and behind the QR code
+    assert "Received 02 Mar 2026" in client.get(f"{LOTS}/labels?ids={lot['id']}&fmt=zpl", headers=sup).text
     assert client.get(f"{LOTS}/labels?ids=abc", headers=sup).status_code == 400
     assert client.get(f"{LOTS}/labels?ids={lot['id']}", headers=login(STEWARD)).status_code == 403
 
