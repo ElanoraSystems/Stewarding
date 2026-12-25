@@ -535,7 +535,7 @@ def _initials(name: str | None, legend: dict[str, str]) -> str:
     return code
 
 
-CHART_KEY = "Key: tick = done and approved, amber dotted tick = done, awaiting approval, cross = not done or rejected, W = waived, - = not due"
+CHART_KEY = "Key: tick = done and approved, amber dotted tick = done, awaiting approval, red tick = recorded late (when it was approved does not matter), cross = not done or rejected, W = waived, - = not due"
 
 
 def _chart_groups(db: Session, now: datetime, scope, f: Filters, day_from: date, day_to: date) -> list[dict]:
@@ -572,12 +572,14 @@ def _chart_groups(db: Session, now: datetime, scope, f: Filters, day_from: date,
                     states = {state for _, state in items}
                     symbol = ("fail" if states & {"failed", "overdue"} else "pending" if "pending_verification" in states
                               else "waived" if states == {"waived"} else "ok" if states & {"verified", "completed"} else "na")
+                    if symbol in ("ok", "pending") and any(inst.late_minutes for inst, _ in items):
+                        symbol = "late"  # recorded after it was due: red, whether or not it has been approved
                     first = next((inst for inst, _ in items if inst.completed_by), items[0][0])
                     row[f"d{i}"] = {"s": symbol, "by": _initials(names.get(first.completed_by), legend),
                                     "ver": _initials(names.get(first.verified_by), legend)}
                     if symbol != "na" and symbol != "waived":
                         expected += 1
-                        done += symbol in ("ok", "pending")
+                        done += symbol in ("ok", "pending", "late")
                 rows.append(row)
             groups.append({
                 "title": f"{win.loc.name} - {title}", "layout": "chart",

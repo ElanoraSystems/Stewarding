@@ -376,3 +376,28 @@ def test_a_full_month_attendance_sheet_fits_one_landscape_page_per_employee_with
     pdf = exporters._render(title="Employee Attendance Sheet", subtitle="October 2026", org={"name": "Org"}, meta=[("Locations", "Main Kitchen")],
                             sections=[sheet(1), sheet(2)], prepared_by="Manager", generated="now", note="note")
     assert len(re.findall(rb"/Type\s*/Page[^s]", pdf)) == 2
+
+
+def test_checklist_chart_shows_a_task_recorded_late_as_a_red_tick_whether_or_not_it_is_approved(client, login, db, clock):
+    from app.models import ChecklistInstance
+    generate(client, login, db)
+    steward = login(STEWARD)
+    approved, waiting, on_time = find(client, steward, "Clean drains"), find(client, steward, "Separate and remove waste"), find(client, steward, "Clean worktables")
+    for inst in (approved, waiting, on_time):
+        complete(client, steward, inst)
+    verify(client, login(SUP), approved)
+    for row in db.scalars(select(ChecklistInstance).where(ChecklistInstance.task_text.in_(("Clean drains and remove debris", "Separate and remove waste")))):
+        row.late_minutes, row.late_reason = 45, "Busy service"                     # recorded 45 minutes after it was due
+    db.commit()
+    clock.set(2026, 3, 2, 10, 0)
+    doc = get(client, login(MGR), "checklist_chart", location_id=loc_id(db, "MK")).json()
+    chart = next(g for g in doc["groups"] if g.get("layout") == "chart" and "daily" in g["title"])
+    rows = {r["task"]: r for r in chart["rows"]}
+    assert rows["Clean drains and remove debris"]["d0"]["s"] == "late"                # done late and approved: red
+    assert rows["Separate and remove waste"]["d0"]["s"] == "late"                     # done late, awaiting approval: red too
+    assert rows["Clean worktables and food preparation surfaces"]["d0"]["s"] in ("pending", "ok")   # on time: not red
+    assert "red tick" in chart["legend"]
+    csv = client.get(f"{URL}/checklist_chart/export?fmt=csv&date_from=2026-03-02&date_to=2026-03-02", headers=login(MGR)).content.decode("utf-8-sig")
+    assert "✓!" in csv
+    for fmt in ("pdf", "xlsx"):
+        assert client.get(f"{URL}/checklist_chart/export?fmt={fmt}&date_from=2026-03-02&date_to=2026-03-02", headers=login(MGR)).status_code == 200
