@@ -21,8 +21,7 @@ def test_every_completed_checklist_task_waits_for_approval_from_the_supervisor_o
     steward = login(STEWARD)
     task = find(client, steward, "Clean drains")  # an ordinary task with no verification flag
     assert complete(client, steward, task).json()["status"] == "pending_verification"
-    recipients = {n.user_id for n in db.scalars(select(Notification).where(Notification.kind == "verification_needed"))}
-    assert len(recipients) >= 2  # both the supervisor and the manager are asked
+    assert not db.scalars(select(Notification).where(Notification.kind == "verification_needed")).all()  # one task is not the whole checklist
     first = verify(client, login(MGR), task)
     assert first.json()["status"] == "verified"
     assert verify(client, login(SUP), task).status_code == 409  # first come, first served
@@ -117,3 +116,53 @@ def test_a_task_can_only_be_completed_inside_the_work_area(client, login, db, cl
     assert far.status_code == 403 and "complete checklist tasks only within 100 m" in far.json()["detail"]
     assert done(second, latitude=29.3760, longitude=47.9775).status_code == 200  # about 15 m away
     assert done(third, latitude=29.3760, longitude=47.9775).status_code == 200
+
+
+def test_a_finished_checklist_tells_the_approvers_once_not_once_per_task(client, login, db, clock):
+    generate(client, login, db)
+    steward = login(STEWARD)
+    items = client.get("/api/checklists/instances?size=200", headers=steward).json()["items"]
+    one = next(i for i in items if i["description"].startswith("Clean drains"))
+    same = [i for i in items if i["template_name"] == one["template_name"] and i["status"] == "not_started"]
+    assert len(same) >= 2, "the sample checklist needs more than one task"
+    for t in same[:-1]:
+        assert complete(client, steward, t).status_code == 200
+    assert not db.scalars(select(Notification).where(Notification.kind == "verification_needed")).all()
+    assert complete(client, steward, same[-1]).status_code == 200
+    got = db.scalars(select(Notification).where(Notification.kind == "verification_needed")).all()
+    assert len({n.user_id for n in got}) >= 2 and len(got) == len({n.user_id for n in got})  # supervisor and manager, one message each
+    assert "is complete" in got[0].title and f"{len(same)} task" in got[0].title
+
+
+def _whole_checklist(client, login):
+    steward = login(STEWARD)
+    items = client.get("/api/checklists/instances?size=200", headers=steward).json()["items"]
+    one = next(i for i in items if i["description"].startswith("Clean drains"))
+    return steward, [i for i in items if i["template_name"] == one["template_name"] and i["status"] == "not_started"]
+
+
+def test_rejecting_several_tasks_of_one_checklist_is_one_redo_message(client, login, db, clock):
+    generate(client, login, db)
+    steward, same = _whole_checklist(client, login)
+    for t in same:
+        complete(client, steward, t)
+    mgr = login(MGR)
+    for t in same[:3]:
+        assert client.post(f"/api/checklists/instances/{t['id']}/verify", json={"approve": False, "comment": "again"}, headers=mgr).status_code == 200
+    redo = db.scalars(select(Notification).where(Notification.kind == "task_rejected")).all()
+    assert len(redo) == 1 and "3 tasks" in redo[0].title and len((redo[0].body or "").split("\n")) == 3
+
+
+def test_a_finished_checklist_that_needs_no_approval_is_one_completed_message_and_can_be_switched_off(client, login, db, clock):
+    generate(client, login, db)
+    client.put("/api/settings", json={"values": {"approval.checklists": 0}}, headers=login(MGR))
+    steward, same = _whole_checklist(client, login)
+    from app.models import ChecklistTask
+    for task in db.scalars(select(ChecklistTask)):
+        task.requires_verification = False  # nothing in this checklist is flagged, and approval is off for the rest
+    db.commit()
+    for t in same:
+        complete(client, steward, t)
+    done = db.scalars(select(Notification).where(Notification.kind == "checklist_completed")).all()
+    assert done and all("is completed" in n.title for n in done)
+    assert len(done) == len({n.user_id for n in done})

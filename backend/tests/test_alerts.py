@@ -390,3 +390,18 @@ def test_waiving_the_overdue_tasks_closes_their_alerts_at_once_and_takes_them_of
     assert all(n["kind"] not in ("task_overdue", "task_escalated") for n in client.get("/api/notifications", headers=sup).json()["items"])
     assert all(n.resolved_at is not None for kind in ("task_overdue", "task_escalated") for n in notes(db, kind))  # no need to wait for the next minute
     assert all(n["kind"] != "task_escalated" for n in client.get("/api/notifications", headers=m).json()["items"])  # the manager's escalation is gone too
+
+
+def test_several_overdue_tasks_for_one_person_are_one_alert(client, login, db, clock):
+    no_grace(client, login)
+    generate(client, login, db)
+    emps = {e["employee_code"]: e["id"] for e in client.get("/api/employees?size=50", headers=login(MGR)).json()["items"]}
+    tasks = client.get("/api/checklists/instances?size=200", headers=login(SUP)).json()["items"]
+    mine = [t for t in tasks if "Clean drains" in t["description"] or "Clean dishwasher filters" in t["description"]]
+    assert len(mine) == 2
+    for t in mine:
+        client.post(f"/api/checklists/instances/{t['id']}/assign", json={"employee_id": emps["E004"]}, headers=login(SUP))
+    clock.set(2026, 3, 2, 9, 40)
+    run(db, clock)
+    personal = [n for n in notes(db, "task_overdue") if db.get(User, n.user_id).email == "steward.mk@example.test" and "of your tasks are overdue" in n.title]
+    assert len(personal) == 1 and len((personal[0].body or "").split("\n")) == 2

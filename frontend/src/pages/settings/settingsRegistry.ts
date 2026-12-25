@@ -57,6 +57,7 @@ export const SETTINGS: SettingDef[] = [
   { key: 'checklist.day_end_hour', section: 'approvals', kind: 'number', label: 'A task with no time and no shift is due at this hour the next morning (0 for 23:59 the same day)', unit: 'o\'clock' },
   { key: 'checklist.open_before_minutes', section: 'approvals', kind: 'number', label: 'A task with a deadline time opens this long before it (0 for any time that day)', unit: 'minutes' },
   { key: 'checklist.alert_priority', section: 'approvals', kind: 'number', label: 'Overdue alerts: 0 every task, 1 high and critical only, 2 critical only', unit: '0 to 2' },
+  { key: 'checklist.notify_completed', section: 'approvals', kind: 'toggle', label: 'Tell supervisors and managers when a whole checklist is completed and needs no approval (approvers always get one message when a checklist that needs approval is complete)' },
   { key: 'escalation.manager_after_minutes', section: 'approvals', kind: 'number', label: 'Escalate to manager after', unit: 'minutes overdue' },
 
   { key: 'breakage.approval_qty', section: 'breakage', kind: 'number', label: 'Approval needed from this quantity', unit: 'units' },

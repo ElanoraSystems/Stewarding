@@ -51,7 +51,7 @@ function Card({ n, ...p }: { n: Note } & Props) {
           {n.action_needed && <Badge tone="critical">Action needed</Badge>}
         </div>
       </div>
-      {n.body && <p className="mt-1 text-ink-muted">{n.body}</p>}
+      {n.body && <p className="mt-1 whitespace-pre-line text-ink-muted">{n.body}</p>}
       <p className="mt-1 text-xs text-ink-muted">{fmtDateTime(n.created_at)}{n.location_id && ` - ${p.places.get(n.location_id) ?? ''}`}</p>
       <Buttons n={n} {...p} />
     </div>
@@ -83,7 +83,7 @@ function Group({ group, ...p }: { group: Note[] } & Props) {
           {group.map((n) => (
             <li key={n.id} className="px-4 py-3 pl-10">
               <p className={cn(!n.read_at && 'font-semibold')}>{n.title}</p>
-              {n.body && <p className="mt-0.5 text-ink-muted">{n.body}</p>}
+              {n.body && <p className="mt-0.5 whitespace-pre-line text-ink-muted">{n.body}</p>}
               <p className="mt-0.5 text-xs text-ink-muted">{fmtDateTime(n.created_at)}</p>
               <Buttons n={n} {...p} />
             </li>

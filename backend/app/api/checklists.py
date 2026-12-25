@@ -19,7 +19,7 @@ from ..services.checklists import DONE, OPEN, effective_status, overdue_after
 from ..services.alerts import close_stale_alerts
 from ..services.approvals import record_decision
 from ..services.change_history import history
-from ..services.notify import notify, recipients
+from ..services.notify import notify, notify_grouped, recipients
 from ..services.scan import require_scan
 from ..services.settings import get_setting
 from ..services.starter import apply_starter
@@ -380,6 +380,37 @@ def start(instance_id: int, user: User = Depends(require("checklist.complete")),
     return _serialize(inst, task, template, overdue_after(db), _lead(db))
 
 
+OPEN_STATES = ("not_started", "in_progress", "overdue", "failed")
+
+
+def announce_if_finished(db: Session, inst: ChecklistInstance, template: ChecklistTemplate, approvers_of: list[int]) -> None:
+    """When the last task of one run of a checklist (this checklist, place, day and shift) is ticked, tells people once: the approvers how many tasks wait for them, or,
+    when nothing needs approving, the supervisors and managers that it is completed. Ticking the tasks one by one sends nothing."""
+    db.flush()
+    run = (ChecklistTask.template_id == template.id, ChecklistInstance.location_id == inst.location_id, ChecklistInstance.local_date == inst.local_date, ChecklistInstance.shift_key == inst.shift_key)
+    states = list(db.execute(select(ChecklistInstance.status, ChecklistInstance.completed_at).join(ChecklistTask, ChecklistTask.id == ChecklistInstance.task_id).where(*run)).all())
+    if not states or any(state in OPEN_STATES for state, _ in states):
+        return
+    waiting = sum(1 for state, _ in states if state == "pending_verification")
+    stamp = max((at for _, at in states if at), default=None)
+    where = f"{template.name} - {db.get(Location, inst.location_id).name}"
+    key = f"rundone:{template.id}:{inst.location_id}:{inst.local_date:%Y%m%d}:{inst.shift_key}:{stamp:%Y%m%d%H%M%S}" if stamp else f"rundone:{template.id}:{inst.location_id}:{inst.local_date:%Y%m%d}:{inst.shift_key}"
+    if waiting:
+        notify(db, approvers_of, "verification_needed", f"{where} is complete: {waiting} task{'s' if waiting != 1 else ''} waiting for your approval", key=key,
+               location_id=inst.location_id, link="/checklists", priority="high")
+    elif get_setting(db, "checklist.notify_completed"):
+        notify(db, recipients(db, inst.location_id, SUPERVISOR, MANAGER, category="checklists"), "checklist_completed", f"{where} is completed ({len(states)} tasks)", key=key,
+               location_id=inst.location_id, link="/checklists")
+
+
+def notify_redo(db: Session, inst: ChecklistInstance, task: ChecklistTask, template: ChecklistTemplate, revoked_because: str | None, user_id: int | None = None) -> None:
+    """The person who did a task is told to redo it: several tasks of one checklist on one day are one message that lists them."""
+    to = user_id or inst.completed_by
+    line = task.description + (f" (approval revoked: {revoked_because})" if revoked_because else "")
+    notify_grouped(db, [to], "task_rejected", line, group_key=f"redo:{template.id}:{inst.location_id}:{inst.local_date:%Y%m%d}:{inst.shift_key}:{to}",
+                   title=lambda n: f"Redo in {template.name}" + (f": {n} tasks" if n > 1 else f": {task.description}"), location_id=inst.location_id, link="/checklists", priority="high")
+
+
 @router.post("/instances/{instance_id}/complete")
 def complete(instance_id: int, body: CompleteIn, user: User = Depends(require("checklist.complete")),
              db: Session = Depends(get_db)):
@@ -414,11 +445,11 @@ def complete(instance_id: int, body: CompleteIn, user: User = Depends(require("c
     inst.reading, inst.comment, inst.evidence_path = body.reading, body.comment, body.evidence_path
     db.add(TaskCompletion(instance_id=inst.id, user_id=user.id, status=inst.status, comment=body.comment,
                           evidence_path=body.evidence_path))
-    if inst.status == "pending_verification":
-        who = approvers.active_ids(db, template.approvers) if template.approvers else None
-        notify(db, who or recipients(db, inst.location_id, SUPERVISOR, MANAGER, category="checklists"), "verification_needed",
-               f"Verify: {task.description}", key=f"verify:{inst.id}", location_id=inst.location_id,
-               link="/checklists", priority="high")
+    who = approvers.active_ids(db, template.approvers) if template.approvers else None
+    approvers_of = who or recipients(db, inst.location_id, SUPERVISOR, MANAGER, category="checklists")
+    if inst.status == "pending_verification" and task.priority == "critical":  # an urgent task is never hidden in a group
+        notify(db, approvers_of, "verification_needed", f"Verify: {task.description}", key=f"verify:{inst.id}", location_id=inst.location_id, link="/checklists", priority="high")
+    announce_if_finished(db, inst, template, approvers_of)
     db.commit()
     return _serialize(inst, task, template, overdue_after(db, now), _lead(db))
 
@@ -444,8 +475,7 @@ def verify(instance_id: int, body: VerifyIn, user: User = Depends(require("check
     audit(db, user, "checklist.verify" if body.approve else "checklist.reject", "checklist_instance", inst.id,
           {"status": "pending_verification"}, {"status": inst.status})
     if not body.approve and inst.completed_by:
-        notify(db, [inst.completed_by], "task_rejected", f"Redo: {task.description}",
-               key=f"reject:{inst.id}:{now.isoformat()}", location_id=inst.location_id, priority="high")
+        notify_redo(db, inst, task, template, None)
     db.commit()
     return _serialize(inst, task, template, overdue_after(db, now), _lead(db))
 
@@ -501,8 +531,7 @@ def revoke(instance_id: int, body: RevokeIn, user: User = Depends(require("check
     db.add(ApprovalRecord(subject_type="checklist_task", subject_id=inst.id, decision="revoked", decided_by=user.id, reason=body.reason))
     audit(db, user, "checklist.revoke", "checklist_instance", inst.id, before, {"status": "not_started", "reason": body.reason})
     if redo_by:
-        notify(db, [redo_by], "task_rejected", f"Redo: {task.description}", body=f"Approval revoked: {body.reason}",
-               key=f"revoke:{inst.id}:{now.isoformat()}", location_id=inst.location_id, link="/checklists", priority="high")
+        notify_redo(db, inst, task, template, body.reason, redo_by)
     db.commit()
     return _serialize(inst, task, template, overdue_after(db, now), _lead(db))
 

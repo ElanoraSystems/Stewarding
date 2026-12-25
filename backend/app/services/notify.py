@@ -1,6 +1,6 @@
 from datetime import timedelta
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from .. import timeutil
@@ -112,5 +112,29 @@ def notify(db: Session, user_ids, kind: str, title: str, *, key: str, body: str 
                             requires_ack=requires_ack))
         db.flush()
         queue(db, uid, title, body, link, priority, key)
+        created += 1
+    return created
+
+
+def notify_grouped(db: Session, user_ids, kind: str, line: str, *, group_key: str, title, priority: str = "normal",
+                   location_id: int | None = None, link: str | None = None, due_at=None, max_lines: int = 40) -> int:
+    """One notification per recipient and group, added to while it is still unread: each new `line` joins its list and `title(n)` says how many, so twenty
+    things in one checklist are one message and one phone alert, not twenty. Once it has been read the next one starts a new notification."""
+    created = 0
+    for uid in set(user_ids):
+        row = db.scalar(select(Notification).where(Notification.user_id == uid, Notification.kind == kind, Notification.dedupe_key.like(f"{group_key}%"),
+                                                   Notification.read_at.is_(None)).order_by(Notification.id.desc()).limit(1))
+        if row is not None:
+            lines = (row.body or "").split("\n") if row.body else []
+            if line in lines or len(lines) >= max_lines:
+                continue
+            lines.append(line)
+            row.body, row.title = "\n".join(lines), title(len(lines))[:200]
+            continue
+        taken = db.scalar(select(func.count(Notification.id)).where(Notification.user_id == uid, Notification.dedupe_key.like(f"{group_key}%"))) or 0
+        key = group_key if taken == 0 else f"{group_key}:{taken + 1}"
+        db.add(Notification(user_id=uid, kind=kind, title=title(1)[:200], body=line, priority=priority, location_id=location_id, link=link, dedupe_key=key, due_at=due_at))
+        db.flush()
+        queue(db, uid, title(1), line, link, priority, key)
         created += 1
     return created
