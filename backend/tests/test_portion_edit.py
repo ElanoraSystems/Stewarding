@@ -1083,3 +1083,31 @@ def test_the_lot_list_says_what_a_lot_was_cut_from_and_what_is_left_of_a_lot_wit
     balance = by_id[lot["id"]]["balance"]                                           # and the lot they came from says how much is in them and how much is left
     assert balance["portioned"] > 0 and balance["left"] == round(balance["qty"] - balance["portioned"] - balance["waste"], 2)
     assert by_id[child["id"]]["balance"] is None
+
+
+def test_defrost_portion_and_log_dates_cannot_come_before_the_meat_was_received_or_produced(client, login, db, clock):
+    from app import timeutil
+    from app.models import ReadingLot
+    m, sup, cook, lot, child = setup(client, login, db)
+    item = lot["food_item_id"]
+    ago = lambda **kw: (timeutil.utc_now() - timedelta(**kw)).isoformat() + "Z"
+    today = timeutil.utc_now().date()
+    # produced after the day it was received: refused when received, and when the received day is moved
+    late = receive(client, sup, db, item, supplier_lot="PD1", expiry_on="2026-12-30", produced_on=(today + timedelta(days=2)).isoformat())
+    assert late.status_code == 400 and "cannot be after the day it was received" in late.json()["detail"]
+    assert receive(client, sup, db, item, supplier_lot="PD2", expiry_on="2026-12-30", produced_on=(today - timedelta(days=1)).isoformat(), received_at=ago(days=3)).status_code == 400
+    # a defrost cannot start before it was received
+    other = receive(client, sup, db, item, supplier_lot="PD4", condition="frozen", temp_c=-19, qty=10, unit="kg", expiry_on="2026-12-30").json()
+    assert client.post(f"{LOTS}/{other['id']}/thaw", headers=cook, json={"temp_c": -20, "started_at": ago(days=2)}).status_code == 400
+    # a time out cannot be before the time in
+    third = receive(client, sup, db, item, supplier_lot="PD5", condition="frozen", temp_c=-19, qty=10, unit="kg", expiry_on="2026-12-30").json()
+    clock.advance(hours=4)
+    backwards = client.post(f"{LOTS}/{third['id']}/thaw", headers=cook, json={"temp_c": -20, "started_at": ago(hours=1), "finished_at": ago(hours=3), "core_temp_c": 3})
+    assert backwards.status_code == 400 and "time out" in backwards.json()["detail"]
+    # a Defrosting log check on a lot cannot be dated before the lot was received
+    from .test_two_step_logs import checks, make
+    point = make(client, m, db, "defrosting")
+    start = checks(point, "start")[0]
+    before = ago(days=1)
+    refused = client.post("/api/monitoring/readings", headers=m, json={"equipment_id": point["id"], "schedule_id": start["id"], "value": -20, "lot_ids": [other["id"]], "recorded_at": before})
+    assert refused.status_code == 400 and "was received" in refused.json()["detail"]

@@ -824,6 +824,7 @@ def receive_lot(body: ReceiveIn, user: User = Depends(require("lot.receive")), d
     tz = db.get(Location, body.location_id).timezone
     now = timeutil.utc_now()
     arrived = _received_moment(body.received_at, now)
+    _check_produced(body.produced_on, arrived, tz)
     use_by = received_use_by(db, item.food_group, body.condition, arrived, body.expiry_on, tz)
     if use_by is not None and use_by <= now:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This food is already past its expiry date. Reject the delivery instead of receiving it")
@@ -858,6 +859,12 @@ def _received_moment(value: datetime | None, now: datetime) -> datetime:
     if at < now - timedelta(days=RECEIVED_BACK_DAYS):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"The received time cannot be more than {RECEIVED_BACK_DAYS} days ago")
     return min(at, now)
+
+
+def _check_produced(produced: date | None, arrived: datetime, tz: str) -> None:
+    """Food cannot have been produced after the day it was received."""
+    if produced and produced > timeutil.local_date(arrived, tz):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"The production date ({produced.strftime('%d %b %Y')}) cannot be after the day it was received ({timeutil.local_date(arrived, tz).strftime('%d %b %Y')})")
 
 
 EDITABLE = ("food_item_id", "condition", "supplier_id", "supplier_lot", "produced_on", "expiry_on", "temp_c", "qty", "unit", "pack_count", "tag_number", "origin", "note")
@@ -900,6 +907,7 @@ def edit_lot(lot_id: int, body: EditIn, user: User = Depends(any_of("lot.receive
             arrived, date_changed = _received_moment(body.received_at, now), True
             if lot.thawed_at and lot.thawed_at < arrived:
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, "The lot was defrosted before that time, so it cannot have been received then")
+    _check_produced(body.produced_on, arrived, tz)
     use_by = received_use_by(db, item.food_group, body.condition, arrived, body.expiry_on, tz)
     if use_by is not None and use_by <= now:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This food is already past its expiry date, so the lot cannot be kept")
@@ -1631,6 +1639,8 @@ def _finish(db: Session, user: User, lot: Lot, fully: bool, temp_c: Decimal, at:
     """The time out: fully defrosted and the core temperature, on the lot and in the Defrosting log. `at` is when it really finished, if entered late.
     The defrosted shelf life starts here: once defrosting is finished the use-by is counted again from the time out (until then it was counted from the time in)."""
     when = at or now
+    if lot.thawed_at is not None and when < lot.thawed_at - timedelta(minutes=1):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"The time out cannot be before the time in ({timeutil.local_text(lot.thawed_at, db.get(Location, lot.location_id).timezone)}) of {lot.code}")
     too_long = _defrost_too_long(db, lot, when)
     if too_long and "lot.manage" not in permissions_of(user):
         raise HTTPException(status.HTTP_409_CONFLICT, f"Defrosting of {lot.code} started more than {int(get_setting(db, 'defrost.max_hours'))} hours before this time out, so only a manager can record it")

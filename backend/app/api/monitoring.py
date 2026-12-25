@@ -398,6 +398,9 @@ def _record(db: Session, user: User, body: ReadingIn, at: datetime | None = None
             raise HTTPException(status.HTTP_409_CONFLICT, "Record the corrective action before retesting")
 
     now = at or timeutil.utc_now()
+    for lot in lots:  # a check on a lot cannot be dated before the lot was received
+        if now < lot.created_at - timedelta(minutes=2):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"The time cannot be before {lot.code} was received ({timeutil.local_text(lot.created_at, db.get(Location, eq.location_id).timezone)})")
     reading = TemperatureReading(
         equipment_id=eq.id, schedule_id=sched.id, location_id=eq.location_id, recorded_at=now, stage=sched.stage,
         source=sched.source, parameter=sched.parameter, unit=sched.unit, value_type=sched.value_type, value=value,
