@@ -226,10 +226,11 @@ def test_labels_show_the_facts_and_come_as_pdf_or_zpl(client, login, db, clock):
     zpl = client.get(f"{LOTS}/labels?ids={child['id']}&fmt=zpl&dpi=300", headers=cook)
     text = zpl.text
     assert zpl.status_code == 200 and text.startswith("^XA") and "^PW886" in text and "^LL591" in text          # 75 x 50 mm at 300 dpi
-    for needle in (child["code"], "Chicken breast", "Al Wazzan Poultry", "B2610-884", "Produced 27 Feb 2026", "Expiry 10 Mar 2026", "Portioned 02 Mar 2026 06:05",
+    for needle in (child["code"], "Chicken breast", "Al Wazzan Poultry", "B2610-884", "Portioned 02 Mar 2026",
                    "24 x 200 g breast portions, vacuum", "USE BY"):
         assert needle in text, needle
-    assert "Received 02 Mar 2026 06:05" in client.get(f"{LOTS}/labels?ids={lot['id']}&fmt=zpl", headers=sup).text
+    assert "Produced" not in text and "Expiry" not in text and "lot B2610" not in text                              # kept on the lot and behind the QR code
+    assert "Received 02 Mar 2026" in client.get(f"{LOTS}/labels?ids={lot['id']}&fmt=zpl", headers=sup).text
     assert client.get(f"{LOTS}/labels?ids=abc", headers=sup).status_code == 400
     assert client.get(f"{LOTS}/labels?ids={lot['id']}", headers=login(STEWARD)).status_code == 403
 
@@ -797,3 +798,14 @@ def test_deleting_a_lot_removes_the_checks_made_only_from_it_but_not_ones_shared
     assert done.status_code == 200 and done.json()["monitoring_records"] == 1
     db.expire_all()
     assert db.scalar(select(func.count()).select_from(TemperatureReading)) == 1                                  # only the shared check is left
+
+
+def test_the_qr_setting_turns_the_code_off_on_printed_lot_labels(client, login, db, clock):
+    m, sup = login(MGR), login(SUP)
+    item = food(client, m)
+    lot = receive(client, sup, db, item).json()
+    assert "^BQN" in client.get(f"{LOTS}/labels?ids={lot['id']}&fmt=zpl", headers=sup).text                       # on by default
+    assert client.put("/api/settings", headers=m, json={"values": {"labels.show_qr": 0}}).status_code == 200
+    text = client.get(f"{LOTS}/labels?ids={lot['id']}&fmt=zpl", headers=sup).text
+    assert "^BQN" not in text and lot["code"] in text
+    assert 'class="qr"' not in client.get(f"{LOTS}/labels?ids={lot['id']}&fmt=html", headers=sup).text

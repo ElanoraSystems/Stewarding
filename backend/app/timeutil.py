@@ -20,6 +20,11 @@ def local_text(dt: datetime | None, tz: str) -> str:
     return to_local(dt, tz).strftime("%d %b %Y %H:%M") if dt else ""
 
 
+def local_day(dt: datetime | None, tz: str) -> str:
+    """Only the day, as on a frozen label, where the shelf life is long and the time adds nothing."""
+    return to_local(dt, tz).strftime("%d %b %Y") if dt else ""
+
+
 def local_date(dt: datetime, tz: str) -> date:
     return to_local(dt, tz).date()
 

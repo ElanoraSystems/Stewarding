@@ -72,4 +72,5 @@ export const SETTINGS: SettingDef[] = [
   { key: 'lots.lock_delivery_for_butchers', section: 'receiving', kind: 'toggle', label: 'Lock received deliveries for butchers: only a manager can correct a delivery (butchers can still defrost, portion, freeze again and undo)' },
   { key: 'lots.lock_manual_label_for_butchers', section: 'receiving', kind: 'toggle', label: 'Lock the Manual label for butchers: only people who are not butchers can print a hand-typed label' },
   { key: 'defrost.max_hours', section: 'monitoring-rules', kind: 'number', label: 'Longest a defrost may run without its time out (the lot cannot be used after this; only a manager can record a later time out; 0 = no limit)', unit: 'hours' },
+  { key: 'labels.show_qr', section: 'receiving', kind: 'toggle', label: 'Print the QR code on lot labels (turn off to print without it: larger text and lot code; the lot code at the bottom is typed into the app instead)' },
 ]
