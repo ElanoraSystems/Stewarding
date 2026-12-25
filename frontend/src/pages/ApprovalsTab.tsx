@@ -174,7 +174,7 @@ export function ApprovalsTab({ data, loading, reload, onLoadMore }: { data: Wait
                     </p>
                     <p className="mt-0.5 text-xs text-ink-muted">{v.by} · {places.get(v.readings[0].location_id) ?? ''} · {fmtDateTime(v.readings[0].done_at)}</p>
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      {v.readings.map((r) => <span key={r.id} className="inline-flex items-center gap-1"><Badge tone={r.passed ? 'ok' : 'critical'}>{r.stage}: {r.value}</Badge>{r.late_minutes ? <Badge tone="warn">Late by {fmtLate(r.late_minutes)}</Badge> : null}</span>)}
+                      {v.readings.map((r) => <span key={r.id} className="inline-flex items-center gap-1"><Badge tone={r.passed ? 'ok' : 'critical'}>{r.stage}: {r.value}</Badge>{r.late_minutes ? <Badge tone="critical">Late by {fmtLate(r.late_minutes)}</Badge> : null}</span>)}
                     </div>
                     {v.readings.filter((r) => r.comment).map((r) => <p key={r.id} className="mt-1 text-sm text-ink-muted">{r.stage}: {r.comment}</p>)}
                   </div>

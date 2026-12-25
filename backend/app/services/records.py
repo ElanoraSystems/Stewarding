@@ -131,7 +131,7 @@ def _grid_rows(db: Session, eq: Equipment, readings: list[TemperatureReading], a
         row["recorded_by"] = names.get(first.recorded_by, "")
         row["late"] = _late_text(max((r.late_minutes or 0 for r in visit), default=0))
         if row["late"]:
-            tones["late"] = "warn"
+            tones["late"] = "bad"  # red, as a late checklist task is
         rejected = next((r for r in visit if r.rejected_at), None)
         if rejected:
             row["approved_by"] = f"Rejected by {names.get(rejected.rejected_by, '')}: {rejected.reject_reason}"
@@ -235,7 +235,7 @@ def _monitoring_groups(db: Session, locations: list[Location], day_from: date, d
                     "date": when[:11], "time": when[12:], "time_out": out, "check": r.stage[:1].upper() + r.stage[1:].replace("_", " "), "measure": r.parameter,
                     "value": describe(r), "limits": _limits(r),
                     "result": "Pass" if r.passed else "FAIL", "reference": r.reference or "",
-                    "recorded_by": names.get(r.recorded_by, ""), "late": _late_text(r.late_minutes), **({"_tone": {"late": "warn"}} if r.late_minutes else {}),
+                    "recorded_by": names.get(r.recorded_by, ""), "late": _late_text(r.late_minutes), **({"_tone": {"late": "bad"}} if r.late_minutes else {}),
                     "approved_by": f"Rejected by {names.get(r.rejected_by, '')}: {r.reject_reason}" if r.rejected_at
                     else f"{names.get(r.reviewed_by, '')} {timeutil.local_text(r.reviewed_at, loc.timezone)}".strip() if r.reviewed_at else "Awaiting approval",
                     "corrective_action": taken, "probe": probes.get(r.probe_id, "")})

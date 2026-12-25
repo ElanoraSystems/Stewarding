@@ -159,7 +159,7 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
             </dl>
             <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
               {r.corrective_action && <StatusBadge status={r.corrective_action.status} />}
-              {r.late_minutes ? <Badge tone="warn">Late by {fmtLate(r.late_minutes)}</Badge> : null}
+              {r.late_minutes ? <Badge tone="critical">Late by {fmtLate(r.late_minutes)}</Badge> : null}
               {r.capa && <Link className="text-xs font-medium text-brand underline" to={`/capa?open=${r.capa.id}`}>{r.capa.number}</Link>}
               {approvalOf(r)}
             </div>
@@ -186,7 +186,7 @@ export function MonitoringLog({ locationId, equipment, refreshKey }: LogProps) {
               <Td>
                 <Badge tone={!r.passed ? 'critical' : r.warning ? 'warn' : 'ok'}>{!r.passed ? 'Fail' : r.warning ? 'Approaching limit' : 'Pass'}</Badge>
                 {r.corrective_action && <span className="ml-1"><StatusBadge status={r.corrective_action.status} /></span>}
-                {r.late_minutes ? <span className="ml-1"><Badge tone="warn">Late by {fmtLate(r.late_minutes)}</Badge></span> : null}
+                {r.late_minutes ? <span className="ml-1"><Badge tone="critical">Late by {fmtLate(r.late_minutes)}</Badge></span> : null}
                 {r.capa && <Link className="ml-1 text-xs font-medium text-brand underline" to={`/capa?open=${r.capa.id}`}>{r.capa.number}</Link>}
               </Td>
               <Td>{r.recorded_by_name}</Td>
