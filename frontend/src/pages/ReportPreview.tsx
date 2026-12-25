@@ -2,7 +2,7 @@ import { Check, X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { EmptyState, Table, Td, Th } from '@/components/ui/table'
 
-type Cell = string | number | null | { s: 'ok' | 'pending' | 'fail' | 'waived' | 'miss' | 'na'; by?: string; ver?: string }
+type Cell = string | number | null | { s: 'ok' | 'pending' | 'late' | 'fail' | 'waived' | 'miss' | 'na'; by?: string; ver?: string }
 
 export interface RecordGroup {
   title: string
@@ -31,10 +31,10 @@ const toneOf = (row: Record<string, Cell>, key: string): string | undefined => (
 function Mark({ cell }: { cell: Cell }) {
   if (cell === null || typeof cell !== 'object') return <>{cell ?? '-'}</>
   const who = [cell.by, cell.ver].filter(Boolean).join('/')
-  if (cell.s === 'ok' || cell.s === 'pending') {
+  if (cell.s === 'ok' || cell.s === 'pending' || cell.s === 'late') {
     return (
       <span className="flex flex-col items-center" title={who}>
-        <Check className={`h-4 w-4 ${cell.s === 'ok' ? 'text-ok' : 'text-warn'}`} aria-label={cell.s === 'ok' ? 'Done and approved' : 'Done, awaiting approval'} />
+        <Check className={`h-4 w-4 ${cell.s === 'ok' ? 'text-ok' : cell.s === 'late' ? 'text-danger' : 'text-warn'}`} aria-label={cell.s === 'ok' ? 'Done and approved' : cell.s === 'late' ? 'Recorded late' : 'Done, awaiting approval'} />
         <span className="text-[10px] text-ink-muted">{who}</span>
       </span>
     )
