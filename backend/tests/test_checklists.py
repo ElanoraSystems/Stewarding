@@ -120,7 +120,7 @@ def test_verification_flow_blocks_self_approval(client, login, db, clock):
     assert client.post(f"/api/checklists/instances/{task['id']}/verify", json={"approve": False}, headers=sup).status_code == 400
     ok = client.post(f"/api/checklists/instances/{task['id']}/verify", json={"approve": True}, headers=sup)
     assert ok.json()["status"] == "verified" and ok.json()["verified_by"]
-    assert db.scalar(select(Notification.id).where(Notification.kind == "verification_needed"))
+    assert not db.scalar(select(Notification.id).where(Notification.kind == "verification_needed"))  # one task of a checklist is not the whole checklist: nobody is pinged yet
 
 
 def test_supervisor_cannot_verify_own_work_and_rejection_reopens(client, login, db, clock):

@@ -118,17 +118,34 @@ def checklist_alerts(db: Session, location: Location, now: datetime) -> int:
                                   f"Escalation to manager: {plural(count, 'task')} open since {label} - {location.name}",
                                   key=f"esc_mgr:{location.id}:{stamp}{suffix}", priority="critical", location_id=location.id,
                                   due_at=due, link="/checklists", requires_ack=True)
+        mine: dict[int, list[tuple[ChecklistInstance, ChecklistTask]]] = {}
         for inst, task in members:
             if now >= due + grace and inst.assigned_employee_id:
-                emp = db.get(Employee, inst.assigned_employee_id)
-                if emp and emp.user_id:
+                mine.setdefault(inst.assigned_employee_id, []).append((inst, task))
+        for employee_id, theirs in mine.items():  # a person hears once about what is overdue for them at one time, not once for every task
+            emp = db.get(Employee, employee_id)
+            if emp and emp.user_id:
+                if len(theirs) == 1:
+                    inst, task = theirs[0]
                     created += notify(db, [emp.user_id], "task_overdue", f"Your task is overdue: {task.description}",
-                                      key=f"taskover:{inst.id}", priority="high", location_id=location.id, due_at=due,
-                                      link="/checklists")
+                                      key=f"taskover:{inst.id}", priority="high", location_id=location.id, due_at=due, link="/checklists")
+                else:
+                    created += notify(db, [emp.user_id], "task_overdue", f"{len(theirs)} of your tasks are overdue since {label}",
+                                      body="\n".join(task.description for _, task in theirs[:40]), key=f"taskover:{location.id}:{stamp}:{employee_id}:{len(theirs)}",
+                                      priority="high", location_id=location.id, due_at=due, link="/checklists")
+        reached: dict[int, list[ChecklistTask]] = {}
+        for inst, task in members:
             if task.escalation_minutes is not None and now >= due + timedelta(minutes=task.escalation_minutes):
+                reached.setdefault(task.escalation_minutes, []).append((inst, task))
+        for minutes, group in reached.items():  # tasks that reach their own escalation time together are one message
+            if len(group) == 1:
+                inst, task = group[0]
                 created += notify(db, recipients(db, location.id, SUPERVISOR, MANAGER, category="checklists"), "task_escalated",
-                                  f"Escalation: {task.description}", key=f"esc_task:{inst.id}", priority="high",
-                                  location_id=location.id, due_at=due, link="/checklists")
+                                  f"Escalation: {task.description}", key=f"esc_task:{inst.id}", priority="high", location_id=location.id, due_at=due, link="/checklists")
+            else:
+                created += notify(db, recipients(db, location.id, SUPERVISOR, MANAGER, category="checklists"), "task_escalated",
+                                  f"Escalation: {len(group)} tasks still open since {label} - {location.name}", body="\n".join(task.description for _, task in group[:40]),
+                                  key=f"esc_task:{location.id}:{stamp}:{minutes}:{len(group)}", priority="high", location_id=location.id, due_at=due, link="/checklists")
     return created
 
 
