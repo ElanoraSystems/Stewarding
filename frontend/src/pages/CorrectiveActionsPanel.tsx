@@ -23,6 +23,7 @@ interface ActionRow {
   retest_due_at: string | null
   status: string
   equipment_id: number
+  schedule_id?: number
   stage: string
   display: string
   recorded_at: string
@@ -33,7 +34,7 @@ interface PanelProps {
   locationId: number | null
   equipment: EquipmentItem[]
   refreshKey: number
-  onRetest: (equipmentId: number, readingId: number, stage: string) => void
+  onRetest: (equipmentId: number, readingId: number, stage: string, scheduleId?: number) => void
   onChanged: () => void
 }
 
@@ -47,16 +48,18 @@ export function CorrectiveActionsPanel({ locationId, equipment, refreshKey, onRe
   const standardActions = useLookup('corrective_action')
   const [dialog, setDialog] = useState<Dialog>(null)
   const [text, setText] = useState('')
+  const [askRetest, setAskRetest] = useState<ActionRow | null>(null)
   const names = new Map(equipment.map((e) => [e.id, e.name]))
   const open = (data ?? []).filter((a) => a.status !== 'resolved')
 
-  async function send(path: string, body: unknown, success: string) {
+  async function send(path: string, body: unknown, success: string, then?: ActionRow) {
     const ok = await run(() => api(`/monitoring/corrective-actions/${path}`, { body }), success)
     if (ok) {
       setDialog(null)
       setText('')
       reload()
       onChanged()
+      if (then) setAskRetest(then)  // the action is saved: now ask whether to retest straight away
     }
   }
 
@@ -79,7 +82,7 @@ export function CorrectiveActionsPanel({ locationId, equipment, refreshKey, onRe
                     <Button size="sm" onClick={() => setDialog({ kind: 'action', row: a })}>Record action</Button>
                   )}
                   {a.status === 'retest_due' && can('temp.record') && (
-                    <Button size="sm" onClick={() => onRetest(a.equipment_id, a.reading_id, a.stage)}>Record retest</Button>
+                    <Button size="sm" onClick={() => onRetest(a.equipment_id, a.reading_id, a.stage, a.schedule_id)}>Record retest</Button>
                   )}
                   {can('temp.review') && a.taken_by !== me?.id && a.status !== 'action_required' && (
                     <DecisionButtons compact onApprove={() => send(`${a.id}/decision`, { decision: 'approve' }, 'Action approved')} onReject={() => setDialog({ kind: 'reject', row: a })} />
@@ -101,7 +104,7 @@ export function CorrectiveActionsPanel({ locationId, equipment, refreshKey, onRe
           <Button variant="outline" onClick={() => setDialog(null)}>Cancel</Button>
           <Button disabled={text.trim().length < 5}
             onClick={() => dialog && (dialog.kind === 'action'
-              ? send(`${dialog.row.id}/action`, { action: text }, 'Corrective action recorded - retest due')
+              ? send(`${dialog.row.id}/action`, { action: text }, 'Corrective action recorded', dialog.row)
               : send(`${dialog.row.id}/decision`, { decision: 'reject', note: text }, 'Action rejected'))}>
             Confirm
           </Button>
@@ -111,6 +114,19 @@ export function CorrectiveActionsPanel({ locationId, equipment, refreshKey, onRe
           <Input list={dialog?.kind === 'action' ? 'panel-standard-actions' : undefined} value={text} onChange={(e) => setText(e.target.value)} />
           <datalist id="panel-standard-actions">{standardActions.map((a) => <option key={a} value={a} />)}</datalist>
         </Field>
+      </Modal>
+      <Modal
+        open={askRetest !== null}
+        size="md"
+        title="Retest now?"
+        description={askRetest ? `${names.get(askRetest.equipment_id)}, ${label(askRetest.stage)}: the action is saved. A retest is needed before this can be closed.` : undefined}
+        onClose={() => setAskRetest(null)}
+        footer={<>
+          <Button variant="outline" onClick={() => setAskRetest(null)}>Not yet</Button>
+          <Button onClick={() => { if (askRetest) onRetest(askRetest.equipment_id, askRetest.reading_id, askRetest.stage, askRetest.schedule_id); setAskRetest(null) }}>Yes, record the retest</Button>
+        </>}
+      >
+        <p className="text-sm text-ink-muted">Choose "Not yet" if the item needs more time first. The retest stays listed here as due.</p>
       </Modal>
     </Card>
   )

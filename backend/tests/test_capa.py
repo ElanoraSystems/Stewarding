@@ -172,3 +172,13 @@ def test_rejecting_a_failed_reading_as_a_mistake_is_recorded_on_its_capa_and_ask
     assert after["history"][-1]["action"].startswith("A failed reading behind it was rejected") and after["history"][-1]["note"] == "Typed 40 instead of 80"
     assert notes(db, "capa_reading_rejected")
     assert client.post(f"/api/capa/{capa['id']}/void", json={"reason": "It was a typing mistake"}, headers=m).json()["status"] == "void"
+
+
+def test_the_open_actions_list_says_which_check_failed_so_the_retest_goes_to_the_same_one(client, login, db, clock):
+    m, steward = login(MGR), login(STEWARD)
+    eq = next(e for e in client.get("/api/monitoring/equipment", headers=steward).json() if e["code"] == "DW-MK-1")
+    sched = next(s for s in eq["schedules"] if s["stage"] == "wash")
+    assert client.post("/api/monitoring/readings", headers=steward, json={"equipment_id": eq["id"], "schedule_id": sched["id"], "value": 40}).status_code == 201
+    got = client.get("/api/monitoring/corrective-actions", headers=m).json()
+    first = (got["items"] if isinstance(got, dict) else got)[0]
+    assert first["schedule_id"] == sched["id"]

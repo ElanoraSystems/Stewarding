@@ -681,7 +681,7 @@ def list_actions(action_status: str | None = Query(None, alias="status"), locati
     if action_status:
         stmt = stmt.where(CorrectiveAction.status == action_status)
     items = db.execute(stmt.order_by(CorrectiveAction.id.desc()).limit(200)).all()
-    return [{**row(a, *ACTION_FIELDS), "equipment_id": r.equipment_id, "stage": r.stage, "display": describe(r),
+    return [{**row(a, *ACTION_FIELDS), "equipment_id": r.equipment_id, "schedule_id": r.schedule_id, "stage": r.stage, "display": describe(r),
              "recorded_at": row(r, "recorded_at")["recorded_at"], "location_id": r.location_id} for a, r in items]
 
 

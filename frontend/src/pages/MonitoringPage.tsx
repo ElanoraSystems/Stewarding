@@ -130,8 +130,9 @@ export function MonitoringPage() {
     if (finish) startRecording({ equipmentId: p.equipment_id, scheduleId: finish.id, startReadingId: p.start_reading_id, item: p.item })
   }
 
-  function retest(equipmentId: number, readingId: number, stage: string) {
-    const schedule = items.find((e) => e.id === equipmentId)?.schedules.find((s) => s.stage === stage)
+  function retest(equipmentId: number, readingId: number, stage: string, scheduleId?: number) {
+    const schedules = items.find((e) => e.id === equipmentId)?.schedules ?? []  // the check the failed reading was made against, not just one with the same name
+    const schedule = schedules.find((s) => s.id === scheduleId) ?? schedules.find((s) => s.stage === stage)
     if (schedule) startRecording({ equipmentId, scheduleId: schedule.id, retestOf: readingId })
   }
 
