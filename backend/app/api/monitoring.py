@@ -101,6 +101,10 @@ class ActionIn(BaseModel):
     action: str = Field(min_length=5, max_length=1000)
 
 
+class NoRetestIn(BaseModel):
+    reason: str = Field(min_length=5, max_length=500)
+
+
 class DecisionIn(BaseModel):
     decision: str = Field(pattern="^(approve|reject)$")
     note: str | None = Field(default=None, max_length=500)
@@ -705,6 +709,25 @@ def record_action(action_id: int, body: ActionIn, user: User = Depends(require("
     action.status = "retest_due"
     action.retest_due_at = now + timedelta(minutes=get_setting(db, "temp.retest_minutes"))
     capa.add_action(db, reading, body.action)
+    db.commit()
+    return row(action, *ACTION_FIELDS)
+
+
+@router.post("/corrective-actions/{action_id}/no-retest")
+def no_retest_needed(action_id: int, body: NoRetestIn, user: User = Depends(require("temp.record")),
+                     db: Session = Depends(get_db)):
+    """The person says no retest is needed and why; it still waits for a reviewer to approve (or send it back), and no retest alert is raised meanwhile."""
+    action, reading = _action_for(db, user, action_id)
+    if action.status != "retest_due":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Record the corrective action first" if action.status == "action_required" else f"Action is {action.status}")
+    now = timeutil.utc_now()
+    action.action = f"{action.action or ''}\nNo retest needed: {body.reason.strip()}".strip()
+    action.status, action.retest_due_at = "retest_waived", None
+    audit(db, user, "monitoring.no_retest", "corrective_action", action.id, {"status": "retest_due"}, {"reason": body.reason})
+    eq = db.get(Equipment, reading.equipment_id)
+    notify(db, [u for u in approvers.audience(db, eq, recipients(db, reading.location_id, SUPERVISOR, MANAGER, category="monitoring")) if u != user.id], "corrective_action_review",
+           "No retest needed - approval requested", key=f"noretest:{action.id}:{now.isoformat()}", body=body.reason, priority="high",
+           location_id=reading.location_id, link="/monitoring")
     db.commit()
     return row(action, *ACTION_FIELDS)
 

@@ -38,7 +38,7 @@ interface PanelProps {
   onChanged: () => void
 }
 
-type Dialog = { kind: 'action' | 'reject'; row: ActionRow } | null
+type Dialog = { kind: 'action' | 'reject' | 'noretest'; row: ActionRow } | null
 
 export function CorrectiveActionsPanel({ locationId, equipment, refreshKey, onRetest, onChanged }: PanelProps) {
   const { me } = useAuth()
@@ -82,8 +82,12 @@ export function CorrectiveActionsPanel({ locationId, equipment, refreshKey, onRe
                     <Button size="sm" onClick={() => setDialog({ kind: 'action', row: a })}>Record action</Button>
                   )}
                   {a.status === 'retest_due' && can('temp.record') && (
-                    <Button size="sm" onClick={() => onRetest(a.equipment_id, a.reading_id, a.stage, a.schedule_id)}>Record retest</Button>
+                    <>
+                      <Button size="sm" onClick={() => onRetest(a.equipment_id, a.reading_id, a.stage, a.schedule_id)}>Record retest</Button>
+                      <Button size="sm" variant="outline" onClick={() => setDialog({ kind: 'noretest', row: a })}>No retest needed</Button>
+                    </>
                   )}
+                  {a.status === 'retest_waived' && <p className="w-full text-ink-muted">No retest needed - waiting for a reviewer to approve</p>}
                   {can('temp.review') && a.taken_by !== me?.id && a.status !== 'action_required' && (
                     <DecisionButtons compact onApprove={() => send(`${a.id}/decision`, { decision: 'approve' }, 'Action approved')} onReject={() => setDialog({ kind: 'reject', row: a })} />
                   )}
@@ -97,7 +101,7 @@ export function CorrectiveActionsPanel({ locationId, equipment, refreshKey, onRe
       <Modal
         open={dialog !== null}
         size="md"
-        title={dialog?.kind === 'action' ? 'Record corrective action' : 'Reject corrective action'}
+        title={dialog?.kind === 'action' ? 'Record corrective action' : dialog?.kind === 'noretest' ? 'No retest needed' : 'Reject corrective action'}
         description={dialog ? `${names.get(dialog.row.equipment_id)}, ${label(dialog.row.stage)}: ${dialog.row.display}` : undefined}
         onClose={() => setDialog(null)}
         footer={<>
@@ -105,12 +109,14 @@ export function CorrectiveActionsPanel({ locationId, equipment, refreshKey, onRe
           <Button disabled={text.trim().length < 5}
             onClick={() => dialog && (dialog.kind === 'action'
               ? send(`${dialog.row.id}/action`, { action: text }, 'Corrective action recorded', dialog.row)
+              : dialog.kind === 'noretest'
+              ? send(`${dialog.row.id}/no-retest`, { reason: text }, 'Sent for approval - no retest needed')
               : send(`${dialog.row.id}/decision`, { decision: 'reject', note: text }, 'Action rejected'))}>
             Confirm
           </Button>
         </>}
       >
-        <Field label={dialog?.kind === 'action' ? 'What was done?' : 'Why is it rejected?'}>
+        <Field label={dialog?.kind === 'action' ? 'What was done?' : dialog?.kind === 'noretest' ? 'Why is a retest not needed?' : 'Why is it rejected?'}>
           <Input list={dialog?.kind === 'action' ? 'panel-standard-actions' : undefined} value={text} onChange={(e) => setText(e.target.value)} />
           <datalist id="panel-standard-actions">{standardActions.map((a) => <option key={a} value={a} />)}</datalist>
         </Field>

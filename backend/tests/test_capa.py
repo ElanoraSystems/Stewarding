@@ -182,3 +182,20 @@ def test_the_open_actions_list_says_which_check_failed_so_the_retest_goes_to_the
     got = client.get("/api/monitoring/corrective-actions", headers=m).json()
     first = (got["items"] if isinstance(got, dict) else got)[0]
     assert first["schedule_id"] == sched["id"]
+
+
+def test_no_retest_needed_waits_for_a_reviewer_and_raises_no_retest_alert(client, login, db, clock):
+    m, steward = login(MGR), login(STEWARD)
+    eq = next(e for e in client.get("/api/monitoring/equipment", headers=steward).json() if e["code"] == "DW-MK-1")
+    sched = next(s for s in eq["schedules"] if s["stage"] == "wash")
+    client.post("/api/monitoring/readings", headers=steward, json={"equipment_id": eq["id"], "schedule_id": sched["id"], "value": 40})
+    got = client.get("/api/monitoring/corrective-actions", headers=m).json()
+    action_id = (got["items"] if isinstance(got, dict) else got)[0]["id"]
+    url = f"/api/monitoring/corrective-actions/{action_id}"
+    assert client.post(f"{url}/no-retest", json={"reason": "Item was thrown away"}, headers=steward).status_code == 409  # the action comes first
+    assert client.post(f"{url}/action", json={"action": "Discarded the load"}, headers=steward).status_code == 200
+    assert client.post(f"{url}/no-retest", json={"reason": "no"}, headers=steward).status_code == 422
+    waived = client.post(f"{url}/no-retest", json={"reason": "Item was thrown away"}, headers=steward)
+    assert waived.status_code == 200 and waived.json()["status"] == "retest_waived" and waived.json()["retest_due_at"] is None
+    assert client.post(f"{url}/decision", json={"decision": "approve"}, headers=steward).status_code == 403  # not their own
+    assert client.post(f"{url}/decision", json={"decision": "approve"}, headers=m).json()["status"] == "resolved"
