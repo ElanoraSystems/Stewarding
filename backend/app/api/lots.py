@@ -516,6 +516,8 @@ def label_pages(db: Session, user: User, lot_ids: list[int], copies: int, style:
             pages += [{**_label(lot, maps, style, again and tuple(again), cycles), "pack": f"Pack {n} of {packs}", "link": link, "date_box": lot.condition == "frozen"} for n in range(1, packs + 1) for _ in range(copies)]
         else:
             pages += [{**_label(lot, maps, style, again and tuple(again), cycles), "link": link, "date_box": lot.condition == "frozen"}] * copies
+    if not int(get_setting(db, "labels.show_qr") or 0):  # printed without a QR code: the layout uses the space for larger text and a larger lot code
+        pages = [{**page, "qr": False} for page in pages]
     return pages
 
 

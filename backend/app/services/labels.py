@@ -114,8 +114,9 @@ def labels_pdf(labels: list[dict], flip: bool = False) -> bytes:
         page.setPageRotation(180 if flip else 0)
         custom = bool(info.get("custom"))  # a manual label has no lot, so no QR code: its text uses the whole width
         boxed = bool(info.get("date_box")) and not custom
+        bare = _bare(info)  # printed without a QR code: the text uses the whole width and the lot code is larger
         side, size = 3 * mm, (BOX_QR if boxed else 21) * mm
-        if not custom:
+        if not custom and not bare:
             widget = qr.QrCodeWidget(info.get("link") or info["code"], barLevel="M")
             x0, y0, x1, y1 = widget.getBounds()
             drawing = Drawing(size, size, transform=[size / (x1 - x0), 0, 0, size / (y1 - y0), 0, 0])
@@ -134,33 +135,43 @@ def labels_pdf(labels: list[dict], flip: bool = False) -> bytes:
             for line in [*_boxed_layout(info), *_box_captions()]:
                 page.setFont("Helvetica-Bold" if line["bold"] else "Helvetica", line["size"])
                 page.drawString(line["x"] * mm, LABEL[1] - line["base"] * mm, line["text"])
+        if boxed and bare:  # the corner where the QR code would be: what kind of food it is and when it was done
+            page.setFont("Helvetica-Bold", 11)
+            page.drawString(side, LABEL[1] - 8 * mm, info.get("condition") or "")
+            page.setFont("Helvetica", 9)
+            for n, part in enumerate(_fit(f"{info.get('stamp_label', 'Received')} {info.get('stamped') or ''}", "Helvetica", 9, BOX_W * mm, 2)):
+                page.drawString(side, LABEL[1] - 12.8 * mm - n * 10.6, part)
         page.setFont("Helvetica", 6.5)
-        for n, line in enumerate(_fit(info.get("condition") or "", "Helvetica", 6.5, size + 2 * mm, 2) if not custom and not boxed else []):
+        for n, line in enumerate(_fit(info.get("condition") or "", "Helvetica", 6.5, size + 2 * mm, 2) if not custom and not boxed and not bare else []):
             page.drawString(side, LABEL[1] - side - size - 7 - n * 6.8, line)
 
-        left = side if custom else 29 * mm
+        left = side if custom or bare else 29 * mm
         width = LABEL[0] - left - side
         y = LABEL[1] - 6 * mm
         if not boxed:
-            page.setFont("Helvetica-Bold", 10)
-            for line in _fit(info["item"], "Helvetica-Bold", 10, width, 2):
+            item_pt, detail_pt, side_pt, bold_pt, fact_pt = (12, 8.4, 8.4, 9.5, 7.6) if bare else (10, 7.2, 7.4, 8.5, 7.4)
+            page.setFont("Helvetica-Bold", item_pt)
+            for line in _fit(info["item"], "Helvetica-Bold", item_pt, width, 2):
                 page.drawString(left, y, line)
-                y -= 11.5
-            page.setFont("Helvetica", 7.2)
-            for line in _fit(info.get("detail") or "", "Helvetica", 7.2, width, 2):
+                y -= item_pt * 1.15
+            if bare:
+                y = LABEL[1] - 13.4 * mm
+            page.setFont("Helvetica", detail_pt)
+            for line in _fit(info.get("detail") or "", "Helvetica", detail_pt, width, 2):
                 page.drawString(left, y, line)
-                y -= 8.6
+                y -= detail_pt * 1.2
 
-            y = LABEL[1] - 20.5 * mm
-            for line, bold in _side(info):
-                page.setFont("Helvetica-Bold" if bold else "Helvetica", 8.5 if bold else 7.4)
-                for part in _fit(line, "Helvetica-Bold" if bold else "Helvetica", 8.5 if bold else 7.4, width, 1):
+            lines = ([(info.get("condition") or "", True)] if bare and info.get("condition") else []) + _side(info)
+            y = LABEL[1] - (19.6 if bare else 20.5) * mm
+            for line, bold in lines:
+                page.setFont("Helvetica-Bold" if bold else "Helvetica", bold_pt if bold else side_pt)
+                for part in _fit(line, "Helvetica-Bold" if bold else "Helvetica", bold_pt if bold else side_pt, width, 1):
                     page.drawString(left, y, part)
-                y -= 9
-            page.setFont("Helvetica", 7.4)
-            y = 18.3 * mm
+                y -= 10.5 if bare else 9
+            page.setFont("Helvetica", fact_pt)
+            y = (50 - 33.2 if bare else 18.3) * mm
             for line in _facts(info):
-                for part in _fit(line, "Helvetica", 7.4, LABEL[0] - 2 * side, 1):
+                for part in _fit(line, "Helvetica", fact_pt, LABEL[0] - 2 * side, 1):
                     page.drawString(side, y, part)
                 y -= 8.2
 
@@ -177,8 +188,8 @@ def labels_pdf(labels: list[dict], flip: bool = False) -> bytes:
             page.setFont("Helvetica-Bold", 12)
             page.drawCentredString(LABEL[0] / 2, band_y + 1.6 * mm, f"USE BY {info['use_by']}" if info.get("use_by") else "NO USE-BY SET")
         page.setFillColor(colors.black)
-        page.setFont("Helvetica-Bold", 12.5)
-        page.drawCentredString(LABEL[0] / 2, 2.2 * mm, info["code"])
+        page.setFont("Helvetica-Bold", 15 if bare else 12.5)
+        page.drawCentredString(LABEL[0] / 2, (1.6 if bare else 2.2) * mm, info["code"])
         page.showPage()
     page.save()
     return buf.getvalue()
@@ -387,8 +398,13 @@ def _boxed_zpl(info: dict, dot: float, width: int, height: int, flip: bool) -> l
     side = round(3 * dot)
     full = width - 2 * side
     magnification = max(2, int(BOX_QR * dot / 29))
-    out = ["^XA", "^POI" if flip else "^PON", f"^PW{width}", f"^LL{height}", "^LH0,0", "^CI28",
-           f"^FO{side},{side}^BQN,2,{magnification}^FDMA,{_zpl_text(info.get('link') or info['code'])}^FS"]
+    out = ["^XA", "^POI" if flip else "^PON", f"^PW{width}", f"^LL{height}", "^LH0,0", "^CI28"]
+    if _bare(info):  # no QR code: the corner says what kind of food it is and when it was done
+        big, small = round(3.9 * dot), round(3.2 * dot)
+        out += [f"^FO{side},{side}^A0N,{big},{big}^FB{round(BOX_W * dot)},1,0,L^FD{_zpl_text(info.get('condition') or '')}^FS",
+                f"^FO{side},{round(8.2 * dot)}^A0N,{small},{small}^FB{round(BOX_W * dot)},2,0,L^FD{_zpl_text(str(info.get('stamp_label', 'Received')) + ' ' + str(info.get('stamped') or ''))}^FS"]
+    else:
+        out.append(f"^FO{side},{side}^BQN,2,{magnification}^FDMA,{_zpl_text(info.get('link') or info['code'])}^FS")
     x0, y0, w, h, thick = round(BOX_X * dot), round(BOX_Y * dot), round(BOX_W * dot), round(BOX_H * dot), max(1, round(0.3 * dot))
     dash, step, tick = round(1.2 * dot), round(2.4 * dot), round(TICK * dot)
 
@@ -405,7 +421,7 @@ def _boxed_zpl(info: dict, dot: float, width: int, height: int, flip: bool) -> l
         out.append(f"^FO{round(line['x'] * dot)},{round((line['base'] - line['size'] * 0.3528 * 0.8) * dot)}^A0N,{size},{size}^FB{wide},1,0,L^FD{_zpl_text(line['text'])}^FS")
     out += [f"^FO{side},{round(38.9 * dot)}^A0N,{round(3.6 * dot)},{round(3.6 * dot)}^FB{full},1,0,C^FD"
             f"{_zpl_text('USE BY ' + info['use_by'] if info.get('use_by') else 'NO USE-BY SET')}^FS",
-            f"^FO{side},{round(44.2 * dot)}^A0N,{round(4.2 * dot)},{round(4.2 * dot)}^FB{full},1,0,C^FD{_zpl_text(info['code'])}^FS", "^XZ"]
+            f"^FO{side},{round((43.8 if _bare(info) else 44.2) * dot)}^A0N,{round((5.3 if _bare(info) else 4.2) * dot)},{round((5.3 if _bare(info) else 4.2) * dot)}^FB{full},1,0,C^FD{_zpl_text(info['code'])}^FS", "^XZ"]
     return out
 
 
@@ -422,24 +438,26 @@ def labels_zpl(labels: list[dict], dpi: int = 203, flip: bool = False) -> str:
             out += _boxed_zpl(info, dot, width, height, flip)
             continue
         custom = bool(info.get("custom"))
-        left = side if custom else round(29 * dot)
+        bare = _bare(info)
+        left = side if custom or bare else round(29 * dot)
         block = width - left - side
-        small, big = round(2.6 * dot), round(3.6 * dot)
+        small, big = round((3.0 if bare else 2.6) * dot), round((4.2 if bare else 3.6) * dot)
         facts = _facts(info)
         out += ["^XA", "^POI" if flip else "^PON", f"^PW{width}", f"^LL{height}", "^LH0,0", "^CI28",
-                *([] if custom else [f"^FO{side},{side}^BQN,2,{magnification}^FDMA,{_zpl_text(info.get('link') or info['code'])}^FS",
+                *([] if custom or bare else [f"^FO{side},{side}^BQN,2,{magnification}^FDMA,{_zpl_text(info.get('link') or info['code'])}^FS",
                                      f"^FO{side},{round(25 * dot)}^A0N,{round(2.3 * dot)},{round(2.3 * dot)}^FB{round(23 * dot)},2,0,L^FD{_zpl_text(info.get('condition') or '')}^FS"]),
                 f"^FO{left},{side}^A0N,{big},{big}^FB{block},2,0,L^FD{_zpl_text(info['item'])}^FS",
-                f"^FO{left},{side + 2 * big + round(1.2 * dot)}^A0N,{small},{small}^FB{block},2,0,L^FD{_zpl_text(info.get('detail') or '')}^FS"]
-        for n, (line, bold) in enumerate(_side(info)):
-            size = round((3.0 if bold else 2.6) * dot)
-            out.append(f"^FO{left},{round((18.6 + n * 3.2) * dot)}^A0N,{size},{size}^FB{block},1,0,L^FD{_zpl_text(line)}^FS")
+                f"^FO{left},{round(11.4 * dot) if bare else side + 2 * big + round(1.2 * dot)}^A0N,{small},{small}^FB{block},2,0,L^FD{_zpl_text(info.get('detail') or '')}^FS"]
+        lines = ([(info.get("condition") or "", True)] if bare and info.get("condition") else []) + _side(info)
+        for n, (line, bold) in enumerate(lines):
+            size = round(((3.4 if bold else 3.0) if bare else (3.0 if bold else 2.6)) * dot)
+            out.append(f"^FO{left},{round(((17.6 if bare else 18.6) + n * (3.7 if bare else 3.2)) * dot)}^A0N,{size},{size}^FB{block},1,0,L^FD{_zpl_text(line)}^FS")
         for n, line in enumerate(facts):
-            out.append(f"^FO{side},{round((29.8 + n * 2.9) * dot)}^A0N,{small},{small}^FB{full},1,0,L^FD{_zpl_text(line)}^FS")
+            out.append(f"^FO{side},{round(((31.4 if bare else 29.8) + n * 2.9) * dot)}^A0N,{small},{small}^FB{full},1,0,L^FD{_zpl_text(line)}^FS")
         if not custom or info.get("use_by"):
             out += [f"^FO{side},{round(37.8 * dot)}^GB{full},{round(5.6 * dot)},{max(1, round(0.35 * dot))}^FS",
                     f"^FO{side},{round(38.9 * dot)}^A0N,{round(3.6 * dot)},{round(3.6 * dot)}^FB{full},1,0,C^FD"
                     f"{_zpl_text('USE BY ' + info['use_by'] if info.get('use_by') else 'NO USE-BY SET')}^FS"]
-        out += [f"^FO{side},{round(43.6 * dot)}^A0N,{round(4.2 * dot)},{round(4.2 * dot)}^FB{full},1,0,C^FD{_zpl_text(info['code'])}^FS",
+        out += [f"^FO{side},{round((43.4 if bare else 43.6) * dot)}^A0N,{round((5.3 if bare else 4.2) * dot)},{round((5.3 if bare else 4.2) * dot)}^FB{full},1,0,C^FD{_zpl_text(info['code'])}^FS",
                 "^XZ"]
     return "\n".join(out) + "\n"
