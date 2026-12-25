@@ -3,6 +3,8 @@ import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import { DefrostedTab } from '@/pages/trace/DefrostedTab'
 
+vi.mock('@/lib/auth', () => ({ useAuth: () => ({ me: { permissions: ['lot.view'] } }) }))
+vi.mock('@/lib/toast', () => ({ useRun: () => async (action: () => Promise<unknown>) => (await action(), true) }))
 vi.mock('@/lib/useApi', async (orig) => ({
   ...(await orig<object>()),
   useApi: () => ({

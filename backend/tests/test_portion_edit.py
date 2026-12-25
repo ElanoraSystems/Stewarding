@@ -290,7 +290,7 @@ def test_defrosting_now_also_lists_open_log_entries_that_are_not_a_listed_lot(cl
     from .test_two_step_logs import make, checks
     m, sup, cook, lot, child = setup(client, login, db)
     point = make(client, m, db, "defrosting")
-    named = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": point["id"], "readings": [{"schedule_id": c["id"], "value": -20, "reference": "Prawns, shop-bought"} for c in checks(point, "start")]})
+    named = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": point["id"], "readings": [{"schedule_id": c["id"], "value": -20, "reference": "Prawns, shop-bought", "comment": "Bought in a shop, not a lot"} for c in checks(point, "start")]})
     assert named.status_code == 201, named.text
     frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="EN1", temp_c=-19, qty=12, unit="kg", expiry_on="2026-12-10").json()
     client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": point["id"], "readings": [{"schedule_id": c["id"], "value": -20, "lot_ids": [frozen["id"]]} for c in checks(point, "start")]})
@@ -1111,3 +1111,59 @@ def test_defrost_portion_and_log_dates_cannot_come_before_the_meat_was_received_
     before = ago(days=1)
     refused = client.post("/api/monitoring/readings", headers=m, json={"equipment_id": point["id"], "schedule_id": start["id"], "value": -20, "lot_ids": [other["id"]], "recorded_at": before})
     assert refused.status_code == 400 and "was received" in refused.json()["detail"]
+
+
+def test_the_defrosting_log_picks_lots_refuses_a_second_time_in_and_asks_why_when_there_is_no_lot(client, login, db, clock):
+    from .test_two_step_logs import checks, make
+    m, sup, cook, lot, child = setup(client, login, db)
+    item = lot["food_item_id"]
+    point = make(client, m, db, "defrosting")
+    a = receive(client, sup, db, item, supplier_lot="DL-A", condition="frozen", temp_c=-19, qty=10, unit="kg", expiry_on="2026-12-30").json()
+    b = receive(client, sup, db, item, supplier_lot="DL-B", condition="frozen", temp_c=-19, qty=10, unit="kg", expiry_on="2026-12-30").json()
+    listed = client.get(f"{LOTS}/defrostable", headers=cook).json()
+    assert {x["code"] for x in listed["frozen"]} >= {a["code"], b["code"]} and listed["defrosting"] == []
+    assert [x["code"] for x in client.get(f"{LOTS}/defrostable", headers=cook, params={"q": "DL-A"}).json()["frozen"]] == [a["code"]]
+    time_in = lambda **extra: client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": point["id"], "readings": [{"schedule_id": c["id"], "value": -20, **extra} for c in checks(point, "start")]})
+    assert time_in(lot_ids=[a["id"]]).status_code == 201
+    again = time_in(lot_ids=[a["id"]])                                                       # the same lot cannot go into defrosting twice
+    assert again.status_code == 409 and "already defrosting" in again.json()["detail"]
+    going = client.get(f"{LOTS}/defrostable", headers=cook).json()
+    assert [x["code"] for x in going["defrosting"]] == [a["code"]] and a["code"] not in {x["code"] for x in going["frozen"]}
+    # a food typed by name needs a reason, a lot does not
+    assert time_in(reference="Prawns, shop-bought").status_code == 400
+    named = time_in(reference="Prawns, shop-bought", comment="Bought in a shop, not a lot")
+    assert named.status_code == 201
+    # a manager can link that entry to the lot it really was
+    waiting = client.get(f"{LOTS}/unlinked-defrosts", headers=m).json()
+    assert [x["reference"] for x in waiting] == ["Prawns, shop-bought"]
+    assert client.get(f"{LOTS}/unlinked-defrosts", headers=cook).status_code == 403
+    assert client.post(f"{LOTS}/unlinked-defrosts/{waiting[0]['reading_id']}/link", headers=cook, json={"lot_id": b["id"]}).status_code == 403
+    assert client.post(f"{LOTS}/unlinked-defrosts/{waiting[0]['reading_id']}/link", headers=m, json={"lot_id": b["id"]}).json()["lot"] == b["code"]
+    assert client.get(f"{LOTS}/unlinked-defrosts", headers=m).json() == []
+    assert client.post(f"{LOTS}/unlinked-defrosts/{waiting[0]['reading_id']}/link", headers=m, json={"lot_id": b["id"]}).status_code == 404   # already linked
+
+
+def test_recent_activity_on_a_lot_shows_a_defrost_and_a_cut_made_moments_ago(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="RA1", temp_c=-19, qty=10, unit="kg", expiry_on="2026-12-30").json()
+    assert client.get(f"{LOTS}/{frozen['id']}/recent", headers=cook).json() == []
+    part = client.post(f"{LOTS}/{frozen['id']}/thaw", headers=cook, json={"temp_c": -20, "qty": 5}).json()
+    seen = client.get(f"{LOTS}/{frozen['id']}/recent", headers=cook).json()
+    assert [x["kind"] for x in seen] == ["cut"] and seen[0]["code"] == part["code"]
+    clock.advance(minutes=30)
+    assert client.get(f"{LOTS}/{frozen['id']}/recent", headers=cook).json() == []             # only the last 15 minutes
+    assert len(client.get(f"{LOTS}/{frozen['id']}/recent", headers=cook, params={"minutes": 120}).json()) == 1
+
+
+def test_defrosting_now_shows_the_limit_and_the_defrosted_list_shows_the_portions_cut(client, login, db, clock):
+    m, sup, cook, lot, child = setup(client, login, db)
+    client.put("/api/settings", headers=m, json={"settings": {"defrost.max_hours": 72}})
+    frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="DN1", temp_c=-19, qty=10, unit="kg", expiry_on="2026-12-30").json()
+    part = client.post(f"{LOTS}/{frozen['id']}/thaw", headers=cook, json={"temp_c": -20, "qty": 4}).json()
+    now = client.get(f"{LOTS}/defrosting", headers=cook).json()["items"][0]
+    assert now["max_hours"] == 72 and now["over_limit"] is False
+    clock.advance(hours=80)
+    assert client.get(f"{LOTS}/defrosting", headers=cook).json()["items"][0]["over_limit"] is True
+    listed = client.get(f"{LOTS}/defrosted", headers=m).json()["items"]
+    assert next(x for x in listed if x["code"] == part["code"])["over_limit"] is True
+    assert next(x for x in listed if x["code"] == part["code"])["portions"] == []

@@ -8,6 +8,7 @@ import { Select } from '@/components/ui/select'
 import { SignedNumberInput } from '@/components/ui/signed-number-input'
 import { api } from '@/lib/api'
 import { useRun, useToast } from '@/lib/toast'
+import { useRecentActivity } from '@/components/RecentActivityNotice'
 import { LabelActions } from '@/pages/trace/LabelActions'
 import type { Lot } from '@/pages/trace/types'
 
@@ -32,6 +33,7 @@ export const DEFROST_METHODS = [['chiller', 'In the chiller (0 to 4 C)'], ['cold
 export function ThawModal({ lot, limits, left, unit, onClose, onDone, onPortion }: Props & { left?: number | null; unit?: string | null; onPortion?: (defrosted: { id: number; code: string }) => void }) {
   const run = useRun()
   const toast = useToast()
+  const recent = useRecentActivity(lot.id, 'cut')  // the same defrost saved twice a moment apart is questioned first
   const [temp, setTemp] = useState('')
   const [startedAt, setStartedAt] = useState('')  // empty is now; the field shows the time of opening and is sent only if it was changed
   const [changed, setChanged] = useState(false)
@@ -90,8 +92,9 @@ export function ThawModal({ lot, limits, left, unit, onClose, onDone, onPortion 
   return (
     <Modal open onClose={onClose} size="md" title={`Start defrosting ${lot.code}`}
       description="Record the temperature as defrosting starts. The defrosted use-by counts from the time out, when it is fully defrosted (until then, from the time in). Portions frozen again afterwards are flagged as possibly refrozen."
-      footer={<><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" form="thaw-form" disabled={temp === '' || !Number.isFinite(value) || badAmount || badSplit || method === '' || (method === 'other' && methodOther.trim() === '') || (finishedAt !== '' && (core === '' || !Number.isFinite(Number(core))))}>Start defrosting</Button></>}>
+      footer={<><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" form="thaw-form" disabled={!recent.ok || temp === '' || !Number.isFinite(value) || badAmount || badSplit || method === '' || (method === 'other' && methodOther.trim() === '') || (finishedAt !== '' && (core === '' || !Number.isFinite(Number(core))))}>Start defrosting</Button></>}>
       <form id="thaw-form" onSubmit={save} className="space-y-3">
+        {recent.notice}
         {measured && packSize && packsLeft > 0 && (
           <div className="flex gap-1 rounded-lg border border-border p-1" role="group" aria-label="Defrost by">
             {([['packs', 'By number of packs'], ['weight', 'By weight']] as const).map(([key, text]) => (

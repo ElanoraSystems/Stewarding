@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { SplitLotForm } from '@/pages/trace/SplitLotForm'
 
 const mocks = vi.hoisted(() => ({ api: vi.fn(async () => ({ lots: [] })) }))
+vi.mock('@/components/RecentActivityNotice', () => ({ useRecentActivity: () => ({ notice: null, ok: true }) }))
 vi.mock('@/lib/api', () => ({ api: mocks.api }))
 vi.mock('@/lib/toast', () => ({ useRun: () => async (action: () => Promise<unknown>) => (await action(), true) }))
 vi.mock('@/pages/trace/LabelActions', () => ({ LabelActions: () => null }))

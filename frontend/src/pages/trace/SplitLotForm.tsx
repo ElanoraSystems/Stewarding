@@ -14,6 +14,7 @@ import { amountText, cutTotal, cutsUse } from '@/lib/units'
 import { useApi } from '@/lib/useApi'
 import { blankDefrost, DefrostFields, defrostBody, defrostDone } from '@/pages/trace/DefrostFields'
 import { ThawModal } from '@/pages/trace/DefrostModals'
+import { useRecentActivity } from '@/components/RecentActivityNotice'
 import { LabelActions } from '@/pages/trace/LabelActions'
 import type { PortionName } from '@/pages/trace/PortionNamesTab'
 import { RECEIVED_CONDITIONS, type Lot, type Trace } from '@/pages/trace/types'
@@ -65,6 +66,7 @@ export function SplitLotForm({ onSaved, initialLot }: { onSaved: () => void; ini
   const over = balance && using ? using.portions + using.waste > balance.left : false
   const stillFrozen = parent?.condition === 'frozen'  // defrosted in this same window, with its time in and time out, before it is portioned
   const viaDefrost = thawed || stillFrozen
+  const recent = useRecentActivity(chosen[0]?.id, 'cut')  // the same cut saved twice a moment apart is questioned first
   const storedAs = (p: { condition: string }) => (viaDefrost && p.condition !== 'frozen' ? 'thawed' : p.condition)  // a defrosted lot's portions are defrosted unless frozen again
   const defrostReady = !stillFrozen || defrostDone(defrost)
   const chilledPart = parts.some((p) => storedAs(p) !== 'frozen')
@@ -234,6 +236,7 @@ export function SplitLotForm({ onSaved, initialLot }: { onSaved: () => void; ini
       )}
       {step === 3 && (
         <div className="space-y-4">
+        {recent.notice}
         <ul aria-label="Portions to create" className="divide-y divide-border rounded-lg border border-border text-sm">
           {parts.map((p, i) => (
             <li key={i} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
@@ -263,7 +266,7 @@ export function SplitLotForm({ onSaved, initialLot }: { onSaved: () => void; ini
         {step > 1 && <Button type="button" variant="outline" onClick={() => setStep((step - 1) as 1 | 2)}>Back</Button>}
         {step === 1 && <Button type="button" disabled={chosen.length === 0 || !defrostReady} onClick={() => setStep(2)}>Next</Button>}
         {step === 2 && <Button type="button" disabled={!partsDone} onClick={() => setStep(3)}>Next</Button>}
-        {step === 3 && <Button type="submit" disabled={chosen.length === 0 || !defrostReady}>{stillFrozen ? 'Defrost and create portion lots and labels' : 'Create portion lots and labels'}</Button>}
+        {step === 3 && <Button type="submit" disabled={chosen.length === 0 || !defrostReady || !recent.ok}>{stillFrozen ? 'Defrost and create portion lots and labels' : 'Create portion lots and labels'}</Button>}
       </div>
       {defrosting && parent && trace?.defrost && <ThawModal lot={parent} limits={trace.defrost.limits} left={trace.balance?.left} unit={trace.balance?.unit} onClose={() => setDefrosting(false)} onDone={() => reload()} />}
     </form>

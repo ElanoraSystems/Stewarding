@@ -659,6 +659,7 @@ def defrosting_now(location_id: int | None = None, user: User = Depends(require(
     items = [{"id": x.id, "code": x.code, "item": maps["item"].get(x.food_item_id), "location": maps["location"].get(x.location_id),
               "qty": float(x.qty) if x.qty is not None else None, "unit": x.unit, "started_at": iso(x.thawed_at),
               "minutes": max(0, int((now - x.thawed_at).total_seconds() // 60)),
+              "max_hours": int(get_setting(db, "defrost.max_hours") or 0), "over_limit": _defrost_too_long(db, x, now),
               "limits": limits.setdefault(x.location_id, defrost_limits(db, x.location_id))} for x in lots]
     # time ins typed straight into the Defrosting log for food that is not a lot that is listed above: shown by name
     from ..services.monitoring import pending_entries
@@ -701,12 +702,102 @@ def defrosted_lots(q: str | None = None, state: Literal["all", "progress", "fini
     ids = [x.id for x in lots]
     finish = {e.lot_id: e for e in db.scalars(select(LotEvent).where(LotEvent.lot_id.in_(ids), LotEvent.kind == "defrosted").order_by(LotEvent.at))} if ids else {}
     parents = dict(db.execute(select(LotLink.child_id, Lot.code).join(Lot, Lot.id == LotLink.parent_id).where(LotLink.child_id.in_(ids))).all()) if ids else {}
+    cut: dict[int, list[str]] = {}
+    for parent_id, code in db.execute(select(LotLink.parent_id, Lot.code).join(Lot, Lot.id == LotLink.child_id).where(LotLink.parent_id.in_(ids), Lot.kind == "portion").order_by(Lot.id)).all() if ids else []:
+        cut.setdefault(parent_id, []).append(code)
     items = []
     for x in lots:
         end = finish.get(x.id)
         items.append({**_lot(x, maps, now), "finished_at": iso(end.at) if end else None, "finish_note": end.detail if end else None, "from_lot": parents.get(x.id),
-                      "minutes": None if end else max(0, int((now - x.thawed_at).total_seconds() // 60))})
+                      "minutes": None if end else max(0, int((now - x.thawed_at).total_seconds() // 60)), "portions": cut.get(x.id, []),
+                      "over_limit": _defrost_too_long(db, x, end.at if end else now)})
     return {"total": total, "items": items}
+
+
+def _defrost_row(x: Lot, maps: dict, now: datetime) -> dict:
+    return {"id": x.id, "code": x.code, "item": maps["item"].get(x.food_item_id), "location": maps["location"].get(x.location_id), "pack": x.pack_description, "packs": x.pack_count,
+            "qty": float(x.qty) if x.qty is not None else None, "unit": x.unit, "use_by": iso(x.use_by), "past_use_by": bool(x.use_by and x.use_by < now), "supplier_lot": x.supplier_lot,
+            "started_at": iso(x.thawed_at)}
+
+
+@router.get("/defrostable")
+def defrostable(q: str | None = None, location_id: int | None = None, user: User = Depends(any_of("lot.view", "lot.split", "temp.record")), db: Session = Depends(get_db)):
+    """What can go into the Defrosting log: frozen lots to choose from, and (greyed, with their time in) lots that are already defrosting, so one is never put in twice. A typed text narrows both."""
+    now, maps = timeutil.utc_now(), _maps(db)
+    base = _scoped(select(Lot).join(FoodItem, FoodItem.id == Lot.food_item_id).where(Lot.status == "active"), user, db)
+    if location_id is not None:
+        base = base.where(Lot.location_id == location_id)
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        base = base.where(or_(Lot.code.ilike(like), FoodItem.name.ilike(like), Lot.supplier_lot.ilike(like), Lot.pack_description.ilike(like)))
+    frozen = [{**_defrost_row(x, maps, now), "blocked": usable(x, now)} for x in db.scalars(base.where(Lot.condition == "frozen").order_by(Lot.id.desc()).limit(30))]
+    going = [_defrost_row(x, maps, now) for x in db.scalars(base.where(Lot.condition == "thawed", Lot.thawed_at.is_not(None), ~_finished_sql()).order_by(Lot.thawed_at).limit(10))]
+    return {"frozen": frozen, "defrosting": going}
+
+
+def _clock(db: Session, lot: Lot, when: datetime) -> str:
+    return timeutil.local_text(when, db.get(Location, lot.location_id).timezone)
+
+
+@router.get("/{lot_id}/recent")
+def recent_activity(lot_id: int, minutes: int = Query(15, ge=1, le=240), user: User = Depends(any_of("lot.view", "lot.split", "temp.record")), db: Session = Depends(get_db)):
+    """What was done to this lot a moment ago, so a second save of the same defrost or the same cut can be questioned before it is made."""
+    lot = _get(db, user, lot_id)
+    since, names = timeutil.utc_now() - timedelta(minutes=minutes), _maps(db)["user"]
+    out = []
+    for e in db.scalars(select(LotEvent).where(LotEvent.lot_id == lot.id, LotEvent.kind == "thaw", LotEvent.at >= since).order_by(LotEvent.at)):
+        out.append({"kind": "defrost", "code": lot.code, "at": iso(e.at), "when": _clock(db, lot, e.at), "by": names.get(e.user_id), "detail": e.detail})
+    for child in db.scalars(select(Lot).join(LotLink, LotLink.child_id == Lot.id).where(LotLink.parent_id == lot.id, Lot.kind == "portion", Lot.created_at >= since).order_by(Lot.id)):
+        out.append({"kind": "cut", "code": child.code, "at": iso(child.created_at), "when": _clock(db, lot, child.created_at), "by": names.get(child.created_by),
+                    "detail": child.pack_description, "packs": child.pack_count, "qty": float(child.qty) if child.qty is not None else None, "unit": child.unit})
+    return out
+
+
+def _unlinked_defrosts(db: Session, user: User, location_id: int | None, days: int) -> list[TemperatureReading]:
+    since = timeutil.utc_now() - timedelta(days=days)
+    stmt = select(TemperatureReading).join(Equipment, Equipment.id == TemperatureReading.equipment_id).join(EquipmentSchedule, EquipmentSchedule.id == TemperatureReading.schedule_id).where(
+        Equipment.kind == "Defrosting", EquipmentSchedule.phase == "start", TemperatureReading.rejected_at.is_(None), TemperatureReading.recorded_at >= since,
+        TemperatureReading.cooked_from_id.is_(None), TemperatureReading.reference.is_not(None),
+        ~select(ReadingLot.reading_id).where(ReadingLot.reading_id == TemperatureReading.id).exists())
+    allowed = scoped_locations(user, db)
+    if allowed is not None:
+        stmt = stmt.where(TemperatureReading.location_id.in_(allowed))
+    if location_id is not None:
+        stmt = stmt.where(TemperatureReading.location_id == location_id)
+    return list(db.scalars(stmt.order_by(TemperatureReading.recorded_at.desc()).limit(100)))
+
+
+@router.get("/unlinked-defrosts")
+def unlinked_defrosts(location_id: int | None = None, days: int = Query(30, ge=1, le=120), user: User = Depends(require("lot.manage")), db: Session = Depends(get_db)):
+    """Time ins typed into the Defrosting log by name, with no lot: each with the lot that most likely is it (same place, defrosting started within a couple of hours, name in common)."""
+    names, maps, out = _maps(db)["user"], _maps(db), []
+    for r in _unlinked_defrosts(db, user, location_id, days):
+        words = [w for w in (r.reference or "").lower().replace(",", " ").split() if len(w) >= 3]
+        near = db.scalars(select(Lot).where(Lot.location_id == r.location_id, Lot.thawed_at.is_not(None), Lot.thawed_at >= r.recorded_at - timedelta(hours=2), Lot.thawed_at <= r.recorded_at + timedelta(hours=2)).order_by(Lot.thawed_at))
+        best = next((x for x in near if any(w in (maps["item"].get(x.food_item_id) or "").lower() or w in x.code.lower() for w in words)), None)
+        out.append({"reading_id": r.id, "reference": r.reference, "comment": r.comment, "at": iso(r.recorded_at), "by": names.get(r.recorded_by), "point": db.get(Equipment, r.equipment_id).name,
+                    "location_id": r.location_id, "match": {"id": best.id, "code": best.code, "item": maps["item"].get(best.food_item_id), "started_at": iso(best.thawed_at)} if best else None})
+    return out
+
+
+class LinkIn(BaseModel):
+    lot_id: int
+
+
+@router.post("/unlinked-defrosts/{reading_id}/link")
+def link_defrost(reading_id: int, body: LinkIn, user: User = Depends(require("lot.manage")), db: Session = Depends(get_db)):
+    """A manager joins a name-only Defrosting entry to the lot it really was. Nothing about the lot changes; the entry now shows under it and stops appearing as a separate defrost."""
+    reading = next((r for r in _unlinked_defrosts(db, user, None, 120) if r.id == reading_id), None)
+    if not reading:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "That entry is not waiting to be linked")
+    lot = _get(db, user, body.lot_id)
+    if lot.location_id != reading.location_id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "That lot is at a different place")
+    db.add(ReadingLot(reading_id=reading.id, lot_id=lot.id))
+    db.add(LotEvent(lot_id=lot.id, kind="edit", detail=f"Defrosting log entry \"{(reading.reference or '')[:60]}\" linked to this lot"[:300], user_id=user.id, at=timeutil.utc_now()))
+    audit(db, user, "lot.link_defrost_entry", "lot", lot.id, None, {"reading_id": reading.id, "reference": reading.reference})
+    db.commit()
+    return {"linked": True, "lot": lot.code}
 
 
 @router.get("")
@@ -1364,9 +1455,14 @@ def _log_defrost(db: Session, user: User, lot: Lot, phase: str, value: Decimal |
         if start_id is None:
             return {"recorded": False, "note": "This lot has no time in entry in the Defrosting log, so only the lot record was made"}
     try:
-        with db.begin_nested():
-            body = ReadingIn(equipment_id=point.id, schedule_id=sched.id, value=value, lot_ids=[lot.id] if phase == "start" else [], start_reading_id=start_id, comment=comment[:1000])
-            reading = _record(db, user, body, at=at)
+        from .monitoring import FROM_LOT
+        marker = FROM_LOT.set(True)
+        try:
+            with db.begin_nested():
+                body = ReadingIn(equipment_id=point.id, schedule_id=sched.id, value=value, lot_ids=[lot.id] if phase == "start" else [], start_reading_id=start_id, comment=comment[:1000])
+                reading = _record(db, user, body, at=at)
+        finally:
+            FROM_LOT.reset(marker)
         return {"recorded": True, "reading_id": reading.id, "note": f"Also recorded in the {point.name} log"}
     except HTTPException as exc:
         return {"recorded": False, "note": f"Not added to the {point.name} log: {exc.detail}"}
