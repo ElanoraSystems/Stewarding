@@ -40,6 +40,11 @@ def _side(info: dict) -> list[tuple[str, bool]]:
     return [(line, bold) for line, bold in lines if line]
 
 
+def _bare(info: dict) -> bool:
+    """The label is printed without a QR code (a setting): the text is laid out over the whole width and the lot code is larger."""
+    return info.get("qr") is False and not info.get("custom")
+
+
 def _facts(info: dict) -> list[str]:
     """The readable lines under the item: who supplied it, the original dates, and when it was received or portioned."""
     supplier = info.get("supplier") or ""  # the supplier's batch and the original dates stay on the lot and behind the QR code: the label keeps one small date and the big use-by
@@ -82,12 +87,13 @@ def _boxed_layout(info: dict) -> list[dict]:
     y += 0.6
     add(_clip((info.get("pack") or "").upper(), font(True), 8.5, BOX_COL_W), 8.5, True)
     add(_clip((info.get("warning") or "").upper(), font(True), 8.5, BOX_COL_W), 8.5, True)
-    for line in _fit(info.get("condition") or "", font(False), 6.8, BOX_COL_W * mm, 2):
-        add(line, 6.8)
+    if not _bare(info):
+        for line in _fit(info.get("condition") or "", font(False), 6.8, BOX_COL_W * mm, 2):
+            add(line, 6.8)
     add(_clip(f"Origin: {info['origin']}" if info.get("origin") else "", font(False), 6.8, BOX_COL_W), 6.8)
     y += 1.0
     stamped = f"{info.get('stamp_label', 'Received')} {info['stamped']}" + (f" by {info['by']}" if info.get("by") else "") if info.get("stamped") else ""
-    for text in (f"Supplier: {info['supplier']}" if info.get("supplier") else "", stamped):
+    for text in (f"Supplier: {info['supplier']}" if info.get("supplier") else "", "" if _bare(info) else stamped):
         if text:
             fitted, size = _shrink(text, font(False), 6.6, BOX_COL_W, 5.4)
             add(fitted, size)
@@ -213,6 +219,14 @@ html, body { margin: 0; padding: 0; background: #fff; font-family: Helvetica, Ar
 .boxed .t.cap { left: 4.5mm; width: 22mm }
 .boxed .code { top: 44.2mm }
 .custom .item, .custom .detail, .custom .side { left: 3mm; width: 69mm }
+.noqr .item { left: 3mm; width: 69mm; font-size: 12pt; max-height: 9mm }
+.noqr .detail { left: 3mm; width: 69mm; top: 11.4mm; font-size: 8.4pt; max-height: 6.5mm }
+.noqr .side { left: 3mm; width: 69mm; font-size: 8.4pt }
+.noqr .side.b { font-size: 9.5pt }
+.noqr .fact { font-size: 7.6pt }
+.noqr .code { font-size: 15pt }
+.noqr.boxed .cap { left: 3mm; top: 3mm; width: 25mm; font-size: 9pt; line-height: 1.2; white-space: normal }
+.noqr.boxed .cap b { display: block; font-size: 11pt }
 .custom .item { max-height: 8.3mm }
 @media screen { body { background: #e5e7eb; padding: 12px } .label { margin: 0 0 12px; box-shadow: 0 1px 4px rgba(0,0,0,.3) } }
 '''
@@ -228,12 +242,14 @@ def labels_html(labels: list[dict], flip: bool = False, layout: str = "landscape
         if info.get("date_box") and not info.get("custom"):
             pages.append(_boxed_html(info, flip))
             continue
-        facts = "".join(f'<div class="fact" style="top:{29.8 + n * 2.7:.1f}mm">{e(line)}</div>' for n, line in enumerate(_facts(info)))
-        side = "".join(f'<div class="side{" b" if bold else ""}" style="top:{18.6 + n * 3.2:.1f}mm">{e(line)}</div>' for n, (line, bold) in enumerate(_side(info)))
+        bare = _bare(info)  # no QR code: the condition is one more line and the text uses the whole width
+        facts = "".join(f'<div class="fact" style="top:{(31.4 if bare else 29.8) + n * 2.9:.1f}mm">{e(line)}</div>' for n, line in enumerate(_facts(info)))
+        lines = ([(info.get("condition") or "", True)] if bare and info.get("condition") else []) + _side(info)
+        side = "".join(f'<div class="side{" b" if bold else ""}" style="top:{(17.6 if bare else 18.6) + n * (3.7 if bare else 3.2):.1f}mm">{e(line)}</div>' for n, (line, bold) in enumerate(lines))
         use_by = f"USE BY {info['use_by']}" if info.get("use_by") else "NO USE-BY SET"
         pages.append(
-            f'<div class="label{" flip" if flip else ""}{" custom" if info.get("custom") else ""}">'
-            + ("" if info.get("custom") else f'<div class="qr">{_qr_svg(info.get("link") or info["code"])}</div><div class="cond">{e(info.get("condition") or "")}</div>') +
+            f'<div class="label{" flip" if flip else ""}{" custom" if info.get("custom") else ""}{" noqr" if bare else ""}">'
+            + ("" if info.get("custom") or bare else f'<div class="qr">{_qr_svg(info.get("link") or info["code"])}</div><div class="cond">{e(info.get("condition") or "")}</div>') +
             f'<div class="item">{e(info["item"])}</div><div class="detail">{e(info.get("detail") or "")}</div>{side}{facts}'
             + ("" if info.get("custom") and not info.get("use_by") else f'<div class="band">{e(use_by)}</div>') + f'<div class="code">{e(info["code"])}</div></div>')
     return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Labels</title>'
@@ -245,7 +261,10 @@ def _boxed_html(info: dict, flip: bool) -> str:
     lines = "".join(f'<div class="t{" cap" if l["x"] == BOX_X + 1.5 else ""}" style="top:{l["base"] - l["size"] * 0.3528 * 0.8:.2f}mm;font-size:{l["size"]}pt;font-weight:{"bold" if l["bold"] else "normal"}">{e(l["text"])}</div>'
                     for l in [*_boxed_layout(info), *_box_captions()])
     use_by = f"USE BY {info['use_by']}" if info.get("use_by") else "NO USE-BY SET"
-    return (f'<div class="label boxed{" flip" if flip else ""}"><div class="qr">{_qr_svg(info.get("link") or info["code"])}</div><div class="datebox"></div>{lines}'
+    bare = _bare(info)
+    corner = (f'<div class="cap"><b>{e(info.get("condition") or "")}</b>{e(str(info.get("stamp_label", "Received")) + " " + str(info.get("stamped") or ""))}</div>' if bare
+              else f'<div class="qr">{_qr_svg(info.get("link") or info["code"])}</div>')
+    return (f'<div class="label boxed{" flip" if flip else ""}{" noqr" if bare else ""}">{corner}<div class="datebox"></div>{lines}'
             f'<div class="band">{e(use_by)}</div><div class="code">{e(info["code"])}</div></div>')
 
 
@@ -283,6 +302,22 @@ html, body { margin: 0; padding: 0; background: #fff; font-family: Helvetica, Ar
 .boxed .facts { top: 51.9mm; max-height: none; overflow: visible }
 .boxed .band { top: 62.4mm; height: 8mm; border: 0; border-top: 0.3mm dashed #000; border-bottom: 0.3mm dashed #000; padding-top: 0.6mm }
 .boxed .code { top: 70.9mm }
+.noqr .item { font-size: 12pt; max-height: 10.6mm }
+.noqr .detail { top: 14.2mm; font-size: 8.4pt; max-height: 6.9mm }
+.noqr .meta { top: 21.6mm }
+.noqr .pack { font-size: 10.5pt }
+.noqr .origin { font-size: 8.6pt }
+.noqr .cond { left: 3mm; width: 44mm; top: 28.5mm; max-height: 5mm; font-size: 9.4pt; font-weight: bold; line-height: 1.1; white-space: nowrap }
+.noqr .facts { top: 36mm; font-size: 7.4pt; max-height: 20mm }
+.noqr .facts div { font-size: 7.6pt !important; margin-bottom: 0.8mm; white-space: normal; line-height: 1.12 }
+.noqr .code { top: 67.4mm; font-size: 14pt }
+.noqr.boxed .meta { max-height: 19mm }
+.noqr.boxed .datebox { left: 3mm; top: 33.6mm; width: 44mm; height: 16mm }
+.noqr.boxed .facts { top: 50.6mm; max-height: none }
+.noqr.boxed .facts div { font-size: 6.8pt !important; margin-bottom: 0.3mm }
+.noqr.boxed .band { top: 61.2mm }
+.noqr.boxed .code { top: 70mm; font-size: 12pt }
+.noqr.boxed .condline { font-size: 9pt; font-weight: bold; max-height: 5.4mm }
 @media screen { body { background: #e5e7eb; padding: 12px } .label { margin: 0 0 12px; box-shadow: 0 1px 4px rgba(0,0,0,.3) } }
 '''
 
@@ -317,8 +352,9 @@ def _boxed_portrait(info: dict, flip: bool) -> str:
     facts = "".join(f'<div style="font-size:{size}pt">{e(text)}</div>' for text, size in _portrait_facts(info))
     use_by = e(info["use_by"]) if info.get("use_by") else "NOT SET"
     caps = "".join(f'<span style="top:{c["base"] - BOX_Y - c["size"] * 0.3528 * 0.8:.2f}mm;font-weight:{"bold" if c["bold"] else "normal"};font-size:{c["size"]}pt">{e(c["text"])}</span>' for c in _box_captions())
-    return (f'<div class="label boxed{" flip" if flip else ""}"><div class="item">{e(info["item"])}</div><div class="detail">{e(info.get("detail") or "")}</div><div class="meta">{meta}</div>'
-            f'<div class="qr">{_qr_svg(info.get("link") or info["code"])}</div><div class="datebox">{caps}</div><div class="facts">{facts}</div>'
+    bare = _bare(info)
+    return (f'<div class="label boxed{" flip" if flip else ""}{" noqr" if bare else ""}"><div class="item">{e(info["item"])}</div><div class="detail">{e(info.get("detail") or "")}</div><div class="meta">{meta}</div>'
+            + ("" if bare else f'<div class="qr">{_qr_svg(info.get("link") or info["code"])}</div>') + f'<div class="datebox">{caps}</div><div class="facts">{facts}</div>'
             f'<div class="band"><small>USE BY</small><b>{use_by}</b></div><div class="code">{e(info["code"])}</div></div>')
 
 
@@ -334,9 +370,10 @@ def _portrait_html(labels: list[dict], flip: bool) -> str:
         meta = "".join(f'<div class="{"pack" if bold else "origin"}">{e(line)}</div>' for line, bold in side)
         facts = "".join(f"<div>{e(line)}</div>" for line in _facts(info))
         use_by = e(info["use_by"]) if info.get("use_by") else "NOT SET"
+        bare = _bare(info)
         pages.append(
-            f'<div class="label{" flip" if flip else ""}{" custom" if info.get("custom") else ""}"><div class="item">{e(info["item"])}</div><div class="detail">{e(info.get("detail") or "")}</div><div class="meta">{meta}</div>'
-            + ("" if info.get("custom") else f'<div class="qr">{_qr_svg(info.get("link") or info["code"])}</div><div class="cond">{e(info.get("condition") or "")}</div>') + f'<div class="facts">{facts}</div>'
+            f'<div class="label{" flip" if flip else ""}{" custom" if info.get("custom") else ""}{" noqr" if bare else ""}"><div class="item">{e(info["item"])}</div><div class="detail">{e(info.get("detail") or "")}</div><div class="meta">{meta}</div>'
+            + ("" if info.get("custom") else ("" if bare else f'<div class="qr">{_qr_svg(info.get("link") or info["code"])}</div>') + f'<div class="cond">{e(info.get("condition") or "")}</div>') + f'<div class="facts">{facts}</div>'
             + ("" if info.get("custom") and not info.get("use_by") else f'<div class="band"><small>USE BY</small><b>{use_by}</b></div>') + f'<div class="code">{e(info["code"])}</div></div>')
     return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Labels</title>'
             f'<style>{_PORTRAIT_CSS}</style></head><body>{"".join(pages)}<script>window.addEventListener("load", function () {{ setTimeout(function () {{ window.print() }}, 300) }})</script></body></html>')
