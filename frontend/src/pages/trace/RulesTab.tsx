@@ -7,13 +7,23 @@ import { useRun } from '@/lib/toast'
 import { useApi } from '@/lib/useApi'
 import { RECEIVED_CONDITIONS, type Rules } from '@/pages/trace/types'
 
-/** How long each kind of food keeps in each condition, in hours; the use-by date of a lot is worked out from these. */
+type Unit = 'days' | 'hours'
+const UNIT_KEY = 'shelf-life-unit'
+const initialUnit = (): Unit => { try { return localStorage.getItem(UNIT_KEY) === 'hours' ? 'hours' : 'days' } catch { return 'days' } }
+const round2 = (n: number) => Math.round(n * 100) / 100
+/** The shelf life is stored in hours; this is how it is shown and typed: hours as they are, or days (hours / 24, up to two decimals so 36 hours reads 1.5). */
+const shown = (hours: number | undefined, unit: Unit) => (hours === undefined ? '' : String(unit === 'days' ? round2(hours / 24) : hours))
+const toHours = (typed: string, unit: Unit) => Math.max(1, Math.round(unit === 'days' ? Number(typed) * 24 : Number(typed)))
+
+/** How long each kind of food keeps in each condition, shown in days or hours (kept in hours); the use-by date of a lot is worked out from these. */
 export function RulesTab() {
   const { me } = useAuth()
   const run = useRun()
   const { data, reload } = useApi<Rules>('/lots/rules')
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [limits, setLimits] = useState<Record<string, string>>({})
+  const [unit, setUnitState] = useState<Unit>(initialUnit)
+  const setUnit = (next: Unit) => { setUnitState(next); setDraft({}); try { localStorage.setItem(UNIT_KEY, next) } catch { /* the choice just is not remembered */ } }
   const canEdit = me?.permissions.includes('lot.manage') ?? false
 
   if (!data) return <Skeleton className="h-48 w-full" />
@@ -24,10 +34,10 @@ export function RulesTab() {
     const typed = draft[key(group, condition)]
     const existing = current(group, condition)
     setDraft((d) => Object.fromEntries(Object.entries(d).filter(([k]) => k !== key(group, condition))))
-    if (typed === undefined || typed === String(existing?.hours ?? '')) return
+    if (typed === undefined || typed === shown(existing?.hours, unit)) return
     const ok = typed === ''
       ? existing && await run(() => api(`/lots/rules/${existing.id}`, { method: 'DELETE' }), 'Rule removed')
-      : await run(() => api('/lots/rules', { method: 'PUT', body: { food_group: group, condition, hours: Number(typed) } }), 'Rule saved')
+      : await run(() => api('/lots/rules', { method: 'PUT', body: { food_group: group, condition, hours: toHours(typed, unit) } }), 'Rule saved')
     if (ok) reload()
   }
 
@@ -41,9 +51,17 @@ export function RulesTab() {
   return (
     <div className="space-y-8">
       <div className="space-y-3">
-        <h2 className="text-base font-semibold">Shelf life</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-base font-semibold">Shelf life</h2>
+          <div role="group" aria-label="Show shelf life in" className="inline-flex rounded-lg border border-border bg-surface p-0.5">
+            {(['days', 'hours'] as const).map((u) => (
+              <button key={u} type="button" aria-pressed={unit === u} onClick={() => setUnit(u)}
+                className={`min-h-9 rounded-md px-3 text-sm font-medium ${unit === u ? 'bg-brand text-brand-ink' : 'text-ink-muted hover:text-ink'}`}>{u === 'days' ? 'Days' : 'Hours'}</button>
+            ))}
+          </div>
+        </div>
         <Table>
-          <thead><tr><Th>Food</Th>{data.conditions.map((c) => <Th key={c.key} className="text-right">{c.label} (hours)</Th>)}</tr></thead>
+          <thead><tr><Th>Food</Th>{data.conditions.map((c) => <Th key={c.key} className="text-right">{c.label} ({unit})</Th>)}</tr></thead>
           <tbody>
             {data.groups.map((g) => (
               <tr key={g.key}>
@@ -51,14 +69,15 @@ export function RulesTab() {
                 {data.conditions.map((c) => (
                   <Td key={c.key} className="text-right">
                     <Input
-                      aria-label={`${g.label}, ${c.label}, hours`}
+                      aria-label={`${g.label}, ${c.label}, ${unit}`}
                       type="number"
-                      min={1}
-                      max={8760}
+                      min={unit === 'days' ? 0.05 : 1}
+                      max={unit === 'days' ? 365 : 8760}
+                      step={unit === 'days' ? 0.5 : 1}
                       disabled={!canEdit}
                       className="ml-auto h-9 w-24 text-right tabular-nums"
                       placeholder="not set"
-                      value={draft[key(g.key, c.key)] ?? String(current(g.key, c.key)?.hours ?? '')}
+                      value={draft[key(g.key, c.key)] ?? shown(current(g.key, c.key)?.hours, unit)}
                       onChange={(e) => setDraft((d) => ({ ...d, [key(g.key, c.key)]: e.target.value }))}
                       onBlur={() => save(g.key, c.key)}
                       onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
