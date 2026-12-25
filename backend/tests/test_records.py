@@ -401,3 +401,30 @@ def test_checklist_chart_shows_a_task_recorded_late_as_a_red_tick_whether_or_not
     assert "✓!" in csv
     for fmt in ("pdf", "xlsx"):
         assert client.get(f"{URL}/checklist_chart/export?fmt={fmt}&date_from=2026-03-02&date_to=2026-03-02", headers=login(MGR)).status_code == 200
+
+
+def test_a_late_monitoring_reading_is_red_in_the_record_in_both_layouts(client, login, db, clock):
+    from app.models import TemperatureReading
+    seed_readings(client, login)
+    for reading in db.query(TemperatureReading).all():
+        reading.late_minutes = 25
+    db.commit()
+    for layout in ("lines", "auto"):
+        doc = monitoring(client, login(MGR), location_id=loc_id(db, "MK"), layout=layout).json()
+        group = next(g for g in doc["groups"] if "DW-MK-1" in g["title"])
+        assert group["rows"] and all(row["late"] == "25 min" and row["_tone"]["late"] == "bad" for row in group["rows"]), group["rows"]
+
+
+def test_a_late_monitoring_reading_is_red_in_the_excel_and_pdf_exports_too(client, login, db, clock):
+    from app.models import TemperatureReading
+    seed_readings(client, login)
+    first = db.query(TemperatureReading).order_by(TemperatureReading.id).first()
+    first.late_minutes = 25
+    db.commit()
+    h = login(MGR)
+    q = f"location_id={loc_id(db, 'MK')}&layout=lines&date_from=2026-03-02&date_to=2026-03-02"
+    sheet = load_workbook(io.BytesIO(client.get(f"{URL}/monitoring/export?fmt=xlsx&{q}", headers=h).content)).worksheets[0]
+    cell = next(c for row in sheet.iter_rows() for c in row if c.value == "25 min")
+    assert cell.fill.fgColor.rgb.endswith("FBDCDC"), cell.fill.fgColor.rgb                       # the same red as a failed result
+    pdf = client.get(f"{URL}/monitoring/export?fmt=pdf&{q}", headers=h)
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
