@@ -43,6 +43,10 @@ function messageOf(detail: unknown): string {
   return 'Request failed'
 }
 
+let sessionEnded: (() => void) | null = null
+/** The app registers what to do when the server says the sign-in has expired. */
+export function onSessionEnded(handler: (() => void) | null) { sessionEnded = handler }
+
 async function send<T>(path: string, init: RequestInit): Promise<T> {
   const token = tokenStore.get()
   let response: Response
@@ -54,6 +58,7 @@ async function send<T>(path: string, init: RequestInit): Promise<T> {
   } catch {
     throw new ApiError(0, 'Cannot reach the server. Check your connection and try again. Nothing you entered is lost until you close this screen.')
   }
+  if (response.status === 401 && token && !path.startsWith('/auth/')) sessionEnded?.()  // an expired sign-in goes to the sign-in page, not an error on every action
   if (!response.ok) {
     const detail = await response.json().then((d) => d.detail).catch(() => undefined)
     throw new ApiError(response.status, plainMessage(response.status, messageOf(detail)), detail)

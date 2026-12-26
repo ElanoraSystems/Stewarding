@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import timeutil
-from ..models import (BreakageIncident, CorrectiveAction, Employee, Equipment, InventoryItem, StockTransaction,
+from ..models import (BreakageIncident, CorrectiveAction, Equipment, InventoryItem, StockTransaction,
                       TemperatureReading)
 from . import metrics
 from .monitoring import CLOSED_ACTIONS, describe

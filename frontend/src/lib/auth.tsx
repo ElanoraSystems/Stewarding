@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api, tokenStore } from '@/lib/api'
+import { ApiError, api, onSessionEnded, tokenStore } from '@/lib/api'
 
 export interface Me {
   id: number
@@ -51,10 +51,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!tokenStore.get()) return
-    api<Me>('/auth/me')
-      .then(setMe)
-      .catch(endSession)
-      .finally(() => setLoading(false))
+    let live = true
+    const ask = (retry: boolean): Promise<void> => api<Me>('/auth/me').then((m) => { if (live) setMe(m) }).catch((err: unknown) => {
+      if (err instanceof ApiError && err.status === 401) { if (live) endSession(); return }  // only a refused sign-in ends the session, not a dropped connection
+      if (retry) return new Promise<void>((done) => setTimeout(() => done(ask(false)), 2000))
+    })
+    ask(true).finally(() => { if (live) setLoading(false) })
+    return () => { live = false }
+  }, [endSession])
+
+  useEffect(() => {
+    onSessionEnded(endSession)
+    return () => onSessionEnded(null)
   }, [endSession])
 
   const login = useCallback(async (email: string, password: string) => {

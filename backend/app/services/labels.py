@@ -10,7 +10,6 @@ from reportlab.lib.utils import simpleSplit
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
-from .traceability import lot_code
 
 LABEL_W_MM, LABEL_H_MM = 75, 50
 LABEL = (LABEL_W_MM * mm, LABEL_H_MM * mm)

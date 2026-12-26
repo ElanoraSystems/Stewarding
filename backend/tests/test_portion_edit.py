@@ -1156,7 +1156,7 @@ def test_recent_activity_on_a_lot_shows_a_defrost_and_a_cut_made_moments_ago(cli
 
 def test_defrosting_now_shows_the_limit_and_the_defrosted_list_shows_the_portions_cut(client, login, db, clock):
     m, sup, cook, lot, child = setup(client, login, db)
-    client.put("/api/settings", headers=m, json={"settings": {"defrost.max_hours": 72}})
+    client.put("/api/settings", headers=m, json={"values": {"defrost.max_hours": 72}})
     frozen = receive(client, sup, db, lot["food_item_id"], condition="frozen", supplier_lot="DN1", temp_c=-19, qty=10, unit="kg", expiry_on="2026-12-30").json()
     part = client.post(f"{LOTS}/{frozen['id']}/thaw", headers=cook, json={"temp_c": -20, "qty": 4}).json()
     now = client.get(f"{LOTS}/defrosting", headers=cook).json()["items"][0]

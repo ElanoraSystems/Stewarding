@@ -117,9 +117,6 @@ def retire_doc(doc_id: int, user: User = Depends(require("temp.review")), db: Se
 
 
 def _exclusion(x: StaffExclusion, names: dict[int, str], who: dict[int, str], hours: int, now: datetime) -> dict:
-    earliest = None
-    if x.symptom_free_since and not x.cleared_on:
-        earliest = datetime.combine(x.symptom_free_since, datetime.min.time()) + timedelta(hours=hours)
     return {"id": x.id, "employee_id": x.employee_id, "employee": names.get(x.employee_id, ""), "symptoms": x.symptoms, "symptoms_label": svc.SYMPTOMS.get(x.symptoms, x.symptoms),
             "started_on": x.started_on.isoformat(), "note": x.note, "recorded_by": who.get(x.recorded_by, ""), "symptom_free_since": x.symptom_free_since.isoformat() if x.symptom_free_since else None,
             "cleared_on": x.cleared_on.isoformat() if x.cleared_on else None, "cleared_by": who.get(x.cleared_by, "") if x.cleared_by else "", "clear_note": x.clear_note or "",

@@ -5,8 +5,7 @@ from sqlalchemy.orm import Session
 
 from ..text import plural
 from .. import timeutil
-from ..models import (AttendanceRecord, BreakageIncident, ChecklistInstance, ChecklistTask, CorrectiveAction, Employee,
-                      Equipment, InventoryTransfer, Location, Shift, TemperatureReading)
+from ..models import (AttendanceRecord, BreakageIncident, ChecklistInstance, ChecklistTask, CorrectiveAction, Equipment, InventoryTransfer, Location, Shift, TemperatureReading)
 from . import approvers
 from .checklists import OPEN, overdue_after
 from .visibility import hidden_points

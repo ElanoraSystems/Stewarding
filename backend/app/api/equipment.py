@@ -12,7 +12,7 @@ from ..audit import audit
 from ..db import get_db
 from .uploads import upload_path
 from ..deps import check_location, permissions_of, require, scoped_locations
-from ..models import ChecklistInstance, CorrectiveAction, Employee, Equipment, EquipmentSchedule, Location, ReadingLot, Role, Shift, TemperatureReading, User
+from ..models import ChecklistInstance, CorrectiveAction, Employee, Equipment, EquipmentSchedule, Location, ReadingLot, Shift, TemperatureReading, User
 from ..pagination import row
 from ..services import approvers
 from ..services.settings import get_setting

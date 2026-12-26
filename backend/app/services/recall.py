@@ -1,5 +1,5 @@
 """Lot recall trace: where a lot came from and everywhere it went, as the tables of a printable record."""
-from datetime import date, datetime, time, timedelta
+from datetime import date, time, timedelta
 from decimal import Decimal
 
 from sqlalchemy import and_, func, or_, select

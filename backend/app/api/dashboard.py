@@ -16,7 +16,7 @@ from ..services.checklists import OPEN, effective_status, overdue_after
 from ..services.settings import get_setting
 from ..services.summary import grouped, pending_items
 from ..services.visibility import hidden_points, hidden_templates
-from ..services.monitoring import CLOSED_ACTIONS, due_checks, failure_count, failure_counts, may_record, ready_for_approval
+from ..services.monitoring import CLOSED_ACTIONS, due_checks, failure_counts, may_record, ready_for_approval
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from ..text import plural
 from .. import timeutil
 from ..models import (AbsenceRecord, AttendanceRecord, ChecklistInstance, ChecklistTask, ChecklistTemplate, CorrectiveAction, Employee, Equipment,
-                      CountRound, EquipmentSchedule, Location, Notification, Probe, RoundCount, Role, Shift, ShiftAssignment, TemperatureReading, User)
+                      CountRound, EquipmentSchedule, Location, Notification, Probe, RoundCount, Shift, ShiftAssignment, TemperatureReading)
 from ..permissions import MANAGER, STEWARD, SUPERVISOR
 from . import summary
 from .checklists import OPEN, alerts_for, is_closed, overdue_after
