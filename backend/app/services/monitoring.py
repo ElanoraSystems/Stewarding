@@ -225,6 +225,44 @@ def closed_until(db: Session, eq: Equipment, sched: EquipmentSchedule, now: date
     return slots[0] - opens
 
 
+def missed_checks(db: Session, eq: Equipment, d_from, d_to, now: datetime) -> list[tuple[datetime, EquipmentSchedule]] | None:
+    """Scheduled checks of a point that were due in the period and have no reading, with their due times; none (not an empty list) when the point has no timed checks
+    or nothing has ever been recorded on it, since before its first reading nobody can say it was meant to be checked. A closed day expects nothing."""
+    scheds = list(db.scalars(select(EquipmentSchedule).where(EquipmentSchedule.equipment_id == eq.id, EquipmentSchedule.active.is_(True), EquipmentSchedule.required.is_(True),
+                                                             EquipmentSchedule.timing != "manual", EquipmentSchedule.phase.is_distinct_from("finish"))))
+    first = db.scalar(select(func.min(TemperatureReading.recorded_at)).where(TemperatureReading.equipment_id == eq.id, TemperatureReading.rejected_at.is_(None)))
+    if not scheds or first is None or not eq.active:
+        return None
+    tz = db.get(Location, eq.location_id).timezone
+    grace = timedelta(minutes=get_setting(db, "temp.due_grace_minutes"))
+    shifts = shifts_by_id(db)
+    since = timeutil.local_to_utc(d_from, time(0, 0), tz) - grace
+    times: dict[int, list[datetime]] = {sid: [] for sid in (x.id for x in scheds)}
+    for sid, at in db.execute(select(TemperatureReading.schedule_id, TemperatureReading.recorded_at).where(
+            TemperatureReading.equipment_id == eq.id, TemperatureReading.retest_of_id.is_(None), TemperatureReading.rejected_at.is_(None),
+            TemperatureReading.recorded_at >= since, TemperatureReading.recorded_at < timeutil.local_to_utc(d_to + timedelta(days=1), time(0, 0), tz))):
+        if sid in times:
+            times[sid].append(at)
+    for found in times.values():
+        found.sort()
+    first_day = timeutil.local_date(first, tz)
+    missed: list[tuple[datetime, EquipmentSchedule]] = []
+    day = max(d_from, first_day)
+    while day <= d_to:
+        if not is_closed(db, eq.location_id, day):
+            day_start, day_end = timeutil.local_to_utc(day, time(0, 0), tz), timeutil.local_to_utc(day + timedelta(days=1), time(0, 0), tz)
+            for sched in scheds:
+                slots = expected_slots(sched, shifts.get(sched.shift_id), tz, day)
+                for i, slot in enumerate(slots):
+                    if now <= slot + grace:
+                        continue
+                    upper = slots[i + 1] if i + 1 < len(slots) else day_end
+                    if not has_reading(times[sched.id], window_low(slot, i == 0, day_start, grace), upper):
+                        missed.append((slot, sched))
+        day += timedelta(days=1)
+    return sorted(missed, key=lambda m: (m[0], m[1].id))
+
+
 DATED_KINDS = ("Defrosting", "Cooling", "Reheating")  # entries that may be given the time they were really done
 UNTIMED_KINDS = ("Defrosting", "Cooling")  # monitoring types with no running clock or missed-time alert; the order of the cooling stages still holds
 

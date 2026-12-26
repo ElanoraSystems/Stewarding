@@ -60,7 +60,7 @@ def test_a_scheduled_check_recorded_late_is_tagged_with_how_late(client, login, 
     assert r.status_code == 201 and r.json()["late_minutes"] and r.json()["late_minutes"] > 300
     doc = client.get("/api/reports/records/monitoring?date_from=2026-03-02&date_to=2026-03-02", headers=login(MGR)).json()
     group = next(g for g in doc["groups"] if "DW-MK-1" in g["title"])
-    assert ("late", "Late by") in [tuple(c) for c in group["columns"]] and group["rows"][0]["late"].endswith("min")
+    assert ("late", "Late by") in [tuple(c) for c in group["columns"]] and next(r for r in group["rows"] if r["check"] == "Wash")["late"].endswith("min")  # the final rinse was never recorded, so it is a MISSED row before it
 
 
 def test_a_check_recorded_on_time_has_no_late_tag(client, login, db, clock):
