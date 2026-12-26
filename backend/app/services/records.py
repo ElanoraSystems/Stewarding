@@ -21,7 +21,7 @@ from .cleaning import groups as cleaning_groups
 from .pest import groups as pest_groups
 from .recall import recall_groups
 from .costing import MEASURES, category_rows, cost_report
-from .monitoring import LEVEL_LABEL, LEVEL_NAME, describe
+from .monitoring import LEVEL_LABEL, LEVEL_NAME, describe, missed_checks
 from .reference import user_names
 from .settings import get_setting
 
@@ -189,6 +189,7 @@ def _batch_rows(db: Session, readings: list[TemperatureReading], lead: set[int],
         row: dict = {"date": when[:11], "reference": next((x.reference for x in both if x.reference), ""),
                      "time_in": when[12:] if first else "", "start": describe(first) if first else "", "start_limits": _limits(first) if first else "",
                      "time_out": ((lambda t: t[12:] if t[:11] == when[:11] else t)(timeutil.local_text(last.recorded_at, tz))) if last else "Pending", "finish": describe(last) if last else "", "finish_limits": _limits(last) if last else "",
+                     "duration": _elapsed(first, last),
                      "result": "FAIL" if failed else "Pass", "late": _late_text(max((x.late_minutes or 0 for x in both), default=0)),
                      "recorded_by": " / ".join(dict.fromkeys(names.get(x.recorded_by, "") for x in both)),
                      "probe": ", ".join(dict.fromkeys(probes[x.probe_id] for x in both if x.probe_id in probes))}
@@ -224,7 +225,7 @@ def _batch_rows(db: Session, readings: list[TemperatureReading], lead: set[int],
         name = next(iter(stages)).replace("_", " ").capitalize() if len(stages) == 1 else plain
         return plain if name.lower() in ("time in", "time out") else name
     columns = [("date", "Date"), ("reference", "Item / batch"), ("time_in", "Time in"), ("start", heading(0, "Start")), ("start_limits", "Start limits"), ("time_out", "Time out"),
-               ("finish", heading(1, "Finish")), ("finish_limits", "Finish limits"), ("result", "Result")]
+               ("finish", heading(1, "Finish")), ("finish_limits", "Finish limits"), ("duration", "Time in to time out"), ("result", "Result")]
     columns += [("probe", "Probe")] if any(r["probe"] for r in rows) else []
     columns += [("late", "Late by")] if any(r["late"] for r in rows) else []
     columns += [("recorded_by", "Recorded by"), ("approved_by", "Approved by"), ("corrective_action", "Corrective action")]
@@ -290,13 +291,20 @@ def _monitoring_groups(db: Session, locations: list[Location], day_from: date, d
             visits = _visits(readings)
             if layout != "lines" and not lead and any(len(v) > 1 for v in visits):  # a log that measures several things per visit reads best with one row per visit
                 grid_columns, grid_rows, ranges = _grid_rows(db, eq, readings, actions, names, loc.timezone)
+                missed = None if status else missed_checks(db, eq, day_from, day_to, timeutil.utc_now())
+                if missed:  # one red row for each time a check was due and nothing was recorded
+                    when_due = sorted({slot for slot, _ in missed})
+                    gap = [(slot, {"date": (w := timeutil.local_text(slot, loc.timezone))[:11], "time": w[12:], "result": "MISSED", "reference": "", "recorded_by": "", "late": "", "approved_by": "",
+                                   "corrective_action": "", "_tone": {"result": "bad"}}) for slot in when_due]
+                    grid_rows = [row for _, row in sorted([(v[0].recorded_at, row) for v, row in zip(visits, grid_rows)] + gap, key=lambda pair: pair[0])]
                 failed_visits = sum(1 for v in visits if any(not r.passed for r in v))
                 groups.append({
                     "title": f"{loc.name} - {eq.name} ({eq.code}){' - ' + LEVEL_LABEL[eq.control_level] if eq.control_level in LEVEL_LABEL else ''}", "layout": "grid",
                     "meta": [("Location", loc.name), ("Monitoring point", f"{eq.name} ({eq.code})"), ("Type", eq.kind), *([("Control level", LEVEL_NAME[eq.control_level])] if eq.control_level in LEVEL_NAME else []), ("Layout", "One row per check, one column per measurement")],
                     "columns": grid_columns, "rows": grid_rows,
                     "totals": [("Checks recorded", len(visits)), ("Passed", len(visits) - failed_visits), ("Failed", failed_visits),
-                               ("Awaiting approval", sum(1 for v in visits if not all(r.reviewed_at for r in v) and not any(r.rejected_at for r in v)))] + ranges})
+                               ("Awaiting approval", sum(1 for v in visits if not all(r.reviewed_at for r in v) and not any(r.rejected_at for r in v)))]
+                              + ([("Missed checks", len({slot for slot, _ in missed}))] if missed is not None else []) + ranges})
                 continue
             if layout != "lines" and lead and readings:  # one row per batch: the time in and the time out side by side
                 batch_columns, batch_rows, t = _batch_rows(db, readings, lead, names, loc.timezone)
@@ -323,6 +331,12 @@ def _monitoring_groups(db: Session, locations: list[Location], day_from: date, d
                     else f"{names.get(r.reviewed_by, '')} {timeutil.local_text(r.reviewed_at, loc.timezone)}".strip() if r.reviewed_at else "Awaiting approval",
                     "corrective_action": taken, "probe": probes.get(r.probe_id, "")})
             failed = sum(1 for r in readings if not r.passed)
+            missed = None if status else missed_checks(db, eq, day_from, day_to, timeutil.utc_now())
+            if missed:  # a check that was due and never recorded is a red row where it should have been
+                gap = [(slot, {"date": (w := timeutil.local_text(slot, loc.timezone))[:11], "time": w[12:], "time_out": "", "check": sched.stage[:1].upper() + sched.stage[1:].replace("_", " "),
+                               "measure": sched.parameter, "value": "-", "limits": "", "result": "MISSED", "reference": "", "recorded_by": "", "late": "", "approved_by": "",
+                               "corrective_action": "", "probe": "", "_tone": {"result": "bad"}}) for slot, sched in missed]
+                rows = [row for _, row in sorted([(r.recorded_at, row) for r, row in zip(readings, rows)] + gap, key=lambda pair: pair[0])]
             columns = [("date", "Date"), ("time", "Time in" if lead else "Time")] + ([("time_out", "Time out")] if lead else []) + [
                 ("check", "Check"), ("measure", "Measure"), ("value", "Value"), ("limits", "Limits"), ("result", "Result"),
                 ("reference", "Item / batch"), ("recorded_by", "Recorded by"), ("approved_by", "Approved by"),
@@ -337,7 +351,8 @@ def _monitoring_groups(db: Session, locations: list[Location], day_from: date, d
                 "columns": columns, "rows": rows,
                 "totals": [("Checks recorded", len(readings)), ("Passed", len(readings) - failed), ("Failed", failed),
                            ("Awaiting approval", sum(1 for r in readings if not r.reviewed_at and not r.rejected_at))]
-                + ([("Waiting for time out", sum(1 for r in readings if r.schedule_id in lead and r.id not in time_out))] if lead else [])})
+                + ([("Waiting for time out", sum(1 for r in readings if r.schedule_id in lead and r.id not in time_out))] if lead else [])
+                + ([("Missed checks", len(missed))] if missed is not None else [])})
     return groups
 
 
@@ -767,6 +782,14 @@ def _attendance_sheet_groups(db: Session, now: datetime, scope, f: Filters, day_
 def _late_text(minutes: int | None) -> str:
     """The same wording as the app: "45 min", "1 h 05 min"."""
     return "" if not minutes else f"{minutes} min" if minutes < 60 else f"{minutes // 60} h {minutes % 60:02d} min"
+
+
+def _elapsed(first, last) -> str:
+    """How long a batch took from its time in to its time out, in the app's wording; blank until it has both."""
+    if not (first and last):
+        return ""
+    minutes = int((last.recorded_at - first.recorded_at).total_seconds() // 60)
+    return _late_text(minutes) or "under 1 min"
 
 
 def _hm(minutes: int | None) -> str:

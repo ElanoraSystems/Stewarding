@@ -43,7 +43,7 @@ def test_monitoring_record_lists_who_what_when_and_the_corrective_action(client,
     assert rinse["result"] == "FAIL" and rinse["approved_by"] == "Awaiting approval"
     assert "Descaled the heater" in rinse["corrective_action"] and "Sid Steward" in rinse["corrective_action"]
     totals = dict(group["totals"])
-    assert totals == {"Checks recorded": 2, "Passed": 1, "Failed": 1, "Awaiting approval": 1}
+    assert totals == {"Checks recorded": 2, "Passed": 1, "Failed": 1, "Awaiting approval": 1, "Missed checks": 0}
 
 
 def test_records_export_as_pdf_excel_and_csv_and_are_audited(client, login, db, clock):
@@ -467,3 +467,30 @@ def test_a_cooling_batch_with_no_time_out_yet_says_pending_and_waiting(client, l
     start_batch(client, m, cooling)
     group = next(g for g in monitoring(client, m).json()["groups"] if g["title"].startswith(f"Main Kitchen - {cooling['name']}"))
     assert group["rows"][0]["time_out"] == "Pending" and dict(group["totals"])["Waiting for time out"] == 1
+
+
+def test_a_check_that_was_due_and_never_recorded_is_a_red_missed_row(client, login, db, clock):
+    seed_readings(client, login)  # the first readings on this point, on 2 March
+    clock.set(2026, 3, 5, 18, 0)
+    m = login(MGR)
+    for layout in ("lines", "auto"):
+        doc = monitoring(client, m, location_id=loc_id(db, "MK"), layout=layout, date_from="2026-02-20", date_to="2026-03-05").json()
+        group = next(g for g in doc["groups"] if "DW-MK-1" in g["title"])
+        gaps = [r for r in group["rows"] if r["result"] == "MISSED"]
+        assert gaps and all(r["_tone"]["result"] == "bad" for r in gaps), layout
+        assert not any("Feb" in r["date"] for r in gaps)  # nothing before the first reading ever recorded
+        assert dict(group["totals"])["Missed checks"] == (len(gaps) if layout == "lines" else len({(r["date"], r["time"]) for r in gaps}))
+    only_failed = monitoring(client, m, location_id=loc_id(db, "MK"), status="failed", date_from="2026-02-20", date_to="2026-03-05").json()
+    assert not any(r["result"] == "MISSED" for g in only_failed["groups"] for r in g["rows"])  # a filter on results leaves the gaps out
+
+
+def test_a_cooling_batch_shows_how_long_it_took(client, login, db, clock):
+    from .test_two_step_logs import finish, start as start_batch
+    m = login(MGR)
+    clock.set(2026, 3, 2, 8, 30)
+    cooling = make(client, m, db, "cooling")
+    first = start_batch(client, m, cooling).json()[0]
+    clock.advance(minutes=171)
+    assert finish(client, m, cooling, first["id"]).status_code == 201
+    group = next(g for g in monitoring(client, m).json()["groups"] if g["title"].startswith(f"Main Kitchen - {cooling['name']}"))
+    assert group["rows"][0]["duration"] == "2 h 51 min" and ("duration", "Time in to time out") in [tuple(c) for c in group["columns"]]
