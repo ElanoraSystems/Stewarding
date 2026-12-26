@@ -20,7 +20,7 @@ from ..config import settings
 from ..db import get_db
 from ..deps import check_location, employee_place, permissions_of, require, role_names, scoped_locations
 from ..models import (AbsenceRecord, AttendanceCorrection, AttendanceRecord, ChecklistInstance, ChecklistTask, Employee,
-                      EmployeeLocation, FaceChallenge, Location, Shift, ShiftAssignment, User)
+                      FaceChallenge, Location, Shift, ShiftAssignment, User)
 from ..pagination import iso, paginate, row
 from .absences import PAST_DAYS, AbsenceType
 from ..services import summary

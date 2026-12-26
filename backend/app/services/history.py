@@ -1,6 +1,5 @@
 """One item's whole story from the ledger: what came in, what was adjusted or used, and what is left, with a running balance."""
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session

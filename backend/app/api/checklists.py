@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from .. import timeutil
 from ..audit import audit
 from ..db import get_db
-from ..deps import check_location, permissions_of, require, role_names, scoped_locations
+from ..deps import check_location, require, role_names, scoped_locations
 from ..models import (ApprovalRecord, ChecklistInstance, ChecklistTask, ChecklistTemplate, Employee, EmployeeLocation, Location,
                       Shift, TaskAssignment, TaskCompletion, User)
 from ..pagination import paginate, row

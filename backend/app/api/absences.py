@@ -11,7 +11,7 @@ from .. import timeutil
 from ..audit import audit
 from ..db import get_db
 from ..deps import check_location, employee_place, require, scoped_locations
-from ..models import AbsenceRecord, AttendanceRecord, Employee, EmployeeLocation, Location, User
+from ..models import AbsenceRecord, AttendanceRecord, Employee, User
 from ..pagination import paginate, row
 
 router = APIRouter(prefix="/api/absences", tags=["absences"])

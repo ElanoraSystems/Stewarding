@@ -100,7 +100,6 @@ def trace(db: Session, equipment: list[Equipment], location_id: int, label: str)
     for r, s in rows:  # the time outs of the steps above
         if s.phase == "finish" and r.start_reading_id in starts:
             picked[r.id] = picked[r.start_reading_id]
-    users = {}
     steps = []
     for rid, how in picked.items():
         r, s = by_id[rid]

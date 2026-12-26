@@ -2,7 +2,7 @@
 and a manager approves the unaccounted stock before the stock is written to match."""
 import csv
 import io
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile, status
@@ -14,7 +14,7 @@ from ..text import plural
 from .. import timeutil
 from ..audit import audit
 from ..db import get_db
-from ..deps import check_location, permissions_of, require, scoped_locations
+from ..deps import check_location, require
 from ..models import (CountRound, Employee, InventoryBalance, InventoryCategory, InventoryItem, InventoryUnit, Location, RoundCount, RoundCountLine,
                       RoundReview, StockTransaction, User)
 from ..permissions import MANAGER, STEWARD, SUPERVISOR
@@ -420,7 +420,7 @@ def _gap_value(item_id: int, books: dict[int, int], counted: dict[int, int], ave
 
 def review_rows(db: Session, round_: CountRound) -> list[dict]:
     """Per item: what the books hold, what was received, what each location counted, and the stock that cannot be accounted for."""
-    ceiling, (book, where, pool_average) = pool_ceiling(db), pool_book(db, round_places(db, round_))
+    ceiling, (_, where, pool_average) = pool_ceiling(db), pool_book(db, round_places(db, round_))
     average, later = location_average(db, pool_average), movements_after(db, round_)
     places = round_places(db, round_)
     counted, reasons = round_counts(db, round_)

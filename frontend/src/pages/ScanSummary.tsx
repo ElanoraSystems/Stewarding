@@ -33,7 +33,7 @@ export function ScanSummary({ locationId }: { locationId: number }) {
         <Link to="/monitoring" className="rounded-xl border border-border bg-surface px-2 py-3">
           <p className="text-2xl font-semibold tabular-nums">{waiting.length}</p><p className="text-xs text-ink-muted">checks waiting{overdueChecks ? `, ${overdueChecks} overdue` : ''}</p>
         </Link>
-        <Link to="/notifications" className="rounded-xl border border-border bg-surface px-2 py-3">
+        <Link to="/tasks" className="rounded-xl border border-border bg-surface px-2 py-3">
           <p className="text-2xl font-semibold tabular-nums">{alerts?.unread ?? 0}</p><p className="text-xs text-ink-muted">unread alerts</p>
         </Link>
       </div>
@@ -44,7 +44,7 @@ export function ScanSummary({ locationId }: { locationId: number }) {
           <CardContent className="pt-0">
             <ul className="divide-y divide-border">
               {alerts.items.map((a) => (
-                <li key={a.id}><Link to={a.link ?? '/notifications'} className="flex items-center justify-between gap-2 py-2.5 text-sm">
+                <li key={a.id}><Link to={a.link ?? '/tasks'} className="flex items-center justify-between gap-2 py-2.5 text-sm">
                   <span className="font-medium">{a.title}</span>{a.action_needed ? <Badge tone="critical">Action needed</Badge> : a.priority !== 'normal' && <Badge tone="warn">{a.priority}</Badge>}
                 </Link></li>
               ))}
