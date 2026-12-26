@@ -160,6 +160,81 @@ def _grid_rows(db: Session, eq: Equipment, readings: list[TemperatureReading], a
     return columns, rows, ranges
 
 
+def _batch_rows(db: Session, readings: list[TemperatureReading], lead: set[int], names: dict, tz: str) -> tuple[list[tuple[str, str]], list[dict], dict]:
+    """One row per batch for a log with a start and a finish (cooling, reheating, defrosting): the time in and its reading beside the time out and its reading.
+    A finish whose start is not in the list gets a row of its own with the start left blank, and a second finish of one start (a retest) a row below the first."""
+    in_list = {r.id: r for r in readings}
+    starts = [r for r in readings if r.schedule_id in lead]
+    finishes: dict[int, list[TemperatureReading]] = {}
+    if starts:
+        for f in db.scalars(select(TemperatureReading).where(TemperatureReading.start_reading_id.in_([r.id for r in starts])).order_by(TemperatureReading.recorded_at)):
+            finishes.setdefault(f.start_reading_id, []).append(f)
+    units: list[tuple[TemperatureReading | None, TemperatureReading | None]] = []
+    for r in readings:
+        if r.schedule_id in lead:
+            done = finishes.get(r.id, [])
+            units.append((r, done[0] if done else None))
+            units += [(None, extra) for extra in done[1:]]
+        elif r.start_reading_id not in in_list or in_list[r.start_reading_id].schedule_id not in lead:
+            units.append((None, r))  # its start is outside the period or was filtered out
+    ids = [x.id for u in units for x in u if x]
+    actions = {a.reading_id: a for a in db.scalars(select(CorrectiveAction).where(CorrectiveAction.reading_id.in_(ids)))} if ids else {}
+    probes = dict(db.execute(select(Probe.id, Probe.code).where(Probe.id.in_({x.probe_id for u in units for x in u if x and x.probe_id}))).all())
+    rows = []  # a finish on the same day as its start shows the time alone
+    for first, last in units:
+        both = [x for x in (first, last) if x]
+        lead_reading = first or last
+        when = timeutil.local_text(lead_reading.recorded_at, tz)
+        failed = any(not x.passed for x in both)
+        row: dict = {"date": when[:11], "reference": next((x.reference for x in both if x.reference), ""),
+                     "time_in": when[12:] if first else "", "start": describe(first) if first else "", "start_limits": _limits(first) if first else "",
+                     "time_out": ((lambda t: t[12:] if t[:11] == when[:11] else t)(timeutil.local_text(last.recorded_at, tz))) if last else "Pending", "finish": describe(last) if last else "", "finish_limits": _limits(last) if last else "",
+                     "result": "FAIL" if failed else "Pass", "late": _late_text(max((x.late_minutes or 0 for x in both), default=0)),
+                     "recorded_by": " / ".join(dict.fromkeys(names.get(x.recorded_by, "") for x in both)),
+                     "probe": ", ".join(dict.fromkeys(probes[x.probe_id] for x in both if x.probe_id in probes))}
+        tones = {"result": "bad" if failed else "ok"}
+        if first:
+            tones["start"] = _tone(first)
+        if last:
+            tones["finish"] = _tone(last)
+        if row["late"]:
+            tones["late"] = "bad"
+        rejected = next((x for x in both if x.rejected_at), None)
+        if rejected:
+            row["approved_by"] = f"Rejected by {names.get(rejected.rejected_by, '')}: {rejected.reject_reason}"
+        elif all(x.reviewed_at for x in both):
+            newest = max(both, key=lambda x: x.reviewed_at)
+            row["approved_by"] = f"{names.get(newest.reviewed_by, '')} {timeutil.local_text(newest.reviewed_at, tz)}".strip()
+        else:
+            row["approved_by"] = "Awaiting approval"
+        taken = []
+        for x in both:
+            a = actions.get(x.id)
+            if a:
+                taken.append(f"{a.action} ({names.get(a.taken_by, '')}, {a.status.replace('_', ' ')})" if a.action else a.status.replace("_", " "))
+        row["corrective_action"] = "; ".join(dict.fromkeys(taken))
+        row["_tone"] = tones
+        row["_failed"] = failed
+        row["_open"] = not rejected and not all(x.reviewed_at for x in both)
+        row["_waiting"] = bool(first and not last)
+        rows.append(row)
+    def heading(side: int, plain: str) -> str:
+        """The check's own name when every batch used the same one (Out of refrigeration, Core temperature after reheating), else Start or Finish."""
+        stages = {u[side].stage for u in units if u[side]}
+        name = next(iter(stages)).replace("_", " ").capitalize() if len(stages) == 1 else plain
+        return plain if name.lower() in ("time in", "time out") else name
+    columns = [("date", "Date"), ("reference", "Item / batch"), ("time_in", "Time in"), ("start", heading(0, "Start")), ("start_limits", "Start limits"), ("time_out", "Time out"),
+               ("finish", heading(1, "Finish")), ("finish_limits", "Finish limits"), ("result", "Result")]
+    columns += [("probe", "Probe")] if any(r["probe"] for r in rows) else []
+    columns += [("late", "Late by")] if any(r["late"] for r in rows) else []
+    columns += [("recorded_by", "Recorded by"), ("approved_by", "Approved by"), ("corrective_action", "Corrective action")]
+    totals = {"batches": len(rows), "failed": sum(r["_failed"] for r in rows), "open": sum(r["_open"] for r in rows), "waiting": sum(r["_waiting"] for r in rows)}
+    for r in rows:
+        for k in ("_failed", "_open", "_waiting"):
+            del r[k]
+    return columns, rows, totals
+
+
 METHOD_LABEL = {"ice_point": "Ice point (0 °C)", "boiling_point": "Boiling point (100 °C)", "reference": "Other reference"}
 
 
@@ -222,6 +297,14 @@ def _monitoring_groups(db: Session, locations: list[Location], day_from: date, d
                     "columns": grid_columns, "rows": grid_rows,
                     "totals": [("Checks recorded", len(visits)), ("Passed", len(visits) - failed_visits), ("Failed", failed_visits),
                                ("Awaiting approval", sum(1 for v in visits if not all(r.reviewed_at for r in v) and not any(r.rejected_at for r in v)))] + ranges})
+                continue
+            if layout != "lines" and lead and readings:  # one row per batch: the time in and the time out side by side
+                batch_columns, batch_rows, t = _batch_rows(db, readings, lead, names, loc.timezone)
+                groups.append({
+                    "title": f"{loc.name} - {eq.name} ({eq.code}){' - ' + LEVEL_LABEL[eq.control_level] if eq.control_level in LEVEL_LABEL else ''}",
+                    "meta": [("Location", loc.name), ("Monitoring point", f"{eq.name} ({eq.code})"), ("Type", eq.kind), *([("Control level", LEVEL_NAME[eq.control_level])] if eq.control_level in LEVEL_NAME else []), ("Layout", "One row per batch")],
+                    "columns": batch_columns, "rows": batch_rows,
+                    "totals": [("Batches recorded", t["batches"]), ("Passed", t["batches"] - t["failed"]), ("Failed", t["failed"]), ("Awaiting approval", t["open"]), ("Waiting for time out", t["waiting"])]})
                 continue
             probes = dict(db.execute(select(Probe.id, Probe.code).where(Probe.id.in_({r.probe_id for r in readings if r.probe_id}))).all())
             rows = []

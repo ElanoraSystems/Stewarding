@@ -428,3 +428,42 @@ def test_a_late_monitoring_reading_is_red_in_the_excel_and_pdf_exports_too(clien
     assert cell.fill.fgColor.rgb.endswith("FBDCDC"), cell.fill.fgColor.rgb                       # the same red as a failed result
     pdf = client.get(f"{URL}/monitoring/export?fmt=pdf&{q}", headers=h)
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+
+
+def finishes_of(point):
+    return [c for c in point["schedules"] if c["phase"] == "finish" and c["value_type"] == "number"][:1]
+
+
+def test_a_cooling_batch_is_one_row_with_time_in_and_time_out_side_by_side(client, login, db, clock):
+    from .test_two_step_logs import finish, start as start_batch
+    m = login(MGR)
+    clock.set(2026, 3, 2, 8, 30)
+    cooling = make(client, m, db, "cooling")
+    first = start_batch(client, m, cooling).json()[0]
+    clock.advance(minutes=90)
+    assert finish(client, m, cooling, first["id"]).status_code == 201
+    group = next(g for g in monitoring(client, m).json()["groups"] if g["title"].startswith(f"Main Kitchen - {cooling['name']}"))
+    assert len(group["rows"]) == 1
+    row = group["rows"][0]
+    assert row["time_in"] and row["time_out"] and row["time_out"] != "Pending" and row["start"] and row["finish"] and len(row["time_out"]) == 5  # the same day, so the time alone
+    assert row["result"] == "FAIL" and row["_tone"]["result"] == "bad"  # the sample start reading (3 °C) is outside the start limit, so the batch is marked failed
+    assert [label for key, label in group["columns"] if key == "finish"] == [next(c["stage"] for c in finishes_of(cooling)).replace("_", " ").capitalize()]  # the check's own name
+    assert dict(group["totals"])["Batches recorded"] == 1 and dict(group["totals"])["Waiting for time out"] == 0
+    lines = next(g for g in monitoring(client, m, layout="lines").json()["groups"] if g["title"].startswith(f"Main Kitchen - {cooling['name']}"))
+    assert len(lines["rows"]) >= 2 and "time_in" not in lines["rows"][0]  # the line-per-reading layout is still there
+    q = "date_from=2026-03-02&date_to=2026-03-02"
+    pdf = client.get(f"{URL}/monitoring/export?fmt=pdf&{q}", headers=m)
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+    book = load_workbook(io.BytesIO(client.get(f"{URL}/monitoring/export?fmt=xlsx&{q}", headers=m).content))
+    cells = [c.value for sheet in book.worksheets for row in sheet.iter_rows() for c in row]
+    assert "Time in" in cells and "Finish limits" in cells
+
+
+def test_a_cooling_batch_with_no_time_out_yet_says_pending_and_waiting(client, login, db, clock):
+    from .test_two_step_logs import start as start_batch
+    m = login(MGR)
+    clock.set(2026, 3, 2, 8, 30)
+    cooling = make(client, m, db, "cooling")
+    start_batch(client, m, cooling)
+    group = next(g for g in monitoring(client, m).json()["groups"] if g["title"].startswith(f"Main Kitchen - {cooling['name']}"))
+    assert group["rows"][0]["time_out"] == "Pending" and dict(group["totals"])["Waiting for time out"] == 1
