@@ -25,7 +25,7 @@ from ..services.approvals import record_decision
 from ..services.work_area import enforce_work_area
 from ..services.visibility import hidden_points
 from ..services.monitoring import (waiting_for_time_out, CLOSED_ACTIONS, LEVEL_LABEL, warns, may_record, already_recorded, late_minutes_for, closed_until, describe, due_checks, failure_count, food_limits_for, judge, pending_entries,
-                                  resolve_alerts, resolve_chain, UNTIMED_KINDS)
+                                  resolve_alerts, resolve_chain, UNTIMED_KINDS, DATED_KINDS)
 from .equipment import serialize as serialize_equipment
 from .uploads import is_valid_evidence
 
@@ -57,7 +57,7 @@ class ReadingIn(BaseModel):
     cooked_from_id: int | None = None  # a cooling time in: the cooking reading this dish came from
     probe_id: int | None = None  # the thermometer used; it must be in calibration
     ready_after_minutes: int | None = Field(default=None, ge=30, le=20160)  # a time in: this item's own time before the time out is due
-    recorded_at: datetime | None = None  # defrosting and cooling logs only: when it was really done, if it was entered later
+    recorded_at: datetime | None = None  # defrosting, cooling and reheating logs only: when it was really done, if it was entered later
     latitude: float | None = Field(default=None, ge=-90, le=90)  # where it was recorded; checked against the work area when one is set
     longitude: float | None = Field(default=None, ge=-180, le=180)
     accuracy: float | None = Field(default=None, ge=0, le=100000)
@@ -343,9 +343,9 @@ def _record(db: Session, user: User, body: ReadingIn, at: datetime | None = None
     except ValueError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{sched.stage}: {exc}") from None
     start = _entry_started(db, eq, sched, body.start_reading_id)
-    if body.recorded_at is not None:  # entered later than it was done: only for logs with no running clock
-        if eq.kind not in UNTIMED_KINDS:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Only defrosting and cooling entries can be given an earlier time")
+    if body.recorded_at is not None:  # entered later than it was done: only for logs with no running clock, and reheating, whose time in and time out are real times
+        if eq.kind not in DATED_KINDS:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Only defrosting, cooling and reheating entries can be given an earlier time")
         moment = body.recorded_at.astimezone(timezone.utc).replace(tzinfo=None) if body.recorded_at.tzinfo else body.recorded_at
         now_utc = timeutil.utc_now()
         if moment > now_utc + timedelta(minutes=2):

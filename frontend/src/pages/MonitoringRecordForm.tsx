@@ -184,13 +184,14 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
   const found = useApi<{ id: number; code: string; name: string; status: string }[]>(usesProbe && selected ? `/calibration/probes${qs({ location_id: selected.location_id })}` : null).data
   const probes = Array.isArray(found) ? found : []
   const untimed = selected?.kind === 'Defrosting' || selected?.kind === 'Cooling'
+  const dated = untimed || selected?.kind === 'Reheating'  // the time in and the time out can be given as they really were
   const outStages = untimed && timeInCheck && !prefill?.startReadingId ? schedules.filter((x) => x.phase === 'finish' && (x.value_type === 'number' || x.value_type === 'yes_no')) : []  // the steps after the time in that can be entered together with it
   const outGroups = outStages.reduce<Schedule[][]>((groups, c) => { const g = groups.find((x) => x[0].stage === c.stage); if (g) g.push(c); else groups.push([c]); return groups }, [])  // a time out is one entry (one time, one core temperature, whether it is fully defrosted), even when it is made of several checks
   const outDone = (g: Schedule[]) => { const o = outs[g[0].id]; return !!o?.at && (!g.some((c) => c.value_type === 'number') || (o.temp ?? '') !== '') && (!g.some((c) => c.value_type === 'yes_no') || (o.yes ?? '') !== '') }
   const reheated = selected?.kind === 'Reheating' && timeInCheck && !prefill?.startReadingId ? schedules.find((x) => x.phase === 'finish' && x.value_type === 'number') : undefined  // reheating: the core temperature after reheating is entered on the same page
   useEffect(() => {
-    if (untimed && !doneAtChanged) setDoneAt(nowLocal())
-  }, [untimed, doneAtChanged, equipmentId, scheduleId])
+    if (dated && !doneAtChanged) setDoneAt(nowLocal())
+  }, [dated, doneAtChanged, equipmentId, scheduleId])
   const picksBatch = needsLots && !!selected && (selected.kind === 'Reheating' || selected.kind === 'Defrosting')  // food cooked in the kitchen is chosen from the cooling log, not typed again
   const cooked = useApi<Batch[]>(picksBatch && selected ? `/monitoring/batches${qs({ location_id: selected.location_id, days: selected.kind === 'Defrosting' ? 90 : 5 })}` : null).data
   const batches = Array.isArray(cooked) ? cooked : []
@@ -242,7 +243,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
     const ok = await run(async () => {
       const evidence = file ? await uploadFile(file) : null
       const where = me?.geofence_monitoring ? await currentPosition() : {}  // logs are made inside the organization's work area, so the server needs the position
-      const common = { ...where, comment: comment || null, evidence_path: evidence, corrective_action: action || null, reference: reference || null, food_type: foods ? foodType : null, lot_ids: lots.map((l) => l.id), ...(doneAt && doneAtChanged && untimed ? { recorded_at: new Date(doneAt).toISOString() } : {}) }
+      const common = { ...where, comment: comment || null, evidence_path: evidence, corrective_action: action || null, reference: reference || null, food_type: foods ? foodType : null, lot_ids: lots.map((l) => l.id), ...(doneAt && doneAtChanged && dated ? { recorded_at: new Date(doneAt).toISOString() } : {}) }
       const body = { equipment_id: Number(equipmentId), start_reading_id: prefill?.startReadingId ?? null, cooked_from_id: chosenCooked?.id ?? chosenBatch?.reading_id ?? null, probe_id: chosenProbe?.id ?? null }
       if (prefill?.retestOf) {
         await api('/monitoring/readings', { body: { equipment_id: Number(equipmentId), schedule_id: Number(scheduleId), ...answerOf(schedule, values[Number(scheduleId)]), retest_of_id: prefill.retestOf, probe_id: chosenProbe?.id ?? null, ...common } })
@@ -254,7 +255,7 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
         }
         const made = await api<{ id: number }[]>('/monitoring/readings/batch', { body: { ...body, ...where, readings } })
         if (reheated && made?.[0] && (outs[reheated.id]?.temp ?? '') !== '') {  // reheating: the core temperature entered with the time in is recorded straight after it
-          await api('/monitoring/readings/batch', { body: { equipment_id: Number(equipmentId), start_reading_id: made[0].id, probe_id: chosenProbe?.id ?? null, ...where, readings: [{ schedule_id: reheated.id, value: Number(outs[reheated.id].temp) }] } })
+          await api('/monitoring/readings/batch', { body: { equipment_id: Number(equipmentId), start_reading_id: made[0].id, probe_id: chosenProbe?.id ?? null, ...where, readings: [{ schedule_id: reheated.id, value: Number(outs[reheated.id].temp), ...(outs[reheated.id].at ? { recorded_at: new Date(outs[reheated.id].at as string).toISOString() } : {}) }] } })
         }
         if (untimed && timeInCheck && !prefill?.startReadingId && made?.[0]) {  // time outs given together with the time in, one stage after the other and only while each earlier one is complete
           for (const g of outGroups) {
@@ -382,10 +383,10 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
             <LotPicker value={lots} onChange={setLots} allowCustom={{ value: reference, onChange: setReference }} />
           </div>
         )}
-        {untimed && (
+        {dated && (
           <Field label={prefill?.startReadingId ? 'Time out (date and time)' : 'Time in (date and time)'}>
             <DateInput withTime required max={nowLocal()} value={doneAt} onChange={(v) => { setDoneAt(v); setDoneAtChanged(true) }} />
-            <p className="mt-1 text-xs text-ink-muted">Filled with now. Change it if it was done earlier, because it was busy.</p>
+            <p className="mt-1 text-xs text-ink-muted">{selected?.kind === 'Reheating' && !prefill?.startReadingId ? 'Filled with now. Change it to the time it came out of refrigeration if that was earlier.' : 'Filled with now. Change it if it was done earlier, because it was busy.'}</p>
           </Field>
         )}
         {outStages.length > 0 && (
@@ -432,6 +433,12 @@ export function MonitoringRecordForm({ equipment, prefill, onSaved, onClearRetes
           <Field label={`Core temperature after reheating (C)${reheated.min_value != null || reheated.max_value != null ? `, ${reheated.min_value ?? ''} to ${reheated.max_value ?? ''}` : ''}`}>
             <SignedNumberInput value={outs[reheated.id]?.temp ?? ''} onChange={(v) => setOut(reheated.id, { temp: v })} />
             <p className="mt-1 text-xs text-ink-muted">Leave empty if it is still being reheated: record it later from the open entry.</p>
+          </Field>
+        )}
+        {reheated && (outs[reheated.id]?.temp ?? '') !== '' && (
+          <Field label="Time out (date and time)">
+            <DateInput withTime max={nowLocal()} value={outs[reheated.id]?.at ?? ''} onChange={(v) => setOut(reheated.id, { at: v })} />
+            <p className="mt-1 text-xs text-ink-muted">Leave empty for now. Fill it in if the core temperature was taken earlier. It cannot be before the time in.</p>
           </Field>
         )}
         {needsLots && (

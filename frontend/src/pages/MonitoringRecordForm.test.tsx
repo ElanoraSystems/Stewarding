@@ -151,6 +151,19 @@ describe('MonitoringRecordForm check choice', () => {
     expect(sent[1][1].body.readings[0]).toMatchObject({ schedule_id: 2, value: 78 })
   })
 
+  it('reheating asks for the time in, and for the time out next to the temperature after reheating', async () => {
+    const user = userEvent.setup()
+    mocks.geofence = false
+    const out = { ...check(1, 'out_of_fridge', null, 'manual'), stage: 'Out of refrigeration', phase: 'start', trace_lots: true, min_value: -5, max_value: 10 }
+    const after = { ...check(2, 'reheated', null, 'manual'), stage: 'Core temperature after reheating', phase: 'finish', min_value: 75, max_value: 120, max_open_minutes: 60 }
+    render(<MonitoringRecordForm equipment={[{ ...chiller([out, after] as unknown as ReturnType<typeof check>[]), kind: 'Reheating' }]} prefill={null} onSaved={() => {}} onClearRetest={() => {}} />)
+    await user.selectOptions(screen.getByLabelText('Monitoring point'), '1')
+    expect(screen.getByText('Time in (date and time)')).toBeTruthy()
+    expect(screen.queryByText('Time out (date and time)')).toBeNull()  // only once a temperature after reheating is typed
+    await user.type(screen.getByLabelText(/Core temperature after reheating/), '78')
+    expect(screen.getByText('Time out (date and time)')).toBeTruthy()
+  })
+
   it('lists each point with the check that is due, as the Monitoring page does', () => {
     render(<MonitoringRecordForm equipment={[chiller([check(1, 'morning_temperature', '08:00:00'), check(2, 'afternoon_temperature', '16:00:00')])]} prefill={null} onSaved={() => {}} onClearRetest={() => {}} />)
     expect(screen.getByRole('option', { name: 'Chiller #25 - Afternoon temperature at 16:00 (+1 more)' })).toBeTruthy()
