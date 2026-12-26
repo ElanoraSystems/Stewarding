@@ -420,3 +420,35 @@ def test_a_time_in_goes_for_approval_only_together_with_its_time_out(client, log
     shown = {r["id"]: r for r in client.get("/api/monitoring/readings", headers=m).json()["items"]}
     assert not any(shown[i]["waiting_for_time_out"] for i in ids)
     assert client.post("/api/monitoring/readings/review", json={"reading_ids": sorted(both)}, headers=sup).json()["reviewed"] == len(both)
+
+
+def test_a_reheating_time_in_and_time_out_can_be_given_as_they_really_were(client, login, db, clock):
+    from datetime import timedelta
+    from app import timeutil
+    from app.models import TemperatureReading
+    m = login(MGR)
+    clock.set(2026, 3, 2, 8, 30)
+    cooking, cooling, reheat = (make(client, m, db, k) for k in ("cooking", "cooling", "reheating"))
+    cook = cook_it(client, m, cooking, "Tomato sauce")
+    started = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": cooling["id"], "cooked_from_id": cook["id"], "readings": [{"schedule_id": c["id"], "value": 70} for c in checks(cooling, "start")]}).json()[0]
+    clock.advance(minutes=90)
+    assert finish(client, m, cooling, started["id"]).status_code == 201
+    batch = client.get("/api/monitoring/batches", headers=m).json()[0]
+    clock.advance(hours=24)
+    now = timeutil.utc_now()
+    iso = lambda t: t.isoformat() + "Z"
+    time_in = now - timedelta(hours=2)
+    first = client.post("/api/monitoring/readings/batch", headers=m, json={"equipment_id": reheat["id"], "cooked_from_id": batch["reading_id"], "readings": [
+        {"schedule_id": c["id"], "value": 4, "reference": batch["label"], "recorded_at": iso(time_in)} for c in checks(reheat, "start")]})
+    assert first.status_code == 201, first.text
+    assert db.get(TemperatureReading, first.json()[0]["id"]).recorded_at == time_in
+    out = checks(reheat, "finish")[0]
+    body = {"equipment_id": reheat["id"], "start_reading_id": first.json()[0]["id"]}
+    early = client.post("/api/monitoring/readings/batch", headers=m, json={**body, "readings": [{"schedule_id": out["id"], "value": 78, "recorded_at": iso(time_in - timedelta(minutes=30))}]})
+    assert early.status_code == 400 and "after the time in" in early.json()["detail"]  # not before the time in
+    ok = client.post("/api/monitoring/readings/batch", headers=m, json={**body, "readings": [{"schedule_id": out["id"], "value": 78, "recorded_at": iso(time_in + timedelta(minutes=50))}]})
+    assert ok.status_code == 201, ok.text
+    assert db.get(TemperatureReading, ok.json()[0]["id"]).recorded_at == time_in + timedelta(minutes=50)
+    chiller = make(client, m, db, "chiller")
+    refused = client.post("/api/monitoring/readings", headers=m, json={"equipment_id": chiller["id"], "schedule_id": chiller["schedules"][0]["id"], "value": 3, "recorded_at": iso(now - timedelta(hours=1))})
+    assert refused.status_code == 400 and "reheating" in refused.json()["detail"]  # other logs keep their running clock

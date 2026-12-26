@@ -225,6 +225,7 @@ def closed_until(db: Session, eq: Equipment, sched: EquipmentSchedule, now: date
     return slots[0] - opens
 
 
+DATED_KINDS = ("Defrosting", "Cooling", "Reheating")  # entries that may be given the time they were really done
 UNTIMED_KINDS = ("Defrosting", "Cooling")  # monitoring types with no running clock or missed-time alert; the order of the cooling stages still holds
 
 
