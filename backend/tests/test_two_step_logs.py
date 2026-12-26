@@ -76,7 +76,7 @@ def test_the_monitoring_record_lists_every_point_and_shows_pending_time_outs(cli
     titles = [g["title"] for g in doc["groups"]]
     assert any("Chiller" in t for t in titles) and any("Defrosting" in t for t in titles)
     group = next(g for g in doc["groups"] if "Defrosting" in g["title"])
-    assert [k for k, _ in group["columns"]][:3] == ["date", "time", "time_out"]
+    assert [k for k, _ in group["columns"]][:4] == ["date", "reference", "time_in", "start"]  # one row per batch: time in and time out side by side
     assert group["rows"][0]["time_out"] == "Pending" and dict(group["totals"])["Waiting for time out"] == 1
 
 
